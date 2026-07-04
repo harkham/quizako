@@ -1,6 +1,6 @@
 export async function api<T>(path: string, opts: RequestInit = {}): Promise<T> {
   const res = await fetch(path, {
-    headers: { 'Content-Type': 'application/json' },
+    ...(opts.body != null && { headers: { 'Content-Type': 'application/json' } }),
     credentials: 'same-origin',
     ...opts,
   })
