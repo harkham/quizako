@@ -4,11 +4,31 @@ export type GeneratedQuestion = { text: string; answer: string; accepted: string
 
 const TIMEOUT_MS = 90_000
 
+// Questions de référence fournies par l'utilisateur : elles définissent LE niveau de
+// difficulté et LE style attendus (indépendamment du thème demandé).
+const CALIBRATION_EXAMPLES = `- « Quelle ville est la plus peuplée du royaume du Maroc ? Elle compte 4,2 millions d’habitants. » → Casablanca
+- « Quel groupe mené par Gaëtan Roussel a eu plusieurs succès dont les titres "Léa", "Ton invitation" et surtout "J’t’emmène au vent" ? » → Louise Attaque
+- « Combien de bits sont contenus dans un octet ? » → 8
+- « Quel commissaire de fiction a été créé par l’écrivain belge Georges Simenon en 1929 ? Le premier roman de la saga le mettant en scène est Pietr le Letton. » → Maigret
+- « Quelle est la seule planète du système solaire à ne pas tenir son nom d’une divinité de la mythologie ? » → La Terre
+- « Quelle grotte fut découverte par hasard en 1940 par Robot, le chien égaré du jeune Marcel Ravidat ? » → Lascaux
+- « Quelle capitale asiatique abrite le quartier d’affaires de Shinjuku ? » → Tokyo
+- « Quel félin du genre panthera est souvent reconnaissable grâce à sa fourrure rousse rayée de noire ? Il possède des espèces dites du Bengale et de Sibérie. » → Le tigre`
+
 export function buildPrompt(theme: string, n: number): string {
   return `Tu génères des questions de quiz en français sur le thème suivant : « ${theme} ».
-Génère exactement ${n} questions de difficulté variée (facile à difficile).
-Chaque réponse doit être courte (1 à 4 mots), factuelle et non ambiguë. Pas de QCM.
-Le champ "accepted" liste les variantes courantes de la réponse (nom de famille seul, abréviation, orthographe alternative) ; tableau vide si aucune.
+Génère exactement ${n} questions. Pas de QCM : les joueurs répondent en champ libre.
+
+NIVEAU DE DIFFICULTÉ ET STYLE (règles impératives) :
+- Culture générale grand public à la française : ni trivial, ni pointu. Une fois la réponse révélée, tout le monde doit se dire « ah oui, je le savais ! ».
+- Chaque question est autoportante et enrichie d'un indice intégré (date, chiffre, précision, exemple, périphrase) qui permet de retrouver la réponse en réfléchissant.
+- La réponse est courte (1 à 4 mots), factuelle, non ambiguë, connue du grand public.
+- Interdit : questions à tiroirs, calculs, réponses obscures ou discutables, références à l'actualité récente ou datée (« hier soir », « cette année »...).
+
+EXEMPLES DU NIVEAU ET DU STYLE ATTENDUS (à imiter, mais tes questions doivent porter uniquement sur le thème demandé) :
+${CALIBRATION_EXAMPLES}
+
+Le champ "accepted" liste les variantes courantes de la réponse (nom de famille seul, abréviation, orthographe alternative, avec/sans article) ; tableau vide si aucune.
 Réponds UNIQUEMENT avec un objet JSON valide, sans aucun texte autour, au format exact :
 {"questions":[{"text":"énoncé","answer":"réponse canonique","accepted":["variante"]}]}`
 }

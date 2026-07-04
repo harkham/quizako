@@ -13,6 +13,12 @@ describe('buildPrompt', () => {
     expect(p).toContain('cinéma des années 90')
     expect(p).toContain('10')
   })
+  it('contient le calibrage de difficulté avec les questions de référence', () => {
+    const p = buildPrompt('le sport', 5)
+    expect(p).toContain('quartier d’affaires de Shinjuku') // exemple few-shot
+    expect(p).toContain('indice')
+    expect(p).toMatch(/actualité/)
+  })
 })
 
 describe('parseGenerationOutput', () => {
