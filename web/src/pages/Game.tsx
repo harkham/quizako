@@ -242,6 +242,12 @@ export default function Game() {
         </div>
       )}
 
+      {state.status === 'reveal' && !result && (
+        <div className="card center">
+          <p className="muted">En attente de la prochaine question…</p>
+        </div>
+      )}
+
       {state.status === 'finished' && podium && (
         <div className="card center">
           <h2>🏆 Podium</h2>
