@@ -16,7 +16,7 @@ RUN npm run build
 
 # --- Image finale ---
 FROM node:22-slim
-RUN npm install -g @anthropic-ai/claude-code
+RUN npm install -g @anthropic-ai/claude-code@2.1.201
 WORKDIR /app
 COPY server/package*.json ./
 RUN npm ci --omit=dev
