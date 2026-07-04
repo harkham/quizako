@@ -6,6 +6,7 @@ import { computePoints } from './scoring.js'
 import type { GeneratedQuestion } from './generation.js'
 
 export type ManagerEvent = { code: string; event: string; payload: unknown; toUserId?: number }
+export type GameMode = 'normal' | 'survival'
 export type GameStatus = 'generating' | 'lobby' | 'question' | 'validating' | 'reveal' | 'finished' | 'failed'
 export type PlayerView = { userId: number; pseudo: string; score: number; connected: boolean }
 export type GameState = {
@@ -13,6 +14,7 @@ export type GameState = {
   theme: string
   status: GameStatus
   hostUserId: number
+  mode: GameMode
   numQuestions: number
   currentIndex: number
   players: PlayerView[]
@@ -37,7 +39,9 @@ type LiveGame = {
   randomTheme: boolean
   hostUserId: number
   status: GameStatus
+  mode: GameMode
   numQuestions: number
+  initialMs: number
   questions: { id: number; text: string; answer: string; accepted: string[] }[]
   players: Map<number, PlayerView>
   currentIndex: number
@@ -45,9 +49,14 @@ type LiveGame = {
   answers: Map<number, LiveAnswer>
   error?: string
   timer?: ReturnType<typeof setTimeout>
+  remainingMs: Map<number, number>
+  eliminated: Map<number, { order: number; scoreAtElimination: number }>
+  pendingBatch?: Promise<void>
 }
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+const SURVIVAL_MIN_MS = 30_000
+const SURVIVAL_MAX_MS = 600_000
 
 export type ManagerOptions = {
   generate: (theme: string | null, n: number) => Promise<GeneratedQuestion[]>
@@ -103,16 +112,33 @@ export class GameManager extends EventEmitter {
     this.send(game.code, 'lobby:update', { players: [...game.players.values()] })
   }
 
-  createGame(user: { id: number; pseudo: string }, theme: string, numQuestions: number): { code: string } {
+  createGame(
+    user: { id: number; pseudo: string },
+    theme: string,
+    numQuestions: number,
+    mode: GameMode = 'normal',
+    initialMs?: number
+  ): { code: string } {
     const t = theme.trim()
     const randomTheme = !t
     const displayTheme = randomTheme ? 'Culture générale' : t
-    const n = Math.floor(numQuestions)
-    if (!Number.isFinite(n) || n < 1 || n > 30) throw new Error('Nombre de questions entre 1 et 30.')
+    let n = 0
+    let survivalMs = 0
+    if (mode === 'survival') {
+      if (!Number.isFinite(initialMs) || initialMs! < SURVIVAL_MIN_MS || initialMs! > SURVIVAL_MAX_MS) {
+        throw new Error('Chrono initial entre 30 et 600 secondes.')
+      }
+      survivalMs = Math.floor(initialMs!)
+    } else {
+      n = Math.floor(numQuestions)
+      if (!Number.isFinite(n) || n < 1 || n > 30) throw new Error('Nombre de questions entre 1 et 30.')
+    }
     const code = this.newCode()
     const res = this.db
-      .prepare("INSERT INTO games (code, theme, host_user_id, status, num_questions) VALUES (?, ?, ?, 'generating', ?)")
-      .run(code, displayTheme, user.id, n)
+      .prepare(
+        "INSERT INTO games (code, theme, host_user_id, status, num_questions, mode, initial_ms) VALUES (?, ?, ?, 'generating', ?, ?, ?)"
+      )
+      .run(code, displayTheme, user.id, n, mode, survivalMs || null)
     const game: LiveGame = {
       id: Number(res.lastInsertRowid),
       code,
@@ -120,12 +146,16 @@ export class GameManager extends EventEmitter {
       randomTheme,
       hostUserId: user.id,
       status: 'generating',
+      mode,
       numQuestions: n,
+      initialMs: survivalMs,
       questions: [],
       players: new Map(),
       currentIndex: -1,
       questionStartedAt: 0,
       answers: new Map(),
+      remainingMs: new Map(),
+      eliminated: new Map(),
     }
     this.games.set(code, game)
     this.addPlayer(game, user)
@@ -345,6 +375,7 @@ export class GameManager extends EventEmitter {
       theme: game.theme,
       status: game.status,
       hostUserId: game.hostUserId,
+      mode: game.mode,
       numQuestions: game.numQuestions,
       currentIndex: game.currentIndex,
       players: [...game.players.values()],

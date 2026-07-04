@@ -77,6 +77,33 @@ describe('création et génération', () => {
   })
 })
 
+describe('mode survie — création', () => {
+  it('rejette un chrono hors bornes (30s-600s)', () => {
+    expect(() => manager.createGame(alice, 'x', 0, 'survival', 10_000)).toThrow(/30/)
+    expect(() => manager.createGame(alice, 'x', 0, 'survival', 700_000)).toThrow(/600/)
+  })
+  it('accepte un chrono valide, persiste mode et initial_ms', async () => {
+    const { code } = manager.createGame(alice, 'x', 0, 'survival', 60_000)
+    expect(manager.getState(code, alice.id).mode).toBe('survival')
+    await tick()
+    const row = db.prepare('SELECT mode, initial_ms FROM games WHERE code = ?').get(code) as {
+      mode: string
+      initial_ms: number
+    }
+    expect(row).toEqual({ mode: 'survival', initial_ms: 60_000 })
+  })
+  it('le mode normal reste inchangé (mode par défaut, initial_ms nul)', async () => {
+    const { code } = manager.createGame(alice, 'la France', 2)
+    expect(manager.getState(code, alice.id).mode).toBe('normal')
+    await tick()
+    const row = db.prepare('SELECT mode, initial_ms FROM games WHERE code = ?').get(code) as {
+      mode: string
+      initial_ms: number | null
+    }
+    expect(row).toEqual({ mode: 'normal', initial_ms: null })
+  })
+})
+
 describe('lobby', () => {
   it('les joueurs rejoignent par code, refus après démarrage pour un inconnu', async () => {
     const code = await readyGame()
