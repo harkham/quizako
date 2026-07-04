@@ -75,11 +75,12 @@ export function attachSockets(app: FastifyInstance, db: DB, manager: GameManager
     socket.on('host:next', ({ code }: { code: string }, ack?: Ack) => safe(() => manager.next(user.id, code))(ack))
     socket.on('game:retry', ({ code }: { code: string }, ack?: Ack) => safe(() => manager.retryGeneration(user.id, code))(ack))
 
-    socket.on('reaction:send', ({ code, emoji }: { code: string; emoji: string }, ack?: Ack) =>
+    socket.on('reaction:send', (payload: { code?: unknown; emoji?: unknown } | null, ack?: Ack) =>
       safe(() => {
-        const c = String(code).trim().toUpperCase()
+        const { code, emoji } = payload ?? {}
+        const c = String(code ?? '').trim().toUpperCase()
         if (!socket.rooms.has(`game:${c}`)) throw new Error('Vous n’êtes pas dans cette partie.')
-        if (!REACTION_EMOJIS.includes(emoji)) throw new Error('Réaction inconnue.')
+        if (typeof emoji !== 'string' || !REACTION_EMOJIS.includes(emoji)) throw new Error('Réaction inconnue.')
         const now = Date.now()
         if (now - lastReactionAt < REACTION_THROTTLE_MS) return // spam : ignoré silencieusement
         lastReactionAt = now

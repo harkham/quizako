@@ -100,6 +100,14 @@ describe('sockets', () => {
     expect(received).toEqual([{ userId: expect.any(Number), pseudo: 'alice', emoji: '🔥' }])
   })
 
+  it('reaction:send : un payload malformé reçoit un ack d’erreur propre', async () => {
+    const host = await connectAs('alice')
+    const created = await emitAck(host, 'game:create', { theme: 'x', numQuestions: 1 })
+    expect(created.ok).toBe(true)
+    expect((await emitAck(host, 'reaction:send', null)).ok).toBe(false)
+    expect((await emitAck(host, 'reaction:send', { emoji: 42 })).ok).toBe(false)
+  })
+
   it('reaction:send : refuse un joueur qui n’a pas rejoint la partie', async () => {
     const host = await connectAs('alice')
     const stranger = await connectAs('mallory')
