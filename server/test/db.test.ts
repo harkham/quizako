@@ -1,4 +1,7 @@
 import { describe, it, expect } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { openDb } from '../src/db.js'
 
 describe('openDb', () => {
@@ -13,8 +16,20 @@ describe('openDb', () => {
   })
 
   it('est idempotent (réouverture du même fichier)', () => {
-    const db = openDb(':memory:')
+    const dir = mkdtempSync(join(tmpdir(), 'quiz-db-'))
+    const path = join(dir, 'test.db')
+    const db = openDb(path)
     db.exec("INSERT INTO users (pseudo, password_hash) VALUES ('a', 'h')")
-    expect(() => openDb(':memory:')).not.toThrow()
+    db.close()
+
+    let db2: ReturnType<typeof openDb> | undefined
+    expect(() => {
+      db2 = openDb(path)
+    }).not.toThrow()
+    const users = db2!.prepare('SELECT pseudo FROM users').all()
+    expect(users).toEqual([{ pseudo: 'a' }])
+    db2!.close()
+
+    rmSync(dir, { recursive: true, force: true })
   })
 })
