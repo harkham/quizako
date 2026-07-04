@@ -19,6 +19,15 @@ describe('buildPrompt', () => {
     expect(p).toContain('indice')
     expect(p).toMatch(/actualité/)
   })
+  it('mode aléatoire (theme null) : consigne culture générale variée sans thème imposé', () => {
+    const p = buildPrompt(null, 8)
+    expect(p).toContain('culture générale variée')
+    expect(p).toContain('mélange les domaines')
+    expect(p).not.toContain('thème suivant')
+    expect(p).not.toContain('thème demandé')
+    expect(p).toContain('8')
+    expect(p).toContain('quartier d’affaires de Shinjuku') // calibrage few-shot conservé
+  })
 })
 
 describe('parseGenerationOutput', () => {

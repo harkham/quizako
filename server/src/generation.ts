@@ -15,8 +15,16 @@ const CALIBRATION_EXAMPLES = `- « Quelle ville est la plus peuplée du royaume 
 - « Quelle capitale asiatique abrite le quartier d’affaires de Shinjuku ? » → Tokyo
 - « Quel félin du genre panthera est souvent reconnaissable grâce à sa fourrure rousse rayée de noire ? Il possède des espèces dites du Bengale et de Sibérie. » → Le tigre`
 
-export function buildPrompt(theme: string, n: number): string {
-  return `Tu génères des questions de quiz en français sur le thème suivant : « ${theme} ».
+export function buildPrompt(theme: string | null, n: number): string {
+  const intro =
+    theme === null
+      ? `Tu génères des questions de quiz de culture générale variée en français, sans thème imposé : mélange les domaines (histoire, géographie, sciences, sport, cinéma, musique, littérature, gastronomie…) et évite d'enchaîner deux questions du même domaine.`
+      : `Tu génères des questions de quiz en français sur le thème suivant : « ${theme} ».`
+  const examplesLabel =
+    theme === null
+      ? `EXEMPLES DU NIVEAU ET DU STYLE ATTENDUS (à imiter) :`
+      : `EXEMPLES DU NIVEAU ET DU STYLE ATTENDUS (à imiter, mais tes questions doivent porter uniquement sur le thème demandé) :`
+  return `${intro}
 Génère exactement ${n} questions. Pas de QCM : les joueurs répondent en champ libre.
 
 NIVEAU DE DIFFICULTÉ ET STYLE (règles impératives) :
@@ -25,7 +33,7 @@ NIVEAU DE DIFFICULTÉ ET STYLE (règles impératives) :
 - La réponse est courte (1 à 4 mots), factuelle, non ambiguë, connue du grand public.
 - Interdit : questions à tiroirs, calculs, réponses obscures ou discutables, références à l'actualité récente ou datée (« hier soir », « cette année »...).
 
-EXEMPLES DU NIVEAU ET DU STYLE ATTENDUS (à imiter, mais tes questions doivent porter uniquement sur le thème demandé) :
+${examplesLabel}
 ${CALIBRATION_EXAMPLES}
 
 Le champ "accepted" liste les variantes courantes de la réponse (nom de famille seul, abréviation, orthographe alternative, avec/sans article) ; tableau vide si aucune.
@@ -88,7 +96,7 @@ function runClaude(prompt: string): Promise<string> {
 
 let queue: Promise<unknown> = Promise.resolve()
 
-export function generateQuestions(theme: string, n: number): Promise<GeneratedQuestion[]> {
+export function generateQuestions(theme: string | null, n: number): Promise<GeneratedQuestion[]> {
   const task = queue.then(
     () => runClaude(buildPrompt(theme, n)).then((out) => parseGenerationOutput(out, n)),
     () => runClaude(buildPrompt(theme, n)).then((out) => parseGenerationOutput(out, n))
