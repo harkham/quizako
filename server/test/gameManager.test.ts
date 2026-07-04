@@ -132,6 +132,26 @@ describe('déroulement d’une question', () => {
     manager.submitAnswer(alice.id, code, 'Paris')
     expect(manager.getState(code, bob.id).answeredUserIds).toEqual([alice.id])
   })
+  it('désigne le plus rapide parmi les bonnes réponses', async () => {
+    const code = await readyGame()
+    manager.startGame(alice.id, code)
+    clock.t += 10_000
+    manager.submitAnswer(alice.id, code, 'Paris')
+    clock.t += 2_000
+    manager.submitAnswer(bob.id, code, 'paris') // correct aussi, mais plus lent
+    const result = last('question:result')!.payload as {
+      fastest?: { userId: number; pseudo: string; responseMs: number }
+    }
+    expect(result.fastest).toEqual({ userId: alice.id, pseudo: 'alice', responseMs: 10_000 })
+  })
+  it('fastest absent quand personne n’a bon', async () => {
+    const code = await readyGame()
+    manager.startGame(alice.id, code)
+    manager.submitAnswer(alice.id, code, '')
+    manager.submitAnswer(bob.id, code, '')
+    const result = last('question:result')!.payload as { fastest?: unknown }
+    expect(result.fastest).toBeUndefined()
+  })
 })
 
 describe('validation par l’hôte', () => {

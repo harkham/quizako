@@ -268,6 +268,7 @@ export class GameManager extends EventEmitter {
       'INSERT INTO answers (question_id, user_id, text, status, response_ms, points) VALUES (?, ?, ?, ?, ?, ?)'
     )
     const results: { userId: number; pseudo: string; text: string; correct: boolean; points: number }[] = []
+    let fastest: { userId: number; pseudo: string; responseMs: number } | undefined
     for (const [userId, p] of game.players) {
       const a = game.answers.get(userId)
       if (a) {
@@ -276,6 +277,9 @@ export class GameManager extends EventEmitter {
         p.score += a.points
         insert.run(q.id, userId, a.text, a.status, a.responseMs, a.points)
         results.push({ userId, pseudo: p.pseudo, text: a.text, correct, points: a.points })
+        if (correct && (fastest === undefined || a.responseMs < fastest.responseMs)) {
+          fastest = { userId, pseudo: p.pseudo, responseMs: a.responseMs }
+        }
       } else {
         results.push({ userId, pseudo: p.pseudo, text: '', correct: false, points: 0 })
       }
@@ -287,6 +291,7 @@ export class GameManager extends EventEmitter {
       results,
       ranking: this.ranking(game),
       isLast: game.currentIndex === game.questions.length - 1,
+      fastest,
     })
   }
 
