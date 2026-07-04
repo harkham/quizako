@@ -25,7 +25,7 @@ export default function NeonButton({
 }: Props) {
   return (
     <button
-      className={`cursor-pointer rounded-xl font-semibold tracking-wide transition-all duration-200 focus-visible:ring-2 focus-visible:outline-none active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:shadow-none ${
+      className={`relative cursor-pointer overflow-hidden rounded-xl font-semibold tracking-wide transition-all duration-200 before:pointer-events-none before:absolute before:inset-0 before:-translate-x-full before:bg-gradient-to-r before:from-transparent before:via-white/20 before:to-transparent before:transition-transform before:duration-700 hover:before:translate-x-full focus-visible:ring-2 focus-visible:outline-none active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:shadow-none ${
         size === 'lg' ? 'px-8 py-4 text-lg' : 'px-5 py-2.5 text-sm'
       } ${VARIANTS[variant]} ${className}`}
       {...rest}
