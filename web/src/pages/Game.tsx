@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { socket, emitAck } from '../socket'
 import { useAuth } from '../auth'
+import { tick, ding, fanfare, isMuted, setMuted } from '../sound'
 import NeonButton from '../components/NeonButton'
 import ReactionBar from '../components/ReactionBar'
 import ReactionOverlay from '../components/ReactionOverlay'
@@ -40,6 +41,8 @@ export default function Game() {
   const [result, setResult] = useState<QuestionResult | null>(null)
   const [podium, setPodium] = useState<Ranking | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const [muted, setMutedState] = useState(isMuted())
+  const lastTickSecond = useRef(-1)
 
   const isHost = state !== null && user !== null && state.hostUserId === user.id
 
@@ -58,6 +61,7 @@ export default function Game() {
       setAnswerText('')
       setAnsweredCount(0)
       setAnsweredIds([])
+      lastTickSecond.current = -1
       setPending([])
       setResult(null)
       setState((s) => (s ? { ...s, status: 'question' } : s))
@@ -72,11 +76,13 @@ export default function Game() {
       setPending(p.answers)
     }
     const onResult = (r: QuestionResult) => {
+      if (r.results.find((x) => x.userId === user?.id)?.correct) ding()
       setResult(r)
       setPending([])
       setState((s) => (s ? { ...s, status: 'reveal' } : s))
     }
     const onFinished = (p: { ranking: Ranking }) => {
+      fanfare()
       setPodium(p.ranking)
       setState((s) => (s ? { ...s, status: 'finished' } : s))
     }
@@ -121,7 +127,15 @@ export default function Game() {
 
   useEffect(() => {
     if (!question || state?.status !== 'question') return
-    const id = setInterval(() => setRemaining(Math.max(0, question.endsAt - Date.now())), 200)
+    const id = setInterval(() => {
+      const ms = Math.max(0, question.endsAt - Date.now())
+      setRemaining(ms)
+      const sec = Math.ceil(ms / 1000)
+      if (sec <= 3 && sec >= 1 && sec !== lastTickSecond.current) {
+        lastTickSecond.current = sec
+        tick()
+      }
+    }, 200)
     return () => clearInterval(id)
   }, [question, state?.status])
 
@@ -158,6 +172,20 @@ export default function Game() {
   return (
     <div>
       {error && <p className="mb-4 text-center text-sm text-rose-400">{error}</p>}
+
+      <div className="mb-2 flex justify-end">
+        <button
+          type="button"
+          onClick={() => {
+            setMuted(!muted)
+            setMutedState(!muted)
+          }}
+          className="cursor-pointer rounded-lg border border-white/10 px-2.5 py-1 text-sm text-slate-400 transition-colors hover:text-white"
+          aria-label={muted ? 'Activer le son' : 'Couper le son'}
+        >
+          {muted ? '🔇' : '🔊'}
+        </button>
+      </div>
 
       <AnimatePresence mode="wait">
         <motion.div
