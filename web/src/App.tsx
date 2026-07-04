@@ -28,7 +28,7 @@ function NavItem({ to, children }: { to: string; children: ReactNode }) {
 function Layout({ children }: { children: ReactNode }) {
   const { user, logout } = useAuth()
   return (
-    <div className="mx-auto max-w-3xl px-4 pb-16">
+    <div className="mx-auto max-w-5xl px-4 pb-16">
       <nav className="sticky top-3 z-10 mb-8 flex items-center gap-1 rounded-2xl border border-white/10 bg-night/70 px-4 py-2.5 backdrop-blur-xl">
         <Link to="/" className="mr-3">
           <Logo />
