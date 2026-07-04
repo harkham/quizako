@@ -1,0 +1,80 @@
+import { Server } from 'socket.io'
+import { parse } from 'cookie'
+import type { FastifyInstance } from 'fastify'
+import type { DB } from './db.js'
+import { getSessionUser, type SessionUser } from './auth.js'
+import type { GameManager, ManagerEvent } from './gameManager.js'
+
+function errMsg(e: unknown): string {
+  return e instanceof Error ? e.message : 'Erreur inconnue.'
+}
+
+export function attachSockets(app: FastifyInstance, db: DB, manager: GameManager): Server {
+  const io = new Server(app.server)
+
+  io.use((socket, next) => {
+    const cookies = parse(socket.handshake.headers.cookie ?? '')
+    const raw = cookies.session
+    const unsigned = raw ? app.unsignCookie(raw) : { valid: false as const, value: null }
+    const user = unsigned.valid ? getSessionUser(db, unsigned.value ?? undefined) : null
+    if (!user) return next(new Error('Non authentifié.'))
+    socket.data.user = user
+    next()
+  })
+
+  manager.on('event', ({ code, event, payload, toUserId }: ManagerEvent) => {
+    if (toUserId !== undefined) io.to(`user:${toUserId}`).emit(event, payload)
+    else io.to(`game:${code}`).emit(event, payload)
+  })
+
+  io.on('connection', (socket) => {
+    const user = socket.data.user as SessionUser
+    socket.join(`user:${user.id}`)
+    let currentCode: string | null = null
+
+    type Ack = (res: Record<string, unknown>) => void
+    const safe = (fn: () => Record<string, unknown> | void) => (ack?: Ack) => {
+      try {
+        const extra = fn() ?? {}
+        ack?.({ ok: true, ...extra })
+      } catch (e) {
+        ack?.({ ok: false, error: errMsg(e) })
+      }
+    }
+
+    socket.on('game:create', ({ theme, numQuestions }: { theme: string; numQuestions: number }, ack?: Ack) =>
+      safe(() => {
+        const { code } = manager.createGame(user, theme, Number(numQuestions))
+        socket.join(`game:${code}`)
+        currentCode = code
+        return { code }
+      })(ack)
+    )
+
+    socket.on('game:join', ({ code }: { code: string }, ack?: Ack) =>
+      safe(() => {
+        const c = String(code).trim().toUpperCase()
+        manager.joinGame(user, c)
+        socket.join(`game:${c}`)
+        currentCode = c
+        return { state: manager.getState(c, user.id) }
+      })(ack)
+    )
+
+    socket.on('game:start', ({ code }: { code: string }, ack?: Ack) => safe(() => manager.startGame(user.id, code))(ack))
+    socket.on('answer:submit', ({ code, text }: { code: string; text: string }, ack?: Ack) =>
+      safe(() => manager.submitAnswer(user.id, code, String(text ?? '')))(ack)
+    )
+    socket.on('host:validate', ({ code, targetUserId, accepted }: { code: string; targetUserId: number; accepted: boolean }, ack?: Ack) =>
+      safe(() => manager.hostValidate(user.id, code, Number(targetUserId), Boolean(accepted)))(ack)
+    )
+    socket.on('host:next', ({ code }: { code: string }, ack?: Ack) => safe(() => manager.next(user.id, code))(ack))
+    socket.on('game:retry', ({ code }: { code: string }, ack?: Ack) => safe(() => manager.retryGeneration(user.id, code))(ack))
+
+    socket.on('disconnect', () => {
+      if (currentCode) manager.setConnected(user.id, currentCode, false)
+    })
+  })
+
+  return io
+}
