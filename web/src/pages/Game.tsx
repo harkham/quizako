@@ -124,6 +124,13 @@ export default function Game() {
     fn().catch((err) => setError(err instanceof Error ? err.message : 'Erreur.'))
   }
 
+  const validate = (targetUserId: number, accepted: boolean) =>
+    act(() =>
+      emitAck('host:validate', { code, targetUserId, accepted }).then(() =>
+        setPending((ps) => ps.filter((x) => x.userId !== targetUserId))
+      )
+    )
+
   const submitAnswer = (e: FormEvent) => {
     e.preventDefault()
     setAnswered(true)
@@ -199,8 +206,8 @@ export default function Game() {
                 <div className="row" key={p.userId}>
                   <span><strong>{p.pseudo}</strong> : « {p.text} »</span>
                   <span className="spacer" />
-                  <button className="success" onClick={() => act(() => emitAck('host:validate', { code, targetUserId: p.userId, accepted: true }))}>Accepter</button>
-                  <button className="danger" onClick={() => act(() => emitAck('host:validate', { code, targetUserId: p.userId, accepted: false }))}>Refuser</button>
+                  <button className="success" onClick={() => validate(p.userId, true)}>Accepter</button>
+                  <button className="danger" onClick={() => validate(p.userId, false)}>Refuser</button>
                 </div>
               ))}
             </>
