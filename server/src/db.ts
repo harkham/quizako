@@ -21,6 +21,8 @@ CREATE TABLE IF NOT EXISTS games (
   host_user_id INTEGER NOT NULL REFERENCES users(id),
   status TEXT NOT NULL DEFAULT 'generating',
   num_questions INTEGER NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'normal',
+  initial_ms INTEGER,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS game_players (
@@ -54,5 +56,8 @@ export function openDb(path: string): DB {
   db.pragma('journal_mode = WAL')
   db.pragma('foreign_keys = ON')
   db.exec(SCHEMA)
+  const gameColumns = (db.prepare('PRAGMA table_info(games)').all() as { name: string }[]).map((c) => c.name)
+  if (!gameColumns.includes('mode')) db.exec("ALTER TABLE games ADD COLUMN mode TEXT NOT NULL DEFAULT 'normal'")
+  if (!gameColumns.includes('initial_ms')) db.exec('ALTER TABLE games ADD COLUMN initial_ms INTEGER')
   return db
 }

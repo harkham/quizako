@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import Database from 'better-sqlite3'
 import { openDb } from '../src/db.js'
 
 describe('openDb', () => {
@@ -29,6 +30,35 @@ describe('openDb', () => {
     const users = db2!.prepare('SELECT pseudo FROM users').all()
     expect(users).toEqual([{ pseudo: 'a' }])
     db2!.close()
+
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('ajoute mode et initial_ms aux anciennes bases sans les perdre', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'quiz-db-'))
+    const path = join(dir, 'test.db')
+    const legacy = new Database(path)
+    legacy.exec(`
+      CREATE TABLE games (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        code TEXT NOT NULL UNIQUE,
+        theme TEXT NOT NULL,
+        host_user_id INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'generating',
+        num_questions INTEGER NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )
+    `)
+    legacy.exec("INSERT INTO games (code, theme, host_user_id, num_questions) VALUES ('AAAA', 't', 1, 5)")
+    legacy.close()
+
+    const db = openDb(path)
+    const row = db.prepare('SELECT mode, initial_ms FROM games WHERE code = ?').get('AAAA') as {
+      mode: string
+      initial_ms: number | null
+    }
+    expect(row).toEqual({ mode: 'normal', initial_ms: null })
+    db.close()
 
     rmSync(dir, { recursive: true, force: true })
   })
