@@ -1,0 +1,14 @@
+services:
+  quiz:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      - CLAUDE_CODE_OAUTH_TOKEN=${CLAUDE_CODE_OAUTH_TOKEN}
+      - SESSION_SECRET=${SESSION_SECRET}
+    volumes:
+      - quiz-data:/data
+    restart: unless-stopped
+
+volumes:
+  quiz-data:
