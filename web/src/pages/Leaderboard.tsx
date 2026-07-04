@@ -1,7 +1,16 @@
 import { useEffect, useState } from 'react'
+import { motion } from 'motion/react'
 import { api } from '../api'
+import PageTransition from '../components/PageTransition'
+import GlassCard from '../components/GlassCard'
 
 type Row = { pseudo: string; totalScore: number; gamesPlayed: number; wins: number }
+
+const RANK_STYLE: Record<number, string> = {
+  0: 'text-gold',
+  1: 'text-silver',
+  2: 'text-bronze',
+}
 
 export default function Leaderboard() {
   const [players, setPlayers] = useState<Row[] | null>(null)
@@ -13,32 +22,50 @@ export default function Leaderboard() {
       .catch((err) => setError(err instanceof Error ? err.message : 'Erreur.'))
   }, [])
 
-  if (error) return <p className="error center">{error}</p>
-  if (!players) return <p className="center muted">Chargement…</p>
+  if (error) return <p className="mt-16 text-center text-rose-400">{error}</p>
+  if (!players) return <p className="mt-16 text-center text-slate-400">Chargement…</p>
 
   return (
-    <div>
-      <h1>Classement général</h1>
+    <PageTransition>
+      <h1 className="mb-6 text-center font-display text-2xl font-bold tracking-widest uppercase">
+        🏆 Classement général
+      </h1>
       {players.length === 0 ? (
-        <p className="center muted">Aucune partie terminée pour l’instant.</p>
+        <GlassCard className="py-10 text-center text-slate-400">
+          Aucune partie terminée pour l’instant. Le trône est à prendre ! 👑
+        </GlassCard>
       ) : (
-        <table>
-          <thead>
-            <tr><th>#</th><th>Joueur</th><th>Score cumulé</th><th>Parties</th><th>Victoires</th></tr>
-          </thead>
-          <tbody>
-            {players.map((p, i) => (
-              <tr key={p.pseudo}>
-                <td>{i + 1}</td>
-                <td>{p.pseudo}</td>
-                <td>{p.totalScore} pts</td>
-                <td>{p.gamesPlayed}</td>
-                <td>{p.wins}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <GlassCard className="flex flex-col gap-1.5">
+          <div className="mb-1 grid grid-cols-[2.5rem_1fr_6rem_4rem_4.5rem] gap-2 px-3 text-xs tracking-widest text-slate-500 uppercase">
+            <span>#</span>
+            <span>Joueur</span>
+            <span className="text-right">Score</span>
+            <span className="text-center">Parties</span>
+            <span className="text-center">Victoires</span>
+          </div>
+          {players.map((p, i) => (
+            <motion.div
+              key={p.pseudo}
+              initial={{ opacity: 0, x: -16 }}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ delay: 0.1 + i * 0.07 }}
+              className={`grid grid-cols-[2.5rem_1fr_6rem_4rem_4.5rem] items-center gap-2 rounded-lg px-3 py-3 text-sm ${
+                i === 0 ? 'border border-gold/25 bg-gold/5 shadow-glow-gold' : 'bg-white/[0.03]'
+              }`}
+            >
+              <span className={`font-display text-lg font-black ${RANK_STYLE[i] ?? 'text-slate-400'}`}>
+                {i + 1}
+              </span>
+              <span className="truncate font-medium">{p.pseudo}</span>
+              <span className="font-display text-right font-bold text-neon-cyan">
+                {p.totalScore.toLocaleString('fr-FR')}
+              </span>
+              <span className="text-center text-slate-400">{p.gamesPlayed}</span>
+              <span className="text-center text-slate-300">{p.wins}</span>
+            </motion.div>
+          ))}
+        </GlassCard>
       )}
-    </div>
+    </PageTransition>
   )
 }
