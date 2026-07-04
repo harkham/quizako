@@ -6,11 +6,11 @@ import { openDb } from './db.js'
 import { buildApp } from './app.js'
 import { GameManager } from './gameManager.js'
 import { attachSockets } from './sockets.js'
-import { generateQuestions } from './generation.js'
+import { generateQuestions, generateAwards } from './generation.js'
 
 const db = openDb(process.env.DB_PATH ?? './quiz.db')
 const app = buildApp(db)
-const manager = new GameManager(db, { generate: generateQuestions })
+const manager = new GameManager(db, { generate: generateQuestions, generateAwards })
 attachSockets(app, db, manager)
 
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public')

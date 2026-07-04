@@ -3,7 +3,7 @@ import { randomInt } from 'node:crypto'
 import type { DB } from './db.js'
 import { isMatch } from './matching.js'
 import { computePoints } from './scoring.js'
-import type { GeneratedQuestion } from './generation.js'
+import type { Award, AwardsPlayerData, GeneratedQuestion } from './generation.js'
 
 export type ManagerEvent = { code: string; event: string; payload: unknown; toUserId?: number }
 export type GameMode = 'normal' | 'survival'
@@ -61,6 +61,7 @@ const SURVIVAL_BATCH_SIZE = 5
 
 export type ManagerOptions = {
   generate: (theme: string | null, n: number) => Promise<GeneratedQuestion[]>
+  generateAwards?: (players: AwardsPlayerData[]) => Promise<Award[]>
   questionMs?: number
   now?: () => number
 }
@@ -391,7 +392,60 @@ export class GameManager extends EventEmitter {
     for (const r of ranking) upd.run(r.score, r.rank, game.id, r.userId)
     this.updateDbStatus(game, 'finished')
     this.send(game.code, 'game:finished', { ranking })
+    this.runAwards(game, ranking)
     this.games.delete(game.code)
+  }
+
+  // Awards de fin de partie : lancés en fire-and-forget après game:finished.
+  // La partie sort de la map live juste après, donc tout ce qu'il faut est
+  // capturé ici ; les réponses sont relues depuis SQLite où finalizeQuestion
+  // les a déjà persistées. Éphémère : rien n'est stocké.
+  private runAwards(game: LiveGame, ranking: { userId: number; pseudo: string; score: number; rank: number }[]) {
+    const generateAwards = this.opts.generateAwards
+    if (!generateAwards) return
+    const rows = this.db
+      .prepare(
+        `SELECT q.idx, q.text, q.answer, a.user_id, a.text AS given, a.status, a.response_ms
+         FROM questions q LEFT JOIN answers a ON a.question_id = q.id
+         WHERE q.game_id = ? ORDER BY q.idx`
+      )
+      .all(game.id) as {
+      idx: number
+      text: string
+      answer: string
+      user_id: number | null
+      given: string | null
+      status: string | null
+      response_ms: number | null
+    }[]
+    const questions = [...new Map(rows.map((r) => [r.idx, { text: r.text, answer: r.answer }]))].sort((a, b) => a[0] - b[0])
+    // Ordre de cérémonie : du dernier du classement au premier.
+    const players: AwardsPlayerData[] = [...ranking]
+      .sort((a, b) => b.rank - a.rank)
+      .map((r) => ({
+        ...r,
+        answers: questions.map(([idx, q]) => {
+          const row = rows.find((x) => x.idx === idx && x.user_id === r.userId)
+          return {
+            question: q.text,
+            canonical: q.answer,
+            given: row?.given ?? '',
+            correct: row?.status === 'auto_validated' || row?.status === 'host_validated',
+            responseMs: row?.response_ms ?? null,
+          }
+        }),
+      }))
+    const code = game.code
+    const pseudoById = new Map(players.map((p) => [p.userId, p.pseudo]))
+    const orderById = new Map(players.map((p, i) => [p.userId, i]))
+    generateAwards(players)
+      .then((awards) => {
+        const sorted = [...awards].sort((a, b) => orderById.get(a.userId)! - orderById.get(b.userId)!)
+        this.send(code, 'awards:ready', {
+          awards: sorted.map((a) => ({ ...a, pseudo: pseudoById.get(a.userId)! })),
+        })
+      })
+      .catch(() => this.send(code, 'awards:failed', {}))
   }
 
   private ranking(game: LiveGame) {

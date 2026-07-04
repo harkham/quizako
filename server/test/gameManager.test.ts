@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { openDb, type DB } from '../src/db.js'
 import { GameManager, type ManagerEvent } from '../src/gameManager.js'
+import type { AwardsPlayerData, Award } from '../src/generation.js'
 
 const QUESTIONS = [
   { text: 'Capitale de la France ?', answer: 'Paris', accepted: [] },
@@ -295,5 +296,68 @@ describe('fin de partie', () => {
       .prepare("SELECT gp.rank FROM game_players gp JOIN games g ON g.id = gp.game_id WHERE g.status = 'finished' ORDER BY gp.rank")
       .all() as { rank: number }[]
     expect(rows.map((r) => r.rank)).toEqual([1, 2])
+  })
+})
+
+describe('awards de fin de partie', () => {
+  function awardsManager(generateAwards: (players: AwardsPlayerData[]) => Promise<Award[]>) {
+    const m = new GameManager(db, { generate: async () => QUESTIONS, generateAwards, questionMs: 25_000, now: () => clock.t })
+    const evts: ManagerEvent[] = []
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    return { m, evts }
+  }
+
+  // Partie complète : alice répond juste aux deux questions, bob ne répond rien.
+  async function playFullGame(m: GameManager): Promise<void> {
+    const { code } = m.createGame(alice, 'la France', 2)
+    await tick()
+    m.joinGame(bob, code)
+    m.startGame(alice.id, code)
+    m.submitAnswer(alice.id, code, 'Paris')
+    m.submitAnswer(bob.id, code, '')
+    m.next(alice.id, code)
+    m.submitAnswer(alice.id, code, 'Hugo')
+    m.submitAnswer(bob.id, code, '')
+    m.next(alice.id, code)
+    await tick()
+  }
+
+  it('émet awards:ready avec un award par joueur, pseudo résolu, du dernier au premier', async () => {
+    let received: AwardsPlayerData[] = []
+    const { m, evts } = awardsManager(async (players) => {
+      received = players
+      return players.map((p) => ({ userId: p.userId, title: `Titre ${p.pseudo}`, reason: 'Parce que.' }))
+    })
+    await playFullGame(m)
+    const ready = [...evts].reverse().find((e) => e.event === 'awards:ready')!
+    expect(ready).toBeDefined()
+    expect(ready.toUserId).toBeUndefined() // diffusé à toute la room
+    const payload = ready.payload as { awards: { userId: number; pseudo: string; title: string; reason: string }[] }
+    // ordre de cérémonie : bob (dernier) d'abord, alice (première) en dernier
+    expect(payload.awards.map((a) => a.pseudo)).toEqual(['bob', 'alice'])
+    expect(payload.awards[0]).toMatchObject({ userId: bob.id, title: 'Titre bob', reason: 'Parce que.' })
+    // les données transmises au générateur contiennent les vraies réponses
+    const aliceData = received.find((p) => p.userId === alice.id)!
+    expect(aliceData.rank).toBe(1)
+    expect(aliceData.answers.map((a) => a.given)).toEqual(['Paris', 'Hugo'])
+    expect(aliceData.answers.every((a) => a.correct)).toBe(true)
+    const bobData = received.find((p) => p.userId === bob.id)!
+    expect(bobData.answers.map((a) => a.given)).toEqual(['', ''])
+    expect(bobData.answers.map((a) => a.canonical)).toEqual(['Paris', 'Victor Hugo'])
+    expect(bobData.answers.every((a) => a.correct)).toBe(false)
+  })
+
+  it('émet awards:failed si la génération échoue', async () => {
+    const { m, evts } = awardsManager(async () => {
+      throw new Error('boom')
+    })
+    await playFullGame(m)
+    expect(evts.some((e) => e.event === 'awards:failed')).toBe(true)
+    expect(evts.some((e) => e.event === 'awards:ready')).toBe(false)
+  })
+
+  it("n'émet rien si aucun générateur d'awards n'est fourni", async () => {
+    await playFullGame(manager) // manager global du beforeEach, sans generateAwards
+    expect(events.some((e) => e.event === 'awards:ready' || e.event === 'awards:failed')).toBe(false)
   })
 })
