@@ -4,6 +4,8 @@ import { AnimatePresence, motion } from 'motion/react'
 import { socket, emitAck } from '../socket'
 import { useAuth } from '../auth'
 import NeonButton from '../components/NeonButton'
+import ReactionBar from '../components/ReactionBar'
+import ReactionOverlay from '../components/ReactionOverlay'
 import GeneratingScreen from '../screens/GeneratingScreen'
 import FailedScreen from '../screens/FailedScreen'
 import LobbyScreen from '../screens/LobbyScreen'
@@ -229,6 +231,9 @@ export default function Game() {
           )}
         </motion.div>
       </AnimatePresence>
+
+      <ReactionOverlay />
+      <ReactionBar onReact={(emoji) => socket.emit('reaction:send', { code, emoji })} />
     </div>
   )
 }
