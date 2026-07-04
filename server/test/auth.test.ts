@@ -29,6 +29,14 @@ describe('POST /api/register', () => {
     expect((await register('a')).statusCode).toBe(400)
     expect((await register('bob', '123')).statusCode).toBe(400)
   })
+  it('refuse un corps avec des valeurs non-string', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/register',
+      payload: { pseudo: 123, password: 123456 },
+    })
+    expect(res.statusCode).toBe(400)
+  })
 })
 
 describe('POST /api/login', () => {
@@ -41,6 +49,14 @@ describe('POST /api/login', () => {
   it('refuse un mauvais mot de passe', async () => {
     await register()
     const res = await app.inject({ method: 'POST', url: '/api/login', payload: { pseudo: 'alice', password: 'mauvais' } })
+    expect(res.statusCode).toBe(401)
+  })
+  it('refuse un corps avec des valeurs non-string', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/login',
+      payload: { pseudo: 123, password: 123456 },
+    })
     expect(res.statusCode).toBe(401)
   })
 })

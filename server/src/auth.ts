@@ -46,10 +46,10 @@ function setSessionCookie(reply: FastifyReply, token: string) {
 export function registerAuthRoutes(app: FastifyInstance, db: DB) {
   app.post('/api/register', async (req, reply) => {
     const { pseudo, password } = (req.body ?? {}) as { pseudo?: string; password?: string }
-    if (!pseudo || pseudo.trim().length < 2 || pseudo.trim().length > 20) {
+    if (typeof pseudo !== 'string' || pseudo.trim().length < 2 || pseudo.trim().length > 20) {
       return reply.code(400).send({ error: 'Le pseudo doit faire entre 2 et 20 caractères.' })
     }
-    if (!password || password.length < 6) {
+    if (typeof password !== 'string' || password.length < 6) {
       return reply.code(400).send({ error: 'Le mot de passe doit faire au moins 6 caractères.' })
     }
     const hash = await argon2.hash(password)
@@ -68,12 +68,12 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB) {
 
   app.post('/api/login', async (req, reply) => {
     const { pseudo, password } = (req.body ?? {}) as { pseudo?: string; password?: string }
-    const row = pseudo
+    const row = typeof pseudo === 'string'
       ? (db.prepare('SELECT id, pseudo, password_hash FROM users WHERE pseudo = ?').get(pseudo.trim()) as
           | { id: number; pseudo: string; password_hash: string }
           | undefined)
       : undefined
-    if (!row || !password || !(await argon2.verify(row.password_hash, password))) {
+    if (!row || typeof password !== 'string' || !(await argon2.verify(row.password_hash, password))) {
       return reply.code(401).send({ error: 'Pseudo ou mot de passe incorrect.' })
     }
     setSessionCookie(reply, createSession(db, row.id))
