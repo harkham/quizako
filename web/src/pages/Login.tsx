@@ -1,6 +1,11 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth'
+import PageTransition from '../components/PageTransition'
+import GlassCard from '../components/GlassCard'
+import NeonButton from '../components/NeonButton'
+import NeonInput from '../components/NeonInput'
+import Logo from '../components/Logo'
 
 export default function Login() {
   const { login } = useAuth()
@@ -20,18 +25,34 @@ export default function Login() {
   }
 
   return (
-    <div>
-      <h1>Quiz entre amis</h1>
-      <form onSubmit={submit}>
-        <h2>Connexion</h2>
-        {error && <p className="error">{error}</p>}
-        <input placeholder="Pseudo" value={pseudo} onChange={(e) => setPseudo(e.target.value)} />
-        <input type="password" placeholder="Mot de passe" value={password} onChange={(e) => setPassword(e.target.value)} />
-        <button type="submit">Se connecter</button>
-        <p className="center muted">
-          Pas de compte ? <Link to="/register">S’inscrire</Link>
-        </p>
-      </form>
-    </div>
+    <PageTransition>
+      <div className="flex min-h-[85vh] flex-col items-center justify-center gap-10 px-4">
+        <Logo size="lg" />
+        <GlassCard glow="violet" className="w-full max-w-md">
+          <form onSubmit={submit} className="flex flex-col gap-4">
+            <h2 className="text-center font-display text-lg font-bold tracking-widest text-slate-200 uppercase">
+              Connexion
+            </h2>
+            {error && <p className="text-center text-sm text-rose-400">{error}</p>}
+            <NeonInput placeholder="Pseudo" value={pseudo} onChange={(e) => setPseudo(e.target.value)} />
+            <NeonInput
+              type="password"
+              placeholder="Mot de passe"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            <NeonButton type="submit" size="lg">
+              Se connecter
+            </NeonButton>
+            <p className="text-center text-sm text-slate-400">
+              Pas de compte ?{' '}
+              <Link to="/register" className="text-neon-cyan hover:underline">
+                S’inscrire
+              </Link>
+            </p>
+          </form>
+        </GlassCard>
+      </div>
+    </PageTransition>
   )
 }
