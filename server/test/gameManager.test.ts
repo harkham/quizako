@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { openDb, type DB } from '../src/db.js'
 import { GameManager, type ManagerEvent } from '../src/gameManager.js'
 
@@ -101,6 +101,80 @@ describe('mode survie — création', () => {
       initial_ms: number | null
     }
     expect(row).toEqual({ mode: 'normal', initial_ms: null })
+  })
+  it('génère un premier lot de 5 questions (et non numQuestions)', async () => {
+    const gen = vi.fn(async (_theme: string | null, n: number) => Array.from({ length: n }, (_, i) => ({
+      text: `Q${i} ?`,
+      answer: `R${i}`,
+      accepted: [],
+    })))
+    const m = new GameManager(db, { generate: gen, now: () => clock.t })
+    const { code } = m.createGame(alice, 'x', 0, 'survival', 60_000)
+    await tick()
+    expect(m.getState(code, alice.id).status).toBe('lobby')
+    expect(gen).toHaveBeenCalledWith('x', 5)
+    expect((db.prepare('SELECT COUNT(*) AS c FROM questions').get() as { c: number }).c).toBe(5)
+  })
+})
+
+describe('mode survie — génération à la volée', () => {
+  let batchesRequested: number[]
+  let genImpl: (theme: string | null, n: number) => Promise<{ text: string; answer: string; accepted: string[] }[]>
+  let m: GameManager
+
+  beforeEach(() => {
+    batchesRequested = []
+    let counter = 0
+    genImpl = async (_theme, n) => {
+      batchesRequested.push(n)
+      return Array.from({ length: n }, () => {
+        counter += 1
+        return { text: `Q${counter} ?`, answer: `R${counter}`, accepted: [] }
+      })
+    }
+    m = new GameManager(db, { generate: (theme, n) => genImpl(theme, n), now: () => clock.t })
+  })
+
+  async function readySurvivalGame(initialMs = 60_000): Promise<string> {
+    const { code } = m.createGame(alice, 'x', 0, 'survival', initialMs)
+    await tick()
+    m.joinGame(bob, code)
+    return code
+  }
+
+  it('déclenche la génération du lot suivant en arrière-plan avant la fin du lot courant', async () => {
+    const code = await readySurvivalGame()
+    m.startGame(alice.id, code) // lot de 5, questions idx 0..4
+    // avancer jusqu'à l'avant-dernière question du lot (idx 3) : le lot suivant doit être demandé
+    for (let i = 0; i < 3; i++) {
+      m.submitAnswer(alice.id, code, `R${i + 1}`)
+      m.submitAnswer(bob.id, code, `R${i + 1}`)
+      m.next(alice.id, code)
+    }
+    await tick()
+    expect(batchesRequested).toEqual([5, 5]) // premier lot + lot suivant déjà demandé
+  })
+
+  it('affiche un écran d’attente (generating) si le lot suivant n’est pas prêt à temps', async () => {
+    let resolveSlowBatch!: () => void
+    let slowBatchCalls = 0
+    genImpl = async (_theme, n) => {
+      slowBatchCalls += 1
+      if (slowBatchCalls === 1) return Array.from({ length: n }, (_, i) => ({ text: `Q${i} ?`, answer: `R${i}`, accepted: [] }))
+      await new Promise<void>((resolve) => { resolveSlowBatch = resolve })
+      return Array.from({ length: n }, (_, i) => ({ text: `Q2-${i} ?`, answer: `R2-${i}`, accepted: [] }))
+    }
+    const code = await readySurvivalGame()
+    m.startGame(alice.id, code)
+    for (let i = 0; i < 5; i++) {
+      m.submitAnswer(alice.id, code, `R${i}`)
+      m.submitAnswer(bob.id, code, `R${i}`)
+      m.next(alice.id, code) // la 5e itération tente de passer à idx 5 : hors du lot 1, lot 2 pas prêt
+    }
+    expect(m.getState(code, alice.id).status).toBe('generating')
+    resolveSlowBatch()
+    await tick()
+    expect(m.getState(code, alice.id).status).toBe('question')
   })
 })
 

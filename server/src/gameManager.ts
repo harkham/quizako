@@ -57,6 +57,7 @@ type LiveGame = {
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const SURVIVAL_MIN_MS = 30_000
 const SURVIVAL_MAX_MS = 600_000
+const SURVIVAL_BATCH_SIZE = 5
 
 export type ManagerOptions = {
   generate: (theme: string | null, n: number) => Promise<GeneratedQuestion[]>
@@ -168,15 +169,11 @@ export class GameManager extends EventEmitter {
     game.error = undefined
     this.updateDbStatus(game, 'generating')
     this.send(game.code, 'generation:status', { status: 'generating' })
+    const n = game.mode === 'survival' ? SURVIVAL_BATCH_SIZE : game.numQuestions
     this.opts
-      .generate(game.randomTheme ? null : game.theme, game.numQuestions)
+      .generate(game.randomTheme ? null : game.theme, n)
       .then((qs) => {
-        this.db.prepare('DELETE FROM questions WHERE game_id = ?').run(game.id)
-        const insert = this.db.prepare('INSERT INTO questions (game_id, idx, text, answer, accepted) VALUES (?, ?, ?, ?, ?)')
-        game.questions = qs.map((q, i) => {
-          const r = insert.run(game.id, i, q.text, q.answer, JSON.stringify(q.accepted))
-          return { id: Number(r.lastInsertRowid), ...q }
-        })
+        this.appendQuestions(game, qs)
         game.status = 'lobby'
         this.updateDbStatus(game, 'lobby')
         this.send(game.code, 'game:state', this.stateOf(game))
@@ -189,10 +186,57 @@ export class GameManager extends EventEmitter {
       })
   }
 
+  private appendQuestions(game: LiveGame, qs: GeneratedQuestion[]) {
+    if (game.mode !== 'survival') this.db.prepare('DELETE FROM questions WHERE game_id = ?').run(game.id)
+    const insert = this.db.prepare('INSERT INTO questions (game_id, idx, text, answer, accepted) VALUES (?, ?, ?, ?, ?)')
+    const startIdx = game.questions.length
+    const added = qs.map((q, i) => {
+      const r = insert.run(game.id, startIdx + i, q.text, q.answer, JSON.stringify(q.accepted))
+      return { id: Number(r.lastInsertRowid), ...q }
+    })
+    game.questions.push(...added)
+  }
+
+  private ensureNextBatch(game: LiveGame): Promise<void> {
+    if (game.pendingBatch) return game.pendingBatch
+    const promise = this.opts
+      .generate(game.randomTheme ? null : game.theme, SURVIVAL_BATCH_SIZE)
+      .then((qs) => {
+        this.appendQuestions(game, qs)
+      })
+      .catch((err: unknown) => {
+        game.error = err instanceof Error ? err.message : String(err)
+        throw err
+      })
+      .finally(() => {
+        game.pendingBatch = undefined
+      })
+    game.pendingBatch = promise
+    return promise
+  }
+
+  private awaitNextBatch(game: LiveGame, idx: number) {
+    game.status = 'generating'
+    this.updateDbStatus(game, 'generating')
+    this.send(game.code, 'generation:status', { status: 'generating' })
+    this.ensureNextBatch(game)
+      .then(() => this.startQuestion(game, idx))
+      .catch((err: unknown) => {
+        game.status = 'failed'
+        game.error = err instanceof Error ? err.message : String(err)
+        this.updateDbStatus(game, 'failed')
+        this.send(game.code, 'generation:status', { status: 'failed', error: game.error })
+      })
+  }
+
   retryGeneration(userId: number, code: string) {
     const game = this.mustGet(code)
     this.mustBeHost(game, userId)
     if (game.status !== 'failed') throw new Error('La génération n’a pas échoué.')
+    if (game.mode === 'survival' && game.currentIndex >= 0) {
+      this.awaitNextBatch(game, game.currentIndex + 1)
+      return
+    }
     this.runGeneration(game)
   }
 
@@ -219,6 +263,10 @@ export class GameManager extends EventEmitter {
   }
 
   private startQuestion(game: LiveGame, idx: number) {
+    if (game.mode === 'survival' && idx >= game.questions.length) {
+      this.awaitNextBatch(game, idx)
+      return
+    }
     game.currentIndex = idx
     game.status = 'question'
     game.answers = new Map()
@@ -228,11 +276,14 @@ export class GameManager extends EventEmitter {
       index: idx,
       total: game.questions.length,
       text: q.text,
-      durationMs: this.questionMs,
+      durationMs: game.mode === 'survival' ? game.initialMs : this.questionMs,
     })
     clearTimeout(game.timer)
     game.timer = setTimeout(() => this.endQuestion(game.code), this.questionMs)
     game.timer.unref?.()
+    if (game.mode === 'survival' && idx >= game.questions.length - 2) {
+      this.ensureNextBatch(game).catch(() => {})
+    }
   }
 
   submitAnswer(userId: number, code: string, text: string) {
@@ -329,7 +380,7 @@ export class GameManager extends EventEmitter {
     const game = this.mustGet(code)
     this.mustBeHost(game, userId)
     if (game.status !== 'reveal') throw new Error('La question n’est pas terminée.')
-    if (game.currentIndex >= game.questions.length - 1) this.finishGame(game)
+    if (game.mode !== 'survival' && game.currentIndex >= game.questions.length - 1) this.finishGame(game)
     else this.startQuestion(game, game.currentIndex + 1)
   }
 
