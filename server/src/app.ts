@@ -2,10 +2,12 @@ import fastify, { type FastifyInstance } from 'fastify'
 import cookie from '@fastify/cookie'
 import type { DB } from './db.js'
 import { registerAuthRoutes } from './auth.js'
+import { registerHistoryRoutes } from './history.js'
 
 export function buildApp(db: DB): FastifyInstance {
   const app = fastify()
   app.register(cookie, { secret: process.env.SESSION_SECRET ?? 'dev-secret-change-me' })
   registerAuthRoutes(app, db)
+  registerHistoryRoutes(app, db)
   return app
 }
