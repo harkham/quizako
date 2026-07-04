@@ -45,6 +45,17 @@ export default function RevealScreen({ result, isHost, onNext }: Props) {
         >
           {result.answer}
         </motion.h2>
+        {result.fastest && (
+          <motion.p
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.5 }}
+            className="mt-3 text-sm text-amber-300"
+          >
+            ⚡ Le plus rapide : <span className="font-semibold">{result.fastest.pseudo}</span>{' '}
+            ({(result.fastest.responseMs / 1000).toFixed(1).replace('.', ',')} s)
+          </motion.p>
+        )}
       </GlassCard>
 
       <GlassCard className="flex flex-col gap-2">

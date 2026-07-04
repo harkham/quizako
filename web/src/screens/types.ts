@@ -22,6 +22,7 @@ export type QuestionResult = {
   answer: string
   results: { userId: number; pseudo: string; text: string; correct: boolean; points: number }[]
   ranking: { userId: number; pseudo: string; score: number; rank: number }[]
+  fastest?: { userId: number; pseudo: string; responseMs: number }
   isLast: boolean
 }
 
