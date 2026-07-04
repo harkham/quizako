@@ -1,13 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
-import {
-  motion,
-  useMotionValue,
-  useReducedMotion,
-  useSpring,
-  useTransform,
-  type Variants,
-} from 'motion/react'
+import { motion, useReducedMotion, type Variants } from 'motion/react'
 import { emitAck } from '../socket'
 import GlassCard from '../components/GlassCard'
 import NeonButton from '../components/NeonButton'
@@ -32,10 +25,6 @@ const item: Variants = {
 
 function TiltCard({ glow, children }: { glow: 'violet' | 'cyan'; children: ReactNode }) {
   const reduced = useReducedMotion()
-  const px = useMotionValue(0.5)
-  const py = useMotionValue(0.5)
-  const rotateX = useSpring(useTransform(py, [0, 1], [6, -6]), { stiffness: 200, damping: 20 })
-  const rotateY = useSpring(useTransform(px, [0, 1], [-6, 6]), { stiffness: 200, damping: 20 })
 
   const hoverGlow =
     glow === 'violet'
@@ -45,16 +34,9 @@ function TiltCard({ glow, children }: { glow: 'violet' | 'cyan'; children: React
   return (
     <motion.div
       variants={item}
-      style={reduced ? undefined : { rotateX, rotateY, transformPerspective: 900 }}
-      onMouseMove={(e) => {
-        const r = e.currentTarget.getBoundingClientRect()
-        px.set((e.clientX - r.left) / r.width)
-        py.set((e.clientY - r.top) / r.height)
-      }}
-      onMouseLeave={() => {
-        px.set(0.5)
-        py.set(0.5)
-      }}
+      style={{ transformPerspective: 900 }}
+      whileHover={reduced ? undefined : { rotateY: glow === 'violet' ? 7 : -7 }}
+      transition={{ type: 'spring', stiffness: 200, damping: 20 }}
     >
       <GlassCard glow={glow} className={`flex h-full flex-col transition-shadow duration-300 ${hoverGlow}`}>
         {children}
