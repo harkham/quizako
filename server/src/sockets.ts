@@ -5,6 +5,9 @@ import type { DB } from './db.js'
 import { getSessionUser, type SessionUser } from './auth.js'
 import type { GameManager, ManagerEvent } from './gameManager.js'
 
+export const REACTION_EMOJIS = ['😂', '🔥', '😱', '👏', '🙈', '🤔']
+const REACTION_THROTTLE_MS = 500
+
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : 'Erreur inconnue.'
 }
@@ -31,6 +34,7 @@ export function attachSockets(app: FastifyInstance, db: DB, manager: GameManager
     const user = socket.data.user as SessionUser
     socket.join(`user:${user.id}`)
     let currentCode: string | null = null
+    let lastReactionAt = 0
 
     type Ack = (res: Record<string, unknown>) => void
     const safe = (fn: () => Record<string, unknown> | void) => (ack?: Ack) => {
@@ -70,6 +74,18 @@ export function attachSockets(app: FastifyInstance, db: DB, manager: GameManager
     )
     socket.on('host:next', ({ code }: { code: string }, ack?: Ack) => safe(() => manager.next(user.id, code))(ack))
     socket.on('game:retry', ({ code }: { code: string }, ack?: Ack) => safe(() => manager.retryGeneration(user.id, code))(ack))
+
+    socket.on('reaction:send', ({ code, emoji }: { code: string; emoji: string }, ack?: Ack) =>
+      safe(() => {
+        const c = String(code).trim().toUpperCase()
+        if (!socket.rooms.has(`game:${c}`)) throw new Error('Vous n’êtes pas dans cette partie.')
+        if (!REACTION_EMOJIS.includes(emoji)) throw new Error('Réaction inconnue.')
+        const now = Date.now()
+        if (now - lastReactionAt < REACTION_THROTTLE_MS) return // spam : ignoré silencieusement
+        lastReactionAt = now
+        io.to(`game:${c}`).emit('reaction:new', { userId: user.id, pseudo: user.pseudo, emoji })
+      })(ack)
+    )
 
     socket.on('disconnect', () => {
       if (currentCode) manager.setConnected(user.id, currentCode, false)

@@ -79,4 +79,33 @@ describe('sockets', () => {
     const podium = await finished
     expect(podium.ranking[0].pseudo).toBe('alice')
   })
+
+  it('reaction:send : diffuse aux joueurs, valide la palette et throttle', async () => {
+    const host = await connectAs('alice')
+    const player = await connectAs('bob')
+    const created = await emitAck(host, 'game:create', { theme: 'x', numQuestions: 1 })
+    const code = created.code as string
+    await new Promise((r) => setTimeout(r, 20)) // génération (stub) → lobby
+    await emitAck(player, 'game:join', { code })
+
+    const received: { pseudo: string; emoji: string }[] = []
+    player.on('reaction:new', (p: { pseudo: string; emoji: string }) => received.push(p))
+
+    expect((await emitAck(host, 'reaction:send', { code, emoji: '🔥' })).ok).toBe(true)
+    // hors palette → erreur
+    expect((await emitAck(host, 'reaction:send', { code, emoji: '💣' })).ok).toBe(false)
+    // throttle : une deuxième réaction immédiate est ignorée silencieusement (ack ok, pas de broadcast)
+    expect((await emitAck(host, 'reaction:send', { code, emoji: '👏' })).ok).toBe(true)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(received).toEqual([{ userId: expect.any(Number), pseudo: 'alice', emoji: '🔥' }])
+  })
+
+  it('reaction:send : refuse un joueur qui n’a pas rejoint la partie', async () => {
+    const host = await connectAs('alice')
+    const stranger = await connectAs('mallory')
+    const created = await emitAck(host, 'game:create', { theme: 'x', numQuestions: 1 })
+    const code = created.code as string
+    const res = await emitAck(stranger, 'reaction:send', { code, emoji: '🔥' })
+    expect(res.ok).toBe(false)
+  })
 })
