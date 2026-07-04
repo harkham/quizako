@@ -50,10 +50,10 @@ export default function Home() {
               Créer une partie
             </h2>
             <p className="text-sm text-slate-400">
-              Choisis n’importe quel thème, Claude invente les questions.
+              Choisis un thème — ou laisse vide pour un quiz surprise.
             </p>
             <NeonInput
-              placeholder="Thème (ex. cinéma des années 90)"
+              placeholder="Thème (vide = questions aléatoires)"
               value={theme}
               onChange={(e) => setTheme(e.target.value)}
             />
@@ -69,7 +69,7 @@ export default function Home() {
               />
             </label>
             <div className="flex-1" />
-            <NeonButton type="submit" size="lg" disabled={creating || !theme.trim()}>
+            <NeonButton type="submit" size="lg" disabled={creating}>
               {creating ? 'Création…' : '🚀 Créer la partie'}
             </NeonButton>
           </form>
