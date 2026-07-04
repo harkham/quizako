@@ -125,6 +125,13 @@ describe('déroulement d’une question', () => {
     manager.submitAnswer(alice.id, code, 'Paris')
     expect(() => manager.submitAnswer(alice.id, code, 'Paris')).toThrow(/répondu/)
   })
+  it('expose answeredUserIds pendant la question (survie au refresh)', async () => {
+    const code = await readyGame()
+    manager.startGame(alice.id, code)
+    expect(manager.getState(code, bob.id).answeredUserIds).toEqual([])
+    manager.submitAnswer(alice.id, code, 'Paris')
+    expect(manager.getState(code, bob.id).answeredUserIds).toEqual([alice.id])
+  })
 })
 
 describe('validation par l’hôte', () => {

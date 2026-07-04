@@ -17,6 +17,7 @@ export type GameState = {
   currentIndex: number
   players: PlayerView[]
   question?: { index: number; total: number; text: string; remainingMs: number }
+  answeredUserIds?: number[]
   pendingValidation?: { userId: number; pseudo: string; text: string }[]
   canonicalAnswer?: string
   error?: string
@@ -352,6 +353,7 @@ export class GameManager extends EventEmitter {
         text: q.text,
         remainingMs: Math.max(0, this.questionMs - (this.now() - game.questionStartedAt)),
       }
+      state.answeredUserIds = [...game.answers.keys()]
     }
     if (game.status === 'validating' && userId === game.hostUserId) {
       const q = game.questions[game.currentIndex]
