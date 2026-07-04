@@ -59,6 +59,22 @@ describe('création et génération', () => {
     failing.retryGeneration(alice.id, code)
     expect(failing.getState(code, alice.id).status).toBe('generating')
   })
+  it('un thème vide crée une partie « Culture générale » et génère sans thème', async () => {
+    const themes: (string | null)[] = []
+    const m = new GameManager(db, {
+      generate: async (theme) => {
+        themes.push(theme)
+        return QUESTIONS
+      },
+      now: () => clock.t,
+    })
+    const { code } = m.createGame(alice, '   ', 2)
+    await tick()
+    const state = m.getState(code, alice.id)
+    expect(state.theme).toBe('Culture générale')
+    expect(state.status).toBe('lobby')
+    expect(themes).toEqual([null])
+  })
 })
 
 describe('lobby', () => {

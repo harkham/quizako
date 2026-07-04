@@ -33,6 +33,7 @@ type LiveGame = {
   id: number
   code: string
   theme: string
+  randomTheme: boolean
   hostUserId: number
   status: GameStatus
   numQuestions: number
@@ -48,7 +49,7 @@ type LiveGame = {
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 
 export type ManagerOptions = {
-  generate: (theme: string, n: number) => Promise<GeneratedQuestion[]>
+  generate: (theme: string | null, n: number) => Promise<GeneratedQuestion[]>
   questionMs?: number
   now?: () => number
 }
@@ -103,17 +104,19 @@ export class GameManager extends EventEmitter {
 
   createGame(user: { id: number; pseudo: string }, theme: string, numQuestions: number): { code: string } {
     const t = theme.trim()
-    if (!t) throw new Error('Le thème est obligatoire.')
+    const randomTheme = !t
+    const displayTheme = randomTheme ? 'Culture générale' : t
     const n = Math.floor(numQuestions)
     if (!Number.isFinite(n) || n < 1 || n > 30) throw new Error('Nombre de questions entre 1 et 30.')
     const code = this.newCode()
     const res = this.db
       .prepare("INSERT INTO games (code, theme, host_user_id, status, num_questions) VALUES (?, ?, ?, 'generating', ?)")
-      .run(code, t, user.id, n)
+      .run(code, displayTheme, user.id, n)
     const game: LiveGame = {
       id: Number(res.lastInsertRowid),
       code,
-      theme: t,
+      theme: displayTheme,
+      randomTheme,
       hostUserId: user.id,
       status: 'generating',
       numQuestions: n,
@@ -135,7 +138,7 @@ export class GameManager extends EventEmitter {
     this.updateDbStatus(game, 'generating')
     this.send(game.code, 'generation:status', { status: 'generating' })
     this.opts
-      .generate(game.theme, game.numQuestions)
+      .generate(game.randomTheme ? null : game.theme, game.numQuestions)
       .then((qs) => {
         this.db.prepare('DELETE FROM questions WHERE game_id = ?').run(game.id)
         const insert = this.db.prepare('INSERT INTO questions (game_id, idx, text, answer, accepted) VALUES (?, ?, ?, ?, ?)')
