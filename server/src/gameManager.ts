@@ -1,0 +1,362 @@
+import { EventEmitter } from 'node:events'
+import { randomInt } from 'node:crypto'
+import type { DB } from './db.js'
+import { isMatch } from './matching.js'
+import { computePoints } from './scoring.js'
+import type { GeneratedQuestion } from './generation.js'
+
+export type ManagerEvent = { code: string; event: string; payload: unknown; toUserId?: number }
+export type GameStatus = 'generating' | 'lobby' | 'question' | 'validating' | 'reveal' | 'finished' | 'failed'
+export type PlayerView = { userId: number; pseudo: string; score: number; connected: boolean }
+export type GameState = {
+  code: string
+  theme: string
+  status: GameStatus
+  hostUserId: number
+  numQuestions: number
+  currentIndex: number
+  players: PlayerView[]
+  question?: { index: number; total: number; text: string; remainingMs: number }
+  pendingValidation?: { userId: number; pseudo: string; text: string }[]
+  canonicalAnswer?: string
+  error?: string
+}
+
+type LiveAnswer = {
+  text: string
+  responseMs: number
+  status: 'pending' | 'auto_validated' | 'host_validated' | 'rejected'
+  points: number
+}
+
+type LiveGame = {
+  id: number
+  code: string
+  theme: string
+  hostUserId: number
+  status: GameStatus
+  numQuestions: number
+  questions: { id: number; text: string; answer: string; accepted: string[] }[]
+  players: Map<number, PlayerView>
+  currentIndex: number
+  questionStartedAt: number
+  answers: Map<number, LiveAnswer>
+  error?: string
+  timer?: ReturnType<typeof setTimeout>
+}
+
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+
+export type ManagerOptions = {
+  generate: (theme: string, n: number) => Promise<GeneratedQuestion[]>
+  questionMs?: number
+  now?: () => number
+}
+
+export class GameManager extends EventEmitter {
+  private games = new Map<string, LiveGame>()
+  private questionMs: number
+  private now: () => number
+
+  constructor(private db: DB, private opts: ManagerOptions) {
+    super()
+    this.questionMs = opts.questionMs ?? 25_000
+    this.now = opts.now ?? Date.now
+  }
+
+  private send(code: string, event: string, payload: unknown, toUserId?: number) {
+    const e: ManagerEvent = toUserId === undefined ? { code, event, payload } : { code, event, payload, toUserId }
+    this.emit('event', e)
+  }
+
+  private mustGet(code: string): LiveGame {
+    const game = this.games.get(code)
+    if (!game) throw new Error('Partie introuvable.')
+    return game
+  }
+
+  private mustBeHost(game: LiveGame, userId: number) {
+    if (game.hostUserId !== userId) throw new Error("Seul l'hôte peut faire ça.")
+  }
+
+  private updateDbStatus(game: LiveGame, status: string) {
+    this.db.prepare('UPDATE games SET status = ? WHERE id = ?').run(status, game.id)
+  }
+
+  private newCode(): string {
+    for (;;) {
+      let code = ''
+      for (let i = 0; i < 4; i++) code += CODE_CHARS[randomInt(CODE_CHARS.length)]
+      if (!this.games.has(code) && !this.db.prepare('SELECT 1 FROM games WHERE code = ?').get(code)) return code
+    }
+  }
+
+  private addPlayer(game: LiveGame, user: { id: number; pseudo: string }) {
+    this.db
+      .prepare('INSERT OR IGNORE INTO game_players (game_id, user_id) VALUES (?, ?)')
+      .run(game.id, user.id)
+    if (!game.players.has(user.id)) {
+      game.players.set(user.id, { userId: user.id, pseudo: user.pseudo, score: 0, connected: true })
+    }
+    this.send(game.code, 'lobby:update', { players: [...game.players.values()] })
+  }
+
+  createGame(user: { id: number; pseudo: string }, theme: string, numQuestions: number): { code: string } {
+    const t = theme.trim()
+    if (!t) throw new Error('Le thème est obligatoire.')
+    const n = Math.floor(numQuestions)
+    if (!Number.isFinite(n) || n < 1 || n > 30) throw new Error('Nombre de questions entre 1 et 30.')
+    const code = this.newCode()
+    const res = this.db
+      .prepare("INSERT INTO games (code, theme, host_user_id, status, num_questions) VALUES (?, ?, ?, 'generating', ?)")
+      .run(code, t, user.id, n)
+    const game: LiveGame = {
+      id: Number(res.lastInsertRowid),
+      code,
+      theme: t,
+      hostUserId: user.id,
+      status: 'generating',
+      numQuestions: n,
+      questions: [],
+      players: new Map(),
+      currentIndex: -1,
+      questionStartedAt: 0,
+      answers: new Map(),
+    }
+    this.games.set(code, game)
+    this.addPlayer(game, user)
+    this.runGeneration(game)
+    return { code }
+  }
+
+  private runGeneration(game: LiveGame) {
+    game.status = 'generating'
+    game.error = undefined
+    this.updateDbStatus(game, 'generating')
+    this.send(game.code, 'generation:status', { status: 'generating' })
+    this.opts
+      .generate(game.theme, game.numQuestions)
+      .then((qs) => {
+        this.db.prepare('DELETE FROM questions WHERE game_id = ?').run(game.id)
+        const insert = this.db.prepare('INSERT INTO questions (game_id, idx, text, answer, accepted) VALUES (?, ?, ?, ?, ?)')
+        game.questions = qs.map((q, i) => {
+          const r = insert.run(game.id, i, q.text, q.answer, JSON.stringify(q.accepted))
+          return { id: Number(r.lastInsertRowid), ...q }
+        })
+        game.status = 'lobby'
+        this.updateDbStatus(game, 'lobby')
+        this.send(game.code, 'game:state', this.stateOf(game))
+      })
+      .catch((err: unknown) => {
+        game.status = 'failed'
+        game.error = err instanceof Error ? err.message : String(err)
+        this.updateDbStatus(game, 'failed')
+        this.send(game.code, 'generation:status', { status: 'failed', error: game.error })
+      })
+  }
+
+  retryGeneration(userId: number, code: string) {
+    const game = this.mustGet(code)
+    this.mustBeHost(game, userId)
+    if (game.status !== 'failed') throw new Error('La génération n’a pas échoué.')
+    this.runGeneration(game)
+  }
+
+  joinGame(user: { id: number; pseudo: string }, code: string) {
+    const game = this.mustGet(code)
+    if (game.players.has(user.id)) {
+      const p = game.players.get(user.id)!
+      p.connected = true
+      this.send(game.code, 'lobby:update', { players: [...game.players.values()] })
+      return
+    }
+    if (game.status !== 'lobby' && game.status !== 'generating') {
+      throw new Error('La partie a déjà commencé.')
+    }
+    this.addPlayer(game, user)
+  }
+
+  startGame(userId: number, code: string) {
+    const game = this.mustGet(code)
+    this.mustBeHost(game, userId)
+    if (game.status !== 'lobby') throw new Error('La partie ne peut pas démarrer.')
+    this.updateDbStatus(game, 'playing')
+    this.startQuestion(game, 0)
+  }
+
+  private startQuestion(game: LiveGame, idx: number) {
+    game.currentIndex = idx
+    game.status = 'question'
+    game.answers = new Map()
+    game.questionStartedAt = this.now()
+    const q = game.questions[idx]
+    this.send(game.code, 'question:start', {
+      index: idx,
+      total: game.questions.length,
+      text: q.text,
+      durationMs: this.questionMs,
+    })
+    clearTimeout(game.timer)
+    game.timer = setTimeout(() => this.endQuestion(game.code), this.questionMs)
+    game.timer.unref?.()
+  }
+
+  submitAnswer(userId: number, code: string, text: string) {
+    const game = this.mustGet(code)
+    if (game.status !== 'question') throw new Error('Pas de question en cours.')
+    if (!game.players.has(userId)) throw new Error('Vous n’êtes pas dans cette partie.')
+    if (game.answers.has(userId)) throw new Error('Vous avez déjà répondu.')
+    game.answers.set(userId, {
+      text: text.trim(),
+      responseMs: Math.min(Math.max(0, this.now() - game.questionStartedAt), this.questionMs),
+      status: 'pending',
+      points: 0,
+    })
+    this.send(code, 'answer:received', { userId, answeredCount: game.answers.size, playerCount: game.players.size })
+    if (game.answers.size >= game.players.size) this.endQuestion(code)
+  }
+
+  endQuestion(code: string) {
+    const game = this.mustGet(code)
+    if (game.status !== 'question') return
+    clearTimeout(game.timer)
+    const q = game.questions[game.currentIndex]
+    for (const a of game.answers.values()) {
+      if (!a.text) a.status = 'rejected'
+      else if (isMatch(a.text, q.answer, q.accepted)) a.status = 'auto_validated'
+    }
+    const pending = [...game.answers.entries()].filter(([, a]) => a.status === 'pending')
+    if (pending.length > 0) {
+      game.status = 'validating'
+      this.send(code, 'game:state', this.stateOf(game))
+      this.send(
+        code,
+        'validation:pending',
+        {
+          canonical: q.answer,
+          answers: pending.map(([userId, a]) => ({
+            userId,
+            pseudo: game.players.get(userId)!.pseudo,
+            text: a.text,
+          })),
+        },
+        game.hostUserId
+      )
+    } else {
+      this.finalizeQuestion(game)
+    }
+  }
+
+  hostValidate(userId: number, code: string, targetUserId: number, accepted: boolean) {
+    const game = this.mustGet(code)
+    this.mustBeHost(game, userId)
+    if (game.status !== 'validating') throw new Error('Aucune validation en cours.')
+    const answer = game.answers.get(targetUserId)
+    if (!answer || answer.status !== 'pending') throw new Error('Réponse déjà traitée.')
+    answer.status = accepted ? 'host_validated' : 'rejected'
+    const stillPending = [...game.answers.values()].some((a) => a.status === 'pending')
+    if (!stillPending) this.finalizeQuestion(game)
+  }
+
+  private finalizeQuestion(game: LiveGame) {
+    const q = game.questions[game.currentIndex]
+    const insert = this.db.prepare(
+      'INSERT INTO answers (question_id, user_id, text, status, response_ms, points) VALUES (?, ?, ?, ?, ?, ?)'
+    )
+    const results: { userId: number; pseudo: string; text: string; correct: boolean; points: number }[] = []
+    for (const [userId, p] of game.players) {
+      const a = game.answers.get(userId)
+      if (a) {
+        const correct = a.status === 'auto_validated' || a.status === 'host_validated'
+        a.points = correct ? computePoints(a.responseMs, this.questionMs) : 0
+        p.score += a.points
+        insert.run(q.id, userId, a.text, a.status, a.responseMs, a.points)
+        results.push({ userId, pseudo: p.pseudo, text: a.text, correct, points: a.points })
+      } else {
+        results.push({ userId, pseudo: p.pseudo, text: '', correct: false, points: 0 })
+      }
+    }
+    game.status = 'reveal'
+    this.send(game.code, 'question:result', {
+      index: game.currentIndex,
+      answer: q.answer,
+      results,
+      ranking: this.ranking(game),
+      isLast: game.currentIndex === game.questions.length - 1,
+    })
+  }
+
+  next(userId: number, code: string) {
+    const game = this.mustGet(code)
+    this.mustBeHost(game, userId)
+    if (game.status !== 'reveal') throw new Error('La question n’est pas terminée.')
+    if (game.currentIndex >= game.questions.length - 1) this.finishGame(game)
+    else this.startQuestion(game, game.currentIndex + 1)
+  }
+
+  private finishGame(game: LiveGame) {
+    game.status = 'finished'
+    const ranking = this.ranking(game)
+    const upd = this.db.prepare('UPDATE game_players SET score = ?, rank = ? WHERE game_id = ? AND user_id = ?')
+    for (const r of ranking) upd.run(r.score, r.rank, game.id, r.userId)
+    this.updateDbStatus(game, 'finished')
+    this.send(game.code, 'game:finished', { ranking })
+    this.games.delete(game.code)
+  }
+
+  private ranking(game: LiveGame) {
+    const players = [...game.players.values()]
+    return players
+      .slice()
+      .sort((a, b) => b.score - a.score)
+      .map((p) => ({
+        userId: p.userId,
+        pseudo: p.pseudo,
+        score: p.score,
+        rank: players.filter((x) => x.score > p.score).length + 1,
+      }))
+  }
+
+  setConnected(userId: number, code: string, connected: boolean) {
+    const game = this.games.get(code)
+    const p = game?.players.get(userId)
+    if (!game || !p) return
+    p.connected = connected
+    this.send(game.code, 'lobby:update', { players: [...game.players.values()] })
+  }
+
+  getState(code: string, userId: number): GameState {
+    const game = this.mustGet(code)
+    return this.stateOf(game, userId)
+  }
+
+  private stateOf(game: LiveGame, userId?: number): GameState {
+    const state: GameState = {
+      code: game.code,
+      theme: game.theme,
+      status: game.status,
+      hostUserId: game.hostUserId,
+      numQuestions: game.numQuestions,
+      currentIndex: game.currentIndex,
+      players: [...game.players.values()],
+      error: game.error,
+    }
+    if (game.status === 'question') {
+      const q = game.questions[game.currentIndex]
+      state.question = {
+        index: game.currentIndex,
+        total: game.questions.length,
+        text: q.text,
+        remainingMs: Math.max(0, this.questionMs - (this.now() - game.questionStartedAt)),
+      }
+    }
+    if (game.status === 'validating' && userId === game.hostUserId) {
+      const q = game.questions[game.currentIndex]
+      state.canonicalAnswer = q.answer
+      state.pendingValidation = [...game.answers.entries()]
+        .filter(([, a]) => a.status === 'pending')
+        .map(([uid, a]) => ({ userId: uid, pseudo: game.players.get(uid)!.pseudo, text: a.text }))
+    }
+    return state
+  }
+}

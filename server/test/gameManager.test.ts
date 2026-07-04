@@ -1,0 +1,155 @@
+import { describe, it, expect, beforeEach } from 'vitest'
+import { openDb, type DB } from '../src/db.js'
+import { GameManager, type ManagerEvent } from '../src/gameManager.js'
+
+const QUESTIONS = [
+  { text: 'Capitale de la France ?', answer: 'Paris', accepted: [] },
+  { text: 'Auteur des Misérables ?', answer: 'Victor Hugo', accepted: ['Hugo'] },
+]
+
+let db: DB
+let manager: GameManager
+let events: ManagerEvent[]
+let clock: { t: number }
+const alice = { id: 0, pseudo: 'alice' }
+const bob = { id: 0, pseudo: 'bob' }
+const tick = () => new Promise((r) => setTimeout(r, 0))
+
+beforeEach(() => {
+  db = openDb(':memory:')
+  for (const u of [alice, bob]) {
+    const r = db.prepare("INSERT INTO users (pseudo, password_hash) VALUES (?, 'h')").run(u.pseudo)
+    u.id = Number(r.lastInsertRowid)
+  }
+  clock = { t: 1_000_000 }
+  events = []
+  manager = new GameManager(db, {
+    generate: async () => QUESTIONS,
+    questionMs: 25_000,
+    now: () => clock.t,
+  })
+  manager.on('event', (e: ManagerEvent) => events.push(e))
+})
+
+const last = (event: string) => [...events].reverse().find((e) => e.event === event)
+
+async function readyGame(): Promise<string> {
+  const { code } = manager.createGame(alice, 'la France', 2)
+  await tick()
+  manager.joinGame(bob, code)
+  return code
+}
+
+describe('création et génération', () => {
+  it('passe en lobby quand la génération réussit', async () => {
+    const { code } = manager.createGame(alice, 'la France', 2)
+    expect(manager.getState(code, alice.id).status).toBe('generating')
+    await tick()
+    expect(manager.getState(code, alice.id).status).toBe('lobby')
+    expect((db.prepare('SELECT COUNT(*) AS c FROM questions').get() as { c: number }).c).toBe(2)
+  })
+  it('passe en failed si la génération échoue, retry possible', async () => {
+    const failing = new GameManager(db, { generate: async () => { throw new Error('boom') }, now: () => clock.t })
+    const evts: ManagerEvent[] = []
+    failing.on('event', (e: ManagerEvent) => evts.push(e))
+    const { code } = failing.createGame(alice, 'x', 2)
+    await tick()
+    expect(failing.getState(code, alice.id).status).toBe('failed')
+    expect(() => failing.retryGeneration(bob.id, code)).toThrow() // pas l'hôte
+    failing.retryGeneration(alice.id, code)
+    expect(failing.getState(code, alice.id).status).toBe('generating')
+  })
+})
+
+describe('lobby', () => {
+  it('les joueurs rejoignent par code, refus après démarrage pour un inconnu', async () => {
+    const code = await readyGame()
+    expect(manager.getState(code, alice.id).players.map((p) => p.pseudo).sort()).toEqual(['alice', 'bob'])
+    manager.startGame(alice.id, code)
+    const carol = { id: 999, pseudo: 'carol' }
+    expect(() => manager.joinGame(carol, code)).toThrow(/commencé/)
+  })
+  it('seul l’hôte peut démarrer', async () => {
+    const code = await readyGame()
+    expect(() => manager.startGame(bob.id, code)).toThrow()
+  })
+})
+
+describe('déroulement d’une question', () => {
+  it('valide automatiquement les réponses exactes et score selon la rapidité', async () => {
+    const code = await readyGame()
+    manager.startGame(alice.id, code)
+    expect(last('question:start')!.payload).toMatchObject({ index: 0, text: 'Capitale de la France ?' })
+    clock.t += 5_000
+    manager.submitAnswer(alice.id, code, 'paris')
+    clock.t += 5_000
+    manager.submitAnswer(bob.id, code, 'Lyon') // faux mais soumis → endQuestion (tous ont répondu)
+    // pas de pending à valider : "Lyon" ne matche pas mais n'est pas vide → si, pending !
+    expect(manager.getState(code, alice.id).status).toBe('validating')
+    manager.hostValidate(alice.id, code, bob.id, false)
+    const result = last('question:result')!.payload as {
+      results: { userId: number; correct: boolean; points: number }[]
+    }
+    const aliceRes = result.results.find((r) => r.userId === alice.id)!
+    const bobRes = result.results.find((r) => r.userId === bob.id)!
+    expect(aliceRes).toMatchObject({ correct: true, points: 900 }) // 500 + 500*20000/25000
+    expect(bobRes).toMatchObject({ correct: false, points: 0 })
+  })
+  it('fin du timer : les non-répondants ont 0, réponse hors délai refusée', async () => {
+    const code = await readyGame()
+    manager.startGame(alice.id, code)
+    manager.submitAnswer(alice.id, code, 'Paris')
+    manager.endQuestion(code) // simule le timer
+    expect(manager.getState(code, alice.id).status).toBe('reveal')
+    expect(() => manager.submitAnswer(bob.id, code, 'Paris')).toThrow()
+  })
+  it('une seule réponse par joueur', async () => {
+    const code = await readyGame()
+    manager.startGame(alice.id, code)
+    manager.submitAnswer(alice.id, code, 'Paris')
+    expect(() => manager.submitAnswer(alice.id, code, 'Paris')).toThrow(/répondu/)
+  })
+})
+
+describe('validation par l’hôte', () => {
+  it('accepte une réponse approximative → points avec bonus basé sur l’heure de soumission', async () => {
+    const code = await readyGame()
+    manager.startGame(alice.id, code)
+    clock.t += 10_000
+    manager.submitAnswer(bob.id, code, 'pariss') // typo → pending
+    manager.endQuestion(code)
+    expect(manager.getState(code, alice.id).status).toBe('validating')
+    const pending = last('validation:pending')!
+    expect(pending.toUserId).toBe(alice.id)
+    manager.hostValidate(alice.id, code, bob.id, true)
+    const result = last('question:result')!.payload as { results: { userId: number; points: number }[] }
+    expect(result.results.find((r) => r.userId === bob.id)!.points).toBe(800) // 500 + 500*15000/25000
+  })
+  it('seul l’hôte valide', async () => {
+    const code = await readyGame()
+    manager.startGame(alice.id, code)
+    manager.submitAnswer(bob.id, code, 'pariss')
+    manager.endQuestion(code)
+    expect(() => manager.hostValidate(bob.id, code, bob.id, true)).toThrow()
+  })
+})
+
+describe('fin de partie', () => {
+  it('persiste scores et rangs, émet le podium', async () => {
+    const code = await readyGame()
+    manager.startGame(alice.id, code)
+    manager.submitAnswer(alice.id, code, 'Paris')
+    manager.submitAnswer(bob.id, code, '')
+    manager.next(alice.id, code) // question 2
+    manager.submitAnswer(alice.id, code, 'Hugo')
+    manager.submitAnswer(bob.id, code, '')
+    manager.next(alice.id, code)
+    const finished = last('game:finished')!.payload as { ranking: { pseudo: string; rank: number }[] }
+    expect(finished.ranking[0]).toMatchObject({ pseudo: 'alice', rank: 1 })
+    expect(finished.ranking[1]).toMatchObject({ pseudo: 'bob', rank: 2 })
+    const rows = db
+      .prepare("SELECT gp.rank FROM game_players gp JOIN games g ON g.id = gp.game_id WHERE g.status = 'finished' ORDER BY gp.rank")
+      .all() as { rank: number }[]
+    expect(rows.map((r) => r.rank)).toEqual([1, 2])
+  })
+})
