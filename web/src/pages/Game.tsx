@@ -47,6 +47,8 @@ export default function Game() {
   const isHost = state !== null && user !== null && state.hostUserId === user.id
 
   useEffect(() => {
+    // game:state n'est jamais broadcasté pendant status === 'question' ;
+    // si ça change un jour, penser à synchroniser answeredIds ici aussi.
     const onState = (s: GameState) => {
       setState(s)
       if (s.pendingValidation) setPending(s.pendingValidation)
