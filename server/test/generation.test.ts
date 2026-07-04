@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildPrompt, parseGenerationOutput } from '../src/generation.js'
+import { buildPrompt, parseGenerationOutput, buildAwardsPrompt, parseAwardsOutput, type AwardsPlayerData } from '../src/generation.js'
 
 const questions = [
   { text: 'Capitale de la France ?', answer: 'Paris', accepted: [] },
@@ -55,5 +55,75 @@ describe('parseGenerationOutput', () => {
     expect(parseGenerationOutput(cliEnvelope(JSON.stringify(noAccepted)), 1)).toEqual([
       { text: 'Q ?', answer: 'R', accepted: [] },
     ])
+  })
+})
+
+const playersData: AwardsPlayerData[] = [
+  {
+    userId: 1,
+    pseudo: 'alice',
+    score: 950,
+    rank: 1,
+    answers: [
+      { question: 'Capitale de la France ?', canonical: 'Paris', given: 'Paris', correct: true, responseMs: 3200 },
+    ],
+  },
+  {
+    userId: 2,
+    pseudo: 'bob',
+    score: 0,
+    rank: 2,
+    answers: [
+      { question: 'Capitale de la France ?', canonical: 'Paris', given: 'Napoléon', correct: false, responseMs: 21000 },
+    ],
+  },
+]
+const awards = [
+  { userId: 1, title: 'Le sans-faute', reason: 'A tout bon, même pas drôle.' },
+  { userId: 2, title: 'Le roi du hors-sujet', reason: 'A répondu « Napoléon » à une question de géographie.' },
+]
+
+describe('buildAwardsPrompt', () => {
+  it('contient les consignes de ton et les données des joueurs', () => {
+    const p = buildAwardsPrompt(playersData)
+    expect(p).toContain('moqueur')
+    expect(p).toContain('award')
+    expect(p).toContain('alice')
+    expect(p).toContain('Napoléon') // les vraies réponses sont dans le prompt
+    expect(p).toContain('"awards"') // format de sortie attendu
+  })
+})
+
+describe('parseAwardsOutput', () => {
+  it('parse une sortie CLI valide', () => {
+    const stdout = cliEnvelope(JSON.stringify({ awards }))
+    expect(parseAwardsOutput(stdout, [1, 2])).toEqual(awards)
+  })
+  it('extrait le JSON même entouré de texte', () => {
+    const stdout = cliEnvelope('Roulement de tambour…\n' + JSON.stringify({ awards }) + '\nBravo à tous !')
+    expect(parseAwardsOutput(stdout, [1, 2])).toEqual(awards)
+  })
+  it('rejette un award manquant (joueur oublié)', () => {
+    const stdout = cliEnvelope(JSON.stringify({ awards: [awards[0]] }))
+    expect(() => parseAwardsOutput(stdout, [1, 2])).toThrow(/award par joueur/)
+  })
+  it('rejette un userId inconnu', () => {
+    const stdout = cliEnvelope(JSON.stringify({ awards: [awards[0], { ...awards[1], userId: 99 }] }))
+    expect(() => parseAwardsOutput(stdout, [1, 2])).toThrow(/award par joueur/)
+  })
+  it('rejette un doublon de joueur', () => {
+    const stdout = cliEnvelope(JSON.stringify({ awards: [awards[0], { ...awards[1], userId: 1 }] }))
+    expect(() => parseAwardsOutput(stdout, [1, 2])).toThrow(/award par joueur/)
+  })
+  it('rejette un titre vide', () => {
+    const stdout = cliEnvelope(JSON.stringify({ awards: [awards[0], { ...awards[1], title: '  ' }] }))
+    expect(() => parseAwardsOutput(stdout, [1, 2])).toThrow(/titre/i)
+  })
+  it('rejette une justification vide', () => {
+    const stdout = cliEnvelope(JSON.stringify({ awards: [awards[0], { ...awards[1], reason: '' }] }))
+    expect(() => parseAwardsOutput(stdout, [1, 2])).toThrow(/justification/i)
+  })
+  it('rejette une sortie non-JSON', () => {
+    expect(() => parseAwardsOutput('pas du json', [1])).toThrow()
   })
 })

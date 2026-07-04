@@ -104,3 +104,70 @@ export function generateQuestions(theme: string | null, n: number): Promise<Gene
   queue = task.catch(() => {})
   return task
 }
+
+export type AwardsPlayerData = {
+  userId: number
+  pseudo: string
+  score: number
+  rank: number
+  answers: { question: string; canonical: string; given: string; correct: boolean; responseMs: number | null }[]
+}
+
+export type Award = { userId: number; title: string; reason: string }
+
+export function buildAwardsPrompt(players: AwardsPlayerData[]): string {
+  return `Tu es le jury moqueur d'un quiz entre amis qui vient de se terminer.
+Décerne à CHAQUE joueur un award personnalisé en français :
+- "title" : un titre court et percutant (2 à 6 mots), tous différents ;
+- "reason" : une phrase de justification drôle qui cite si possible une vraie réponse du joueur.
+Ton : moqueur sans pitié mais bon enfant — on charrie des amis, on n'humilie pas (pas d'insultes, pas d'attaques hors du jeu).
+Appuie-toi sur les faits marquants : pires réponses, hors-sujet, lenteur, rapidité inutile, sans-faute, absence de réponse…
+Dans les données : "given" est la réponse écrite par le joueur ("" = pas de réponse), "canonical" la bonne réponse, "correct" indique si elle a été acceptée, "responseMs" le temps de réponse en millisecondes.
+
+DONNÉES DE LA PARTIE (un objet par joueur, avec toutes ses réponses) :
+${JSON.stringify(players)}
+
+Réponds UNIQUEMENT avec un objet JSON valide, sans aucun texte autour, au format exact :
+{"awards":[{"userId":1,"title":"titre court","reason":"phrase moqueuse"}]}`
+}
+
+export function parseAwardsOutput(stdout: string, userIds: number[]): Award[] {
+  let envelope: { result?: unknown }
+  try {
+    envelope = JSON.parse(stdout)
+  } catch {
+    throw new Error('Sortie de la CLI claude illisible (JSON attendu).')
+  }
+  const result = typeof envelope.result === 'string' ? envelope.result : ''
+  const start = result.indexOf('{')
+  const end = result.lastIndexOf('}')
+  if (start === -1 || end <= start) throw new Error('Aucun JSON trouvé dans la réponse du modèle.')
+  let data: { awards?: unknown }
+  try {
+    data = JSON.parse(result.slice(start, end + 1))
+  } catch {
+    throw new Error('JSON des awards invalide.')
+  }
+  if (!Array.isArray(data.awards)) throw new Error('Tableau "awards" manquant.')
+  const awards = data.awards.map((a, i) => {
+    const item = a as { userId?: unknown; title?: unknown; reason?: unknown }
+    if (typeof item.userId !== 'number') throw new Error(`Award ${i + 1} : userId manquant.`)
+    if (typeof item.title !== 'string' || !item.title.trim()) throw new Error(`Award ${i + 1} : titre manquant.`)
+    if (typeof item.reason !== 'string' || !item.reason.trim()) throw new Error(`Award ${i + 1} : justification manquante.`)
+    return { userId: item.userId, title: item.title.trim(), reason: item.reason.trim() }
+  })
+  const got = [...awards.map((a) => a.userId)].sort((x, y) => x - y)
+  const expected = [...userIds].sort((x, y) => x - y)
+  if (got.length !== expected.length || got.some((id, i) => id !== expected[i])) {
+    throw new Error('Le modèle devait produire exactement un award par joueur.')
+  }
+  return awards
+}
+
+export function generateAwards(players: AwardsPlayerData[]): Promise<Award[]> {
+  const ids = players.map((p) => p.userId)
+  const run = () => runClaude(buildAwardsPrompt(players)).then((out) => parseAwardsOutput(out, ids))
+  const task = queue.then(run, run)
+  queue = task.catch(() => {})
+  return task
+}
