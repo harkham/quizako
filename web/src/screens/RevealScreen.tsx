@@ -1,0 +1,119 @@
+import { useEffect, useMemo, useState } from 'react'
+import { motion } from 'motion/react'
+import GlassCard from '../components/GlassCard'
+import NeonButton from '../components/NeonButton'
+import AnimatedNumber from '../components/AnimatedNumber'
+import type { QuestionResult } from './types'
+
+type Props = { result: QuestionResult; isHost: boolean; onNext: () => void }
+
+const MEDALS = ['text-gold', 'text-silver', 'text-bronze']
+
+export default function RevealScreen({ result, isHost, onNext }: Props) {
+  const pointsByUser = useMemo(
+    () => new Map(result.results.map((r) => [r.userId, r.points])),
+    [result]
+  )
+
+  // Le classement s'affiche d'abord dans l'ordre d'avant la question,
+  // puis se réordonne en glissant vers l'ordre final (layout animation).
+  const previousOrder = useMemo(
+    () =>
+      [...result.ranking].sort(
+        (a, b) =>
+          b.score - (pointsByUser.get(b.userId) ?? 0) - (a.score - (pointsByUser.get(a.userId) ?? 0))
+      ),
+    [result, pointsByUser]
+  )
+  const [order, setOrder] = useState(previousOrder)
+
+  useEffect(() => {
+    setOrder(previousOrder)
+    const t = setTimeout(() => setOrder(result.ranking), 1600)
+    return () => clearTimeout(t)
+  }, [result, previousOrder])
+
+  return (
+    <div className="flex flex-col gap-5">
+      <GlassCard glow="cyan" className="text-center">
+        <p className="text-sm tracking-widest text-slate-400 uppercase">La réponse était</p>
+        <motion.h2
+          initial={{ opacity: 0, scale: 0.7, filter: 'blur(8px)' }}
+          animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
+          transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
+          className="mt-2 font-display text-3xl font-black text-neon-cyan"
+        >
+          {result.answer}
+        </motion.h2>
+      </GlassCard>
+
+      <GlassCard className="flex flex-col gap-2">
+        {result.results.map((r, i) => (
+          <motion.div
+            key={r.userId}
+            initial={{ opacity: 0, x: -24 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ delay: 0.3 + i * 0.12 }}
+            className="flex items-center gap-3 rounded-lg px-3 py-2 odd:bg-white/[0.03]"
+          >
+            <span className="text-lg">{r.correct ? '✅' : '❌'}</span>
+            <span className="font-medium">{r.pseudo}</span>
+            <span className="min-w-0 flex-1 truncate text-sm text-slate-400">
+              {r.text ? `« ${r.text} »` : '—'}
+            </span>
+            <span
+              className={`font-display text-sm font-bold ${r.points > 0 ? 'text-neon-cyan' : 'text-slate-500'}`}
+            >
+              +{r.points}
+            </span>
+          </motion.div>
+        ))}
+      </GlassCard>
+
+      <GlassCard className="flex flex-col gap-2">
+        <h3 className="mb-1 text-center font-display text-sm font-bold tracking-widest text-slate-300 uppercase">
+          Classement
+        </h3>
+        {order.map((r) => {
+          const finalEntry = result.ranking.find((x) => x.userId === r.userId)!
+          const prevScore = finalEntry.score - (pointsByUser.get(r.userId) ?? 0)
+          return (
+            <motion.div
+              key={r.userId}
+              layout
+              transition={{ type: 'spring', stiffness: 300, damping: 28 }}
+              className={`flex items-center gap-3 rounded-xl border px-4 py-2.5 ${
+                finalEntry.rank === 1
+                  ? 'border-gold/30 bg-gold/5'
+                  : 'border-white/5 bg-white/[0.03]'
+              }`}
+            >
+              <span
+                className={`font-display w-7 text-lg font-black ${MEDALS[finalEntry.rank - 1] ?? 'text-slate-400'}`}
+              >
+                {finalEntry.rank}
+              </span>
+              <span className="flex-1 font-medium">{r.pseudo}</span>
+              <span className="font-display font-bold text-slate-200">
+                <AnimatedNumber from={prevScore} value={finalEntry.score} /> pts
+              </span>
+            </motion.div>
+          )
+        })}
+      </GlassCard>
+
+      {isHost && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ delay: 1.2 }}
+          className="flex justify-center"
+        >
+          <NeonButton size="lg" onClick={onNext}>
+            {result.isLast ? '🏆 Voir le podium' : 'Question suivante →'}
+          </NeonButton>
+        </motion.div>
+      )}
+    </div>
+  )
+}

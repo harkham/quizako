@@ -1,31 +1,19 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
+import { AnimatePresence, motion } from 'motion/react'
 import { socket, emitAck } from '../socket'
 import { useAuth } from '../auth'
+import NeonButton from '../components/NeonButton'
+import GeneratingScreen from '../screens/GeneratingScreen'
+import FailedScreen from '../screens/FailedScreen'
+import LobbyScreen from '../screens/LobbyScreen'
+import QuestionScreen from '../screens/QuestionScreen'
+import ValidatingScreen from '../screens/ValidatingScreen'
+import RevealScreen from '../screens/RevealScreen'
+import FinishedScreen from '../screens/FinishedScreen'
+import type { GameState, PendingAnswer, Player, QuestionResult, Ranking } from '../screens/types'
 
-type Player = { userId: number; pseudo: string; score: number; connected: boolean }
-type GameState = {
-  code: string
-  theme: string
-  status: 'generating' | 'lobby' | 'question' | 'validating' | 'reveal' | 'finished' | 'failed'
-  hostUserId: number
-  numQuestions: number
-  currentIndex: number
-  players: Player[]
-  question?: { index: number; total: number; text: string; remainingMs: number }
-  pendingValidation?: PendingAnswer[]
-  canonicalAnswer?: string
-  error?: string
-}
-type PendingAnswer = { userId: number; pseudo: string; text: string }
-type QuestionResult = {
-  index: number
-  answer: string
-  results: { userId: number; pseudo: string; text: string; correct: boolean; points: number }[]
-  ranking: { userId: number; pseudo: string; score: number; rank: number }[]
-  isLast: boolean
-}
-type Ranking = { userId: number; pseudo: string; score: number; rank: number }[]
+const QUESTION_MS = 25_000
 
 export default function Game() {
   const { code = '' } = useParams()
@@ -33,7 +21,13 @@ export default function Game() {
   const { user } = useAuth()
   const [state, setState] = useState<GameState | null>(null)
   const [error, setError] = useState('')
-  const [question, setQuestion] = useState<{ index: number; total: number; text: string; endsAt: number } | null>(null)
+  const [question, setQuestion] = useState<{
+    index: number
+    total: number
+    text: string
+    endsAt: number
+    totalMs: number
+  } | null>(null)
   const [remaining, setRemaining] = useState(0)
   const [answerText, setAnswerText] = useState('')
   const [answered, setAnswered] = useState(false)
@@ -56,14 +50,14 @@ export default function Game() {
       setState((s) => (s ? { ...s, status: p.status === 'failed' ? 'failed' : 'generating', error: p.error } : s))
     const onLobby = (p: { players: Player[] }) => setState((s) => (s ? { ...s, players: p.players } : s))
     const onQuestionStart = (q: { index: number; total: number; text: string; durationMs: number }) => {
-      setQuestion({ index: q.index, total: q.total, text: q.text, endsAt: Date.now() + q.durationMs })
+      setQuestion({ index: q.index, total: q.total, text: q.text, endsAt: Date.now() + q.durationMs, totalMs: q.durationMs })
       setAnswered(false)
       setAnswerText('')
       setAnsweredCount(0)
       setPending([])
       setResult(null)
       setState((s) => (s ? { ...s, status: 'question' } : s))
-      setTimeout(() => inputRef.current?.focus(), 50)
+      setTimeout(() => inputRef.current?.focus(), 400)
     }
     const onAnswerReceived = (p: { answeredCount: number }) => setAnsweredCount(p.answeredCount)
     const onValidation = (p: { canonical: string; answers: PendingAnswer[] }) => {
@@ -94,7 +88,11 @@ export default function Game() {
       .then((res) => {
         setState(res.state)
         if (res.state.status === 'question' && res.state.question) {
-          setQuestion({ ...res.state.question, endsAt: Date.now() + res.state.question.remainingMs })
+          setQuestion({
+            ...res.state.question,
+            endsAt: Date.now() + res.state.question.remainingMs,
+            totalMs: QUESTION_MS,
+          })
         }
         if (res.state.pendingValidation) setPending(res.state.pendingValidation)
         if (res.state.canonicalAnswer) setCanonical(res.state.canonicalAnswer)
@@ -139,154 +137,89 @@ export default function Game() {
 
   if (error && !state) {
     return (
-      <div className="center">
-        <p className="error">{error}</p>
-        <button onClick={() => navigate('/')}>Retour à l’accueil</button>
+      <div className="flex flex-col items-center gap-4 pt-16 text-center">
+        <p className="text-rose-400">{error}</p>
+        <NeonButton onClick={() => navigate('/')}>Retour à l’accueil</NeonButton>
       </div>
     )
   }
-  if (!state) return <p className="center muted">Chargement…</p>
+  if (!state) return <p className="mt-24 text-center text-slate-400">Chargement…</p>
+
+  const screenKey = state.status === 'reveal' && !result ? 'reveal-wait' : state.status
 
   return (
     <div>
-      {error && <p className="error center">{error}</p>}
+      {error && <p className="mb-4 text-center text-sm text-rose-400">{error}</p>}
 
-      {state.status === 'generating' && (
-        <div className="card center">
-          <h2>Préparation du quiz…</h2>
-          <p className="muted">Claude génère {state.numQuestions} questions sur « {state.theme} » (10-30 s).</p>
-          <PlayerList players={state.players} hostUserId={state.hostUserId} />
-        </div>
-      )}
-
-      {state.status === 'failed' && (
-        <div className="card center">
-          <h2>La génération a échoué</h2>
-          {state.error && <p className="error">{state.error}</p>}
-          {isHost && <button onClick={() => act(() => emitAck('game:retry', { code }))}>Réessayer</button>}
-        </div>
-      )}
-
-      {state.status === 'lobby' && (
-        <div className="card center">
-          <h2>Salle d’attente — {state.theme}</h2>
-          <p>Code de la partie : <span className="code-badge">{state.code}</span></p>
-          <PlayerList players={state.players} hostUserId={state.hostUserId} />
-          {isHost ? (
-            <button onClick={() => act(() => emitAck('game:start', { code }))}>Lancer la partie</button>
-          ) : (
-            <p className="muted">En attente du lancement par l’hôte…</p>
+      <AnimatePresence mode="wait">
+        <motion.div
+          key={screenKey}
+          initial={{ opacity: 0, y: 28, scale: 0.985 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: -28, scale: 0.985 }}
+          transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+        >
+          {state.status === 'generating' && (
+            <GeneratingScreen
+              theme={state.theme}
+              numQuestions={state.numQuestions}
+              players={state.players}
+              hostUserId={state.hostUserId}
+            />
           )}
-        </div>
-      )}
 
-      {state.status === 'question' && question && (
-        <div className="card">
-          <p className="muted center">Question {question.index + 1} / {question.total}</p>
-          <div className="big-timer">{Math.ceil(remaining / 1000)}s</div>
-          <h2>{question.text}</h2>
-          {answered ? (
-            <p className="center muted">Réponse envoyée ({answeredCount}/{state.players.length} ont répondu)</p>
-          ) : (
-            <form onSubmit={submitAnswer}>
-              <input ref={inputRef} placeholder="Ta réponse…" value={answerText} onChange={(e) => setAnswerText(e.target.value)} />
-              <button type="submit">Valider</button>
-            </form>
+          {state.status === 'failed' && (
+            <FailedScreen
+              error={state.error}
+              isHost={isHost}
+              onRetry={() => act(() => emitAck('game:retry', { code }))}
+            />
           )}
-        </div>
-      )}
 
-      {state.status === 'validating' && (
-        <div className="card">
-          {isHost && pending.length > 0 ? (
-            <>
-              <h2>Validation des réponses</h2>
-              <p className="muted">Réponse attendue : <strong>{canonical}</strong></p>
-              {pending.map((p) => (
-                <div className="row" key={p.userId}>
-                  <span><strong>{p.pseudo}</strong> : « {p.text} »</span>
-                  <span className="spacer" />
-                  <button className="success" onClick={() => validate(p.userId, true)}>Accepter</button>
-                  <button className="danger" onClick={() => validate(p.userId, false)}>Refuser</button>
-                </div>
-              ))}
-            </>
-          ) : (
-            <p className="center muted">L’hôte vérifie les réponses…</p>
+          {state.status === 'lobby' && (
+            <LobbyScreen
+              state={state}
+              isHost={isHost}
+              onStart={() => act(() => emitAck('game:start', { code }))}
+            />
           )}
-        </div>
-      )}
 
-      {state.status === 'reveal' && result && (
-        <div className="card">
-          <h2 className="center">Réponse : {result.answer}</h2>
-          <table>
-            <tbody>
-              {result.results.map((r) => (
-                <tr key={r.userId}>
-                  <td>{r.pseudo}</td>
-                  <td>{r.text ? `« ${r.text} »` : <span className="muted">—</span>}</td>
-                  <td>{r.correct ? '✅' : '❌'}</td>
-                  <td>+{r.points}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <h3 className="center">Classement</h3>
-          <RankingTable ranking={result.ranking} />
-          {isHost && (
-            <button onClick={() => act(() => emitAck('host:next', { code }))}>
-              {result.isLast ? 'Voir le podium' : 'Question suivante'}
-            </button>
+          {state.status === 'question' && question && (
+            <QuestionScreen
+              question={question}
+              remainingMs={remaining}
+              totalMs={question.totalMs}
+              answered={answered}
+              answeredCount={answeredCount}
+              playerCount={state.players.length}
+              answerText={answerText}
+              onAnswerText={setAnswerText}
+              onSubmit={submitAnswer}
+              inputRef={inputRef}
+            />
           )}
-        </div>
-      )}
 
-      {state.status === 'reveal' && !result && (
-        <div className="card center">
-          <p className="muted">En attente de la prochaine question…</p>
-        </div>
-      )}
+          {state.status === 'validating' && (
+            <ValidatingScreen isHost={isHost} pending={pending} canonical={canonical} onValidate={validate} />
+          )}
 
-      {state.status === 'finished' && podium && (
-        <div className="card center">
-          <h2>🏆 Podium</h2>
-          {podium.map((p) => (
-            <p key={p.userId} className={p.rank <= 3 ? `podium-${p.rank}` : ''}>
-              {p.rank}. {p.pseudo} — {p.score} pts
-            </p>
-          ))}
-          <button onClick={() => navigate('/')}>Retour à l’accueil</button>
-        </div>
-      )}
+          {state.status === 'reveal' && result && (
+            <RevealScreen
+              result={result}
+              isHost={isHost}
+              onNext={() => act(() => emitAck('host:next', { code }))}
+            />
+          )}
+
+          {state.status === 'reveal' && !result && (
+            <p className="py-16 text-center text-slate-400">En attente de la prochaine question…</p>
+          )}
+
+          {state.status === 'finished' && podium && (
+            <FinishedScreen podium={podium} onHome={() => navigate('/')} />
+          )}
+        </motion.div>
+      </AnimatePresence>
     </div>
-  )
-}
-
-function PlayerList({ players, hostUserId }: { players: Player[]; hostUserId: number }) {
-  return (
-    <p>
-      {players.map((p) => (
-        <span key={p.userId} style={{ marginRight: '0.8rem', opacity: p.connected ? 1 : 0.4 }}>
-          {p.userId === hostUserId ? '👑 ' : ''}{p.pseudo}
-        </span>
-      ))}
-    </p>
-  )
-}
-
-function RankingTable({ ranking }: { ranking: Ranking }) {
-  return (
-    <table>
-      <tbody>
-        {ranking.map((r) => (
-          <tr key={r.userId}>
-            <td>{r.rank}</td>
-            <td>{r.pseudo}</td>
-            <td>{r.score} pts</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
   )
 }

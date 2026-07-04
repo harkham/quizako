@@ -1,0 +1,79 @@
+import type { FormEvent, Ref } from 'react'
+import { motion } from 'motion/react'
+import GlassCard from '../components/GlassCard'
+import NeonButton from '../components/NeonButton'
+import NeonInput from '../components/NeonInput'
+import CircularTimer from '../components/CircularTimer'
+
+type Props = {
+  question: { index: number; total: number; text: string }
+  remainingMs: number
+  totalMs: number
+  answered: boolean
+  answeredCount: number
+  playerCount: number
+  answerText: string
+  onAnswerText: (v: string) => void
+  onSubmit: (e: FormEvent) => void
+  inputRef: Ref<HTMLInputElement>
+}
+
+export default function QuestionScreen({
+  question,
+  remainingMs,
+  totalMs,
+  answered,
+  answeredCount,
+  playerCount,
+  answerText,
+  onAnswerText,
+  onSubmit,
+  inputRef,
+}: Props) {
+  return (
+    <GlassCard className="flex flex-col items-center gap-6 py-8">
+      <p className="font-display text-sm tracking-widest text-slate-400 uppercase">
+        Question {question.index + 1} / {question.total}
+      </p>
+      <CircularTimer remainingMs={remainingMs} totalMs={totalMs} />
+      <motion.h2
+        key={question.index}
+        initial={{ opacity: 0, x: 40 }}
+        animate={{ opacity: 1, x: 0 }}
+        transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+        className="max-w-xl text-center text-2xl font-semibold text-balance"
+      >
+        {question.text}
+      </motion.h2>
+      {answered ? (
+        <div className="flex flex-col items-center gap-2 py-2">
+          <motion.div
+            initial={{ scale: 0 }}
+            animate={{ scale: 1 }}
+            transition={{ type: 'spring', stiffness: 300, damping: 16 }}
+            className="text-3xl"
+          >
+            📨
+          </motion.div>
+          <p className="text-sm text-slate-400">
+            Réponse envoyée — {answeredCount}/{playerCount} ont répondu
+          </p>
+        </div>
+      ) : (
+        <form onSubmit={onSubmit} className="flex w-full max-w-md flex-col gap-3 sm:flex-row">
+          <NeonInput
+            ref={inputRef}
+            placeholder="Ta réponse…"
+            value={answerText}
+            onChange={(e) => onAnswerText(e.target.value)}
+            className="text-center text-lg sm:text-left"
+            autoComplete="off"
+          />
+          <NeonButton type="submit" className="shrink-0">
+            Valider
+          </NeonButton>
+        </form>
+      )}
+    </GlassCard>
+  )
+}

@@ -1,0 +1,27 @@
+export type Player = { userId: number; pseudo: string; score: number; connected: boolean }
+
+export type GameState = {
+  code: string
+  theme: string
+  status: 'generating' | 'lobby' | 'question' | 'validating' | 'reveal' | 'finished' | 'failed'
+  hostUserId: number
+  numQuestions: number
+  currentIndex: number
+  players: Player[]
+  question?: { index: number; total: number; text: string; remainingMs: number }
+  pendingValidation?: PendingAnswer[]
+  canonicalAnswer?: string
+  error?: string
+}
+
+export type PendingAnswer = { userId: number; pseudo: string; text: string }
+
+export type QuestionResult = {
+  index: number
+  answer: string
+  results: { userId: number; pseudo: string; text: string; correct: boolean; points: number }[]
+  ranking: { userId: number; pseudo: string; score: number; rank: number }[]
+  isLast: boolean
+}
+
+export type Ranking = { userId: number; pseudo: string; score: number; rank: number }[]
