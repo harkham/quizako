@@ -4,6 +4,8 @@ import GlassCard from '../components/GlassCard'
 import NeonButton from '../components/NeonButton'
 import NeonInput from '../components/NeonInput'
 import CircularTimer from '../components/CircularTimer'
+import PlayerChip from '../components/PlayerChip'
+import type { Player } from './types'
 
 type Props = {
   question: { index: number; total: number; text: string }
@@ -12,6 +14,9 @@ type Props = {
   answered: boolean
   answeredCount: number
   playerCount: number
+  players: Player[]
+  hostUserId: number
+  answeredIds: number[]
   answerText: string
   onAnswerText: (v: string) => void
   onSubmit: (e: FormEvent) => void
@@ -25,6 +30,9 @@ export default function QuestionScreen({
   answered,
   answeredCount,
   playerCount,
+  players,
+  hostUserId,
+  answeredIds,
   answerText,
   onAnswerText,
   onSubmit,
@@ -74,6 +82,17 @@ export default function QuestionScreen({
           </NeonButton>
         </form>
       )}
+      <div className="flex flex-wrap justify-center gap-2">
+        {players.map((p) => (
+          <PlayerChip
+            key={p.userId}
+            pseudo={p.pseudo}
+            isHost={p.userId === hostUserId}
+            connected={p.connected}
+            answered={answeredIds.includes(p.userId)}
+          />
+        ))}
+      </div>
     </GlassCard>
   )
 }

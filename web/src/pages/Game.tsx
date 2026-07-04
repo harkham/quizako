@@ -32,6 +32,7 @@ export default function Game() {
   const [answerText, setAnswerText] = useState('')
   const [answered, setAnswered] = useState(false)
   const [answeredCount, setAnsweredCount] = useState(0)
+  const [answeredIds, setAnsweredIds] = useState<number[]>([])
   const [pending, setPending] = useState<PendingAnswer[]>([])
   const [canonical, setCanonical] = useState('')
   const [result, setResult] = useState<QuestionResult | null>(null)
@@ -54,12 +55,16 @@ export default function Game() {
       setAnswered(false)
       setAnswerText('')
       setAnsweredCount(0)
+      setAnsweredIds([])
       setPending([])
       setResult(null)
       setState((s) => (s ? { ...s, status: 'question' } : s))
       setTimeout(() => inputRef.current?.focus(), 400)
     }
-    const onAnswerReceived = (p: { answeredCount: number }) => setAnsweredCount(p.answeredCount)
+    const onAnswerReceived = (p: { userId: number; answeredCount: number }) => {
+      setAnsweredCount(p.answeredCount)
+      setAnsweredIds((ids) => (ids.includes(p.userId) ? ids : [...ids, p.userId]))
+    }
     const onValidation = (p: { canonical: string; answers: PendingAnswer[] }) => {
       setCanonical(p.canonical)
       setPending(p.answers)
@@ -94,6 +99,7 @@ export default function Game() {
             totalMs: QUESTION_MS,
           })
         }
+        if (res.state.answeredUserIds) setAnsweredIds(res.state.answeredUserIds)
         if (res.state.pendingValidation) setPending(res.state.pendingValidation)
         if (res.state.canonicalAnswer) setCanonical(res.state.canonicalAnswer)
       })
@@ -192,6 +198,9 @@ export default function Game() {
               answered={answered}
               answeredCount={answeredCount}
               playerCount={state.players.length}
+              players={state.players}
+              hostUserId={state.hostUserId}
+              answeredIds={answeredIds}
               answerText={answerText}
               onAnswerText={setAnswerText}
               onSubmit={submitAnswer}

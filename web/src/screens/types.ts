@@ -9,6 +9,7 @@ export type GameState = {
   currentIndex: number
   players: Player[]
   question?: { index: number; total: number; text: string; remainingMs: number }
+  answeredUserIds?: number[]
   pendingValidation?: PendingAnswer[]
   canonicalAnswer?: string
   error?: string
