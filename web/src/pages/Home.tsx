@@ -101,7 +101,7 @@ export default function Home() {
       variants={container}
       initial="hidden"
       animate="show"
-      className="flex min-h-[calc(100dvh-10rem)] flex-col justify-center"
+      className="flex min-h-[calc(100dvh-11rem)] flex-col justify-center"
     >
       <section className="relative mb-12 text-center">
         <HeroParticles />
