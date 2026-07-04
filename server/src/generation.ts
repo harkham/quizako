@@ -48,6 +48,7 @@ function runClaude(prompt: string): Promise<string> {
       shell: false,
       timeout: TIMEOUT_MS,
       env: process.env,
+      stdio: ['ignore', 'pipe', 'pipe'],
     })
     let stdout = ''
     let stderr = ''
@@ -56,7 +57,10 @@ function runClaude(prompt: string): Promise<string> {
     child.on('error', (err) => reject(new Error(`Impossible de lancer la CLI claude : ${err.message}`)))
     child.on('close', (code, signal) => {
       if (signal) return reject(new Error('Génération interrompue (timeout de 90 s dépassé).'))
-      if (code !== 0) return reject(new Error(`La CLI claude a échoué (code ${code}) : ${stderr.slice(0, 300)}`))
+      if (code !== 0) {
+        const detail = [stderr.trim(), stdout.trim()].filter(Boolean).join(' | ')
+        return reject(new Error(`La CLI claude a échoué (code ${code}) : ${detail.slice(0, 500)}`))
+      }
       resolve(stdout)
     })
   })
