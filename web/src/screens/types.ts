@@ -5,9 +5,13 @@ export type GameState = {
   theme: string
   status: 'generating' | 'lobby' | 'question' | 'validating' | 'reveal' | 'finished' | 'failed'
   hostUserId: number
+  mode: 'normal' | 'survival'
   numQuestions: number
   currentIndex: number
   players: Player[]
+  initialMs?: number
+  survivors?: number[]
+  playerRemainingMs?: Record<number, number>
   question?: { index: number; total: number; text: string; remainingMs: number }
   answeredUserIds?: number[]
   pendingValidation?: PendingAnswer[]
