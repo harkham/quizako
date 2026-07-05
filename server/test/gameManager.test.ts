@@ -218,6 +218,21 @@ describe('mode survie — chrono par joueur', () => {
     expect(state.playerRemainingMs![alice.id]).toBe(50_000)
     expect(state.playerRemainingMs![bob.id]).toBe(45_000) // bob n'a pas répondu : son chrono continue de courir
   })
+
+  it('inclut playerRemainingMs dans le payload question:start dès la 2e question', async () => {
+    const { code, m } = await readySurvivalGame(60_000)
+    const evts: ManagerEvent[] = []
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    m.startGame(alice.id, code)
+    clock.t += 10_000
+    m.submitAnswer(alice.id, code, 'R0')
+    m.submitAnswer(bob.id, code, 'R0') // les deux répondent -> fin de question auto
+    m.next(alice.id, code) // l'hôte avance -> démarre la question 1
+    const starts = evts.filter((e) => e.event === 'question:start')
+    expect(starts).toHaveLength(2)
+    const second = starts[1].payload as { playerRemainingMs?: Record<number, number> }
+    expect(second.playerRemainingMs).toEqual({ [alice.id]: 50_000, [bob.id]: 50_000 })
+  })
 })
 
 describe('mode survie — élimination en cascade', () => {

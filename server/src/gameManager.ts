@@ -299,6 +299,11 @@ export class GameManager extends EventEmitter {
       total: game.questions.length,
       text: q.text,
       durationMs: game.mode === 'survival' ? game.initialMs : this.questionMs,
+      ...(game.mode === 'survival' && {
+        playerRemainingMs: Object.fromEntries(
+          this.livingIds(game).map((id) => [id, game.remainingMs.get(id) ?? game.initialMs])
+        ),
+      }),
     })
     if (game.mode === 'survival') {
       this.armEliminationTimer(game)
