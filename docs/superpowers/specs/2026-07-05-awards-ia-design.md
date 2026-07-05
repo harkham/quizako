@@ -31,10 +31,14 @@ timeout 90 s). Aucun nouveau service, aucun changement de schéma SQLite.
 
 Flux :
 
-1. `finishGame` (dans `GameManager`) termine la partie comme aujourd'hui
-   (podium, persistance des scores, suppression de la partie de la map live).
-2. **Avant** la suppression, il capture un instantané des données nécessaires
-   aux awards, puis lance la génération en asynchrone (fire-and-forget).
+1. La génération démarre **dès le dernier reveal** (fin de la dernière
+   question, mode normal uniquement) : la latence CLI (~7 s mesurée) est
+   absorbée pendant que les joueurs lisent les résultats, et les awards sont
+   prêts à l'arrivée sur le podium (amendement validé le 2026-07-05 :
+   latence perçue quasi nulle exigée).
+2. `finishGame` sert de filet (mode survie ou chemin sans reveal final) et
+   consomme la promesse ; démarrage idempotent, une seule génération par
+   partie.
 3. À la résolution, le manager émet `awards:ready` (ou `awards:failed`) vers
    la room Socket.IO `game:<code>` — les sockets restent joints à la room
    après la fin de partie, la diffusion fonctionne même si la partie n'est
