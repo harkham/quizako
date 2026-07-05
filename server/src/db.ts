@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS games (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   code TEXT NOT NULL UNIQUE,
   theme TEXT NOT NULL,
+  theme_normalized TEXT NOT NULL DEFAULT '',
   host_user_id INTEGER NOT NULL REFERENCES users(id),
   status TEXT NOT NULL DEFAULT 'generating',
   num_questions INTEGER NOT NULL,
@@ -38,7 +39,9 @@ CREATE TABLE IF NOT EXISTS questions (
   idx INTEGER NOT NULL,
   text TEXT NOT NULL,
   answer TEXT NOT NULL,
-  accepted TEXT NOT NULL DEFAULT '[]'
+  accepted TEXT NOT NULL DEFAULT '[]',
+  fact_key TEXT NOT NULL DEFAULT '',
+  answer_normalized TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS answers (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -59,5 +62,11 @@ export function openDb(path: string): DB {
   const gameColumns = (db.prepare('PRAGMA table_info(games)').all() as { name: string }[]).map((c) => c.name)
   if (!gameColumns.includes('mode')) db.exec("ALTER TABLE games ADD COLUMN mode TEXT NOT NULL DEFAULT 'normal'")
   if (!gameColumns.includes('initial_ms')) db.exec('ALTER TABLE games ADD COLUMN initial_ms INTEGER')
+  if (!gameColumns.includes('theme_normalized')) db.exec("ALTER TABLE games ADD COLUMN theme_normalized TEXT NOT NULL DEFAULT ''")
+  const questionColumns = (db.prepare('PRAGMA table_info(questions)').all() as { name: string }[]).map((c) => c.name)
+  if (!questionColumns.includes('fact_key')) db.exec("ALTER TABLE questions ADD COLUMN fact_key TEXT NOT NULL DEFAULT ''")
+  if (!questionColumns.includes('answer_normalized'))
+    db.exec("ALTER TABLE questions ADD COLUMN answer_normalized TEXT NOT NULL DEFAULT ''")
+  db.exec('CREATE INDEX IF NOT EXISTS idx_games_theme_normalized ON games(theme_normalized)')
   return db
 }

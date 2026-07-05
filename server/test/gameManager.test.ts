@@ -78,6 +78,42 @@ describe('création et génération', () => {
   })
 })
 
+describe('anti-répétition — historique par thème', () => {
+  it('exclut les faits et réponses déjà utilisés sur le même thème, même avec accents/casse différents', async () => {
+    const calls: { theme: string | null; n: number; exclude: { factKeys: string[]; answers: string[] } }[] = []
+    const gen = vi.fn(async (theme: string | null, n: number, exclude: { factKeys: string[]; answers: string[] }) => {
+      calls.push({ theme, n, exclude })
+      if (calls.length === 1) {
+        return [
+          { text: 'Qui a réalisé Titanic ?', answer: 'James Cameron', accepted: [], factKey: 'titanic|realisateur|james_cameron' },
+        ]
+      }
+      return [{ text: 'Q ?', answer: 'R', accepted: [], factKey: 'q|r' }]
+    })
+    const m = new GameManager(db, { generate: gen, now: () => clock.t })
+    m.createGame(alice, 'cinéma', 1)
+    await tick()
+    m.createGame(alice, 'Cinema', 1) // même thème normalisé (accents/casse différents)
+    await tick()
+    expect(calls).toHaveLength(2)
+    expect(calls[1].exclude.factKeys).toEqual(['titanic|realisateur|james_cameron'])
+    expect(calls[1].exclude.answers).toEqual(['james cameron'])
+  })
+  it("n'exclut rien pour un thème différent", async () => {
+    const calls: { exclude: { factKeys: string[]; answers: string[] } }[] = []
+    const gen = vi.fn(async (_theme: string | null, _n: number, exclude: { factKeys: string[]; answers: string[] }) => {
+      calls.push({ exclude })
+      return [{ text: 'Q ?', answer: 'R', accepted: [], factKey: 'q|r' }]
+    })
+    const m = new GameManager(db, { generate: gen, now: () => clock.t })
+    m.createGame(alice, 'cinéma', 1)
+    await tick()
+    m.createGame(alice, 'sport', 1)
+    await tick()
+    expect(calls[1].exclude).toEqual({ factKeys: [], answers: [] })
+  })
+})
+
 describe('mode survie — création', () => {
   it('rejette un chrono hors bornes (30s-600s)', () => {
     expect(() => manager.createGame(alice, 'x', 0, 'survival', 10_000)).toThrow(/30/)
@@ -113,7 +149,7 @@ describe('mode survie — création', () => {
     const { code } = m.createGame(alice, 'x', 0, 'survival', 60_000)
     await tick()
     expect(m.getState(code, alice.id).status).toBe('lobby')
-    expect(gen).toHaveBeenCalledWith('x', 5)
+    expect(gen).toHaveBeenCalledWith('x', 5, { factKeys: [], answers: [] })
     expect((db.prepare('SELECT COUNT(*) AS c FROM questions').get() as { c: number }).c).toBe(5)
   })
 })

@@ -1,8 +1,22 @@
 import { spawn } from 'node:child_process'
 
-export type GeneratedQuestion = { text: string; answer: string; accepted: string[] }
+export type GeneratedQuestion = { text: string; answer: string; accepted: string[]; factKey?: string }
+export type ExcludeHistory = { factKeys: string[]; answers: string[] }
 
 const TIMEOUT_MS = 90_000
+const OVERSAMPLE_FACTOR = 1.5
+const MAX_PROMPT_EXCLUDE = 80
+
+// Normalise pour comparaison (accents/casse/espaces), sans toucher à la ponctuation
+// interne (ex. les "|" et "_" d'un factKey restent intacts).
+export function normalizeText(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, ' ')
+}
 
 // Questions de référence fournies par l'utilisateur : elles définissent LE niveau de
 // difficulté et LE style attendus (indépendamment du thème demandé).
@@ -15,7 +29,11 @@ const CALIBRATION_EXAMPLES = `- « Quelle ville est la plus peuplée du royaume 
 - « Quelle capitale asiatique abrite le quartier d’affaires de Shinjuku ? » → Tokyo
 - « Quel félin du genre panthera est souvent reconnaissable grâce à sa fourrure rousse rayée de noire ? Il possède des espèces dites du Bengale et de Sibérie. » → Le tigre`
 
-export function buildPrompt(theme: string | null, n: number): string {
+export function buildPrompt(
+  theme: string | null,
+  n: number,
+  exclude: ExcludeHistory = { factKeys: [], answers: [] }
+): string {
   const intro =
     theme === null
       ? `Tu génères des questions de quiz de culture générale variée en français, sans thème imposé : mélange les domaines (histoire, géographie, sciences, sport, cinéma, musique, littérature, gastronomie…) et évite d'enchaîner deux questions du même domaine.`
@@ -24,6 +42,13 @@ export function buildPrompt(theme: string | null, n: number): string {
     theme === null
       ? `EXEMPLES DU NIVEAU ET DU STYLE ATTENDUS (à imiter) :`
       : `EXEMPLES DU NIVEAU ET DU STYLE ATTENDUS (à imiter, mais tes questions doivent porter uniquement sur le thème demandé) :`
+  const exclusionBlock =
+    exclude.factKeys.length === 0 && exclude.answers.length === 0
+      ? ''
+      : `
+QUESTIONS ET FAITS DÉJÀ POSÉS RÉCEMMENT SUR CE THÈME (interdits : ne les réutilise pas, ne les reformule pas) :
+${exclude.factKeys.length ? `- Faits déjà traités (factKey) : ${exclude.factKeys.join(', ')}\n` : ''}${exclude.answers.length ? `- Réponses déjà utilisées récemment : ${exclude.answers.join(', ')}\n` : ''}Ne génère aucune question qui porte sur l'un de ces faits ou aboutit à l'une de ces réponses, même reformulée différemment.
+`
   return `${intro}
 Génère exactement ${n} questions. Pas de QCM : les joueurs répondent en champ libre.
 
@@ -35,10 +60,11 @@ NIVEAU DE DIFFICULTÉ ET STYLE (règles impératives) :
 
 ${examplesLabel}
 ${CALIBRATION_EXAMPLES}
-
+${exclusionBlock}
 Le champ "accepted" liste les variantes courantes de la réponse (nom de famille seul, abréviation, orthographe alternative, avec/sans article) ; tableau vide si aucune.
+Le champ "factKey" est un identifiant court et stable du fait interrogé, en minuscules sans accents, sous la forme "sujet|angle|reponse" (ex. "titanic|realisateur|james_cameron") : deux questions portant sur le même fait, même reformulées différemment, doivent avoir le même factKey.
 Réponds UNIQUEMENT avec un objet JSON valide, sans aucun texte autour, au format exact :
-{"questions":[{"text":"énoncé","answer":"réponse canonique","accepted":["variante"]}]}`
+{"questions":[{"text":"énoncé","answer":"réponse canonique","accepted":["variante"],"factKey":"sujet|angle|reponse"}]}`
 }
 
 export function parseGenerationOutput(stdout: string, n: number): GeneratedQuestion[] {
@@ -62,12 +88,32 @@ export function parseGenerationOutput(stdout: string, n: number): GeneratedQuest
     throw new Error(`Le modèle devait produire ${n} questions.`)
   }
   return data.questions.map((q, i) => {
-    const item = q as { text?: unknown; answer?: unknown; accepted?: unknown }
+    const item = q as { text?: unknown; answer?: unknown; accepted?: unknown; factKey?: unknown }
     if (typeof item.text !== 'string' || !item.text.trim()) throw new Error(`Question ${i + 1} : énoncé manquant.`)
     if (typeof item.answer !== 'string' || !item.answer.trim()) throw new Error(`Question ${i + 1} : réponse manquante.`)
+    if (typeof item.factKey !== 'string' || !item.factKey.trim()) throw new Error(`Question ${i + 1} : factKey manquant.`)
     const accepted = Array.isArray(item.accepted) ? item.accepted.filter((a): a is string => typeof a === 'string') : []
-    return { text: item.text.trim(), answer: item.answer.trim(), accepted }
+    return { text: item.text.trim(), answer: item.answer.trim(), accepted, factKey: item.factKey.trim() }
   })
+}
+
+// Écarte les candidats qui portent sur un fait/une réponse déjà vus (historique ou même lot).
+export function filterUnseenQuestions(candidates: GeneratedQuestion[], exclude: ExcludeHistory): GeneratedQuestion[] {
+  const excludeFactKeys = new Set(exclude.factKeys.map(normalizeText))
+  const excludeAnswers = new Set(exclude.answers.map(normalizeText))
+  const seenFactKeys = new Set<string>()
+  const seenAnswers = new Set<string>()
+  const kept: GeneratedQuestion[] = []
+  for (const q of candidates) {
+    const factKey = normalizeText(q.factKey ?? '')
+    const answer = normalizeText(q.answer)
+    if (excludeFactKeys.has(factKey) || excludeAnswers.has(answer)) continue
+    if (seenFactKeys.has(factKey) || seenAnswers.has(answer)) continue
+    seenFactKeys.add(factKey)
+    seenAnswers.add(answer)
+    kept.push(q)
+  }
+  return kept
 }
 
 function runClaude(prompt: string): Promise<string> {
@@ -96,11 +142,41 @@ function runClaude(prompt: string): Promise<string> {
 
 let queue: Promise<unknown> = Promise.resolve()
 
-export function generateQuestions(theme: string | null, n: number): Promise<GeneratedQuestion[]> {
-  const task = queue.then(
-    () => runClaude(buildPrompt(theme, n)).then((out) => parseGenerationOutput(out, n)),
-    () => runClaude(buildPrompt(theme, n)).then((out) => parseGenerationOutput(out, n))
-  )
+async function generateRound(theme: string | null, n: number, exclude: ExcludeHistory): Promise<GeneratedQuestion[]> {
+  const cappedExclude = { factKeys: exclude.factKeys.slice(0, MAX_PROMPT_EXCLUDE), answers: exclude.answers.slice(0, MAX_PROMPT_EXCLUDE) }
+  const m = Math.max(n, Math.ceil(n * OVERSAMPLE_FACTOR))
+  const candidates = await runClaude(buildPrompt(theme, m, cappedExclude)).then((out) => parseGenerationOutput(out, m))
+  let kept = filterUnseenQuestions(candidates, exclude)
+  if (kept.length < n) {
+    const missing = n - kept.length
+    const retryExclude = {
+      factKeys: [...exclude.factKeys, ...kept.map((q) => q.factKey ?? '')],
+      answers: [...exclude.answers, ...kept.map((q) => q.answer)],
+    }
+    const cappedRetryExclude = {
+      factKeys: retryExclude.factKeys.slice(0, MAX_PROMPT_EXCLUDE),
+      answers: retryExclude.answers.slice(0, MAX_PROMPT_EXCLUDE),
+    }
+    const retryCandidates = await runClaude(buildPrompt(theme, missing, cappedRetryExclude)).then((out) =>
+      parseGenerationOutput(out, missing)
+    )
+    kept = [...kept, ...filterUnseenQuestions(retryCandidates, retryExclude)]
+  }
+  if (kept.length < n) {
+    throw new Error(
+      `Impossible de générer ${n} questions inédites sur ce thème (seulement ${kept.length} après filtrage anti-répétition). Essaie un thème plus large.`
+    )
+  }
+  return kept.slice(0, n)
+}
+
+export function generateQuestions(
+  theme: string | null,
+  n: number,
+  exclude: ExcludeHistory = { factKeys: [], answers: [] }
+): Promise<GeneratedQuestion[]> {
+  const run = () => generateRound(theme, n, exclude)
+  const task = queue.then(run, run)
   queue = task.catch(() => {})
   return task
 }

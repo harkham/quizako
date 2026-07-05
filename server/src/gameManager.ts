@@ -3,7 +3,8 @@ import { randomInt } from 'node:crypto'
 import type { DB } from './db.js'
 import { isMatch } from './matching.js'
 import { computePoints } from './scoring.js'
-import type { Award, AwardsPlayerData, GeneratedQuestion } from './generation.js'
+import type { Award, AwardsPlayerData, ExcludeHistory, GeneratedQuestion } from './generation.js'
+import { normalizeText } from './generation.js'
 
 export type ManagerEvent = { code: string; event: string; payload: unknown; toUserId?: number }
 export type GameMode = 'normal' | 'survival'
@@ -45,6 +46,7 @@ type LiveGame = {
   id: number
   code: string
   theme: string
+  themeNormalized: string
   randomTheme: boolean
   hostUserId: number
   status: GameStatus
@@ -70,7 +72,7 @@ const SURVIVAL_MAX_MS = 600_000
 const SURVIVAL_BATCH_SIZE = 5
 
 export type ManagerOptions = {
-  generate: (theme: string | null, n: number) => Promise<GeneratedQuestion[]>
+  generate: (theme: string | null, n: number, exclude: ExcludeHistory) => Promise<GeneratedQuestion[]>
   generateAwards?: (players: AwardsPlayerData[]) => Promise<Award[]>
   questionMs?: number
   now?: () => number
@@ -146,6 +148,7 @@ export class GameManager extends EventEmitter {
     const t = theme.trim()
     const randomTheme = !t
     const displayTheme = randomTheme ? 'Culture générale' : t
+    const themeNormalized = normalizeText(displayTheme)
     let n = 0
     let survivalMs = 0
     if (mode === 'survival') {
@@ -160,13 +163,14 @@ export class GameManager extends EventEmitter {
     const code = this.newCode()
     const res = this.db
       .prepare(
-        "INSERT INTO games (code, theme, host_user_id, status, num_questions, mode, initial_ms) VALUES (?, ?, ?, 'generating', ?, ?, ?)"
+        "INSERT INTO games (code, theme, theme_normalized, host_user_id, status, num_questions, mode, initial_ms) VALUES (?, ?, ?, ?, 'generating', ?, ?, ?)"
       )
-      .run(code, displayTheme, user.id, n, mode, survivalMs || null)
+      .run(code, displayTheme, themeNormalized, user.id, n, mode, survivalMs || null)
     const game: LiveGame = {
       id: Number(res.lastInsertRowid),
       code,
       theme: displayTheme,
+      themeNormalized,
       randomTheme,
       hostUserId: user.id,
       status: 'generating',
@@ -187,14 +191,30 @@ export class GameManager extends EventEmitter {
     return { code }
   }
 
+  private recentExclusions(themeNormalized: string): ExcludeHistory {
+    const rows = this.db
+      .prepare(
+        `SELECT q.fact_key AS factKey, q.answer_normalized AS answerNormalized
+         FROM questions q JOIN games g ON g.id = q.game_id
+         WHERE g.theme_normalized = ? AND (q.fact_key != '' OR q.answer_normalized != '')
+         ORDER BY q.id DESC LIMIT 300`
+      )
+      .all(themeNormalized) as { factKey: string; answerNormalized: string }[]
+    return {
+      factKeys: [...new Set(rows.map((r) => r.factKey).filter(Boolean))],
+      answers: [...new Set(rows.map((r) => r.answerNormalized).filter(Boolean))],
+    }
+  }
+
   private runGeneration(game: LiveGame) {
     game.status = 'generating'
     game.error = undefined
     this.updateDbStatus(game, 'generating')
     this.send(game.code, 'generation:status', { status: 'generating' })
     const n = game.mode === 'survival' ? SURVIVAL_BATCH_SIZE : game.numQuestions
+    const exclude = this.recentExclusions(game.themeNormalized)
     this.opts
-      .generate(game.randomTheme ? null : game.theme, n)
+      .generate(game.randomTheme ? null : game.theme, n, exclude)
       .then((qs) => {
         this.appendQuestions(game, qs)
         game.status = 'lobby'
@@ -211,10 +231,20 @@ export class GameManager extends EventEmitter {
 
   private appendQuestions(game: LiveGame, qs: GeneratedQuestion[]) {
     if (game.mode !== 'survival') this.db.prepare('DELETE FROM questions WHERE game_id = ?').run(game.id)
-    const insert = this.db.prepare('INSERT INTO questions (game_id, idx, text, answer, accepted) VALUES (?, ?, ?, ?, ?)')
+    const insert = this.db.prepare(
+      'INSERT INTO questions (game_id, idx, text, answer, accepted, fact_key, answer_normalized) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    )
     const startIdx = game.questions.length
     const added = qs.map((q, i) => {
-      const r = insert.run(game.id, startIdx + i, q.text, q.answer, JSON.stringify(q.accepted))
+      const r = insert.run(
+        game.id,
+        startIdx + i,
+        q.text,
+        q.answer,
+        JSON.stringify(q.accepted),
+        normalizeText(q.factKey ?? ''),
+        normalizeText(q.answer)
+      )
       return { id: Number(r.lastInsertRowid), ...q }
     })
     game.questions.push(...added)
@@ -222,8 +252,9 @@ export class GameManager extends EventEmitter {
 
   private ensureNextBatch(game: LiveGame): Promise<void> {
     if (game.pendingBatch) return game.pendingBatch
+    const exclude = this.recentExclusions(game.themeNormalized)
     const promise = this.opts
-      .generate(game.randomTheme ? null : game.theme, SURVIVAL_BATCH_SIZE)
+      .generate(game.randomTheme ? null : game.theme, SURVIVAL_BATCH_SIZE, exclude)
       .then((qs) => {
         this.appendQuestions(game, qs)
       })

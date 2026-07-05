@@ -1,9 +1,17 @@
 import { describe, it, expect } from 'vitest'
-import { buildPrompt, parseGenerationOutput, buildAwardsPrompt, parseAwardsOutput, type AwardsPlayerData } from '../src/generation.js'
+import {
+  buildPrompt,
+  parseGenerationOutput,
+  filterUnseenQuestions,
+  normalizeText,
+  buildAwardsPrompt,
+  parseAwardsOutput,
+  type AwardsPlayerData,
+} from '../src/generation.js'
 
 const questions = [
-  { text: 'Capitale de la France ?', answer: 'Paris', accepted: [] },
-  { text: 'Auteur des Misérables ?', answer: 'Victor Hugo', accepted: ['Hugo'] },
+  { text: 'Capitale de la France ?', answer: 'Paris', accepted: [], factKey: 'france|capitale|paris' },
+  { text: 'Auteur des Misérables ?', answer: 'Victor Hugo', accepted: ['Hugo'], factKey: 'miserables|auteur|victor_hugo' },
 ]
 const cliEnvelope = (result: string) => JSON.stringify({ type: 'result', subtype: 'success', result })
 
@@ -28,6 +36,20 @@ describe('buildPrompt', () => {
     expect(p).toContain('8')
     expect(p).toContain('quartier d’affaires de Shinjuku') // calibrage few-shot conservé
   })
+  it('sans historique à exclure, ne mentionne aucune interdiction', () => {
+    const p = buildPrompt('le sport', 5)
+    expect(p).not.toContain('DÉJÀ POSÉS')
+  })
+  it('avec un historique à exclure, interdit les faits et réponses déjà utilisés', () => {
+    const p = buildPrompt('cinéma', 5, { factKeys: ['titanic|realisateur|james_cameron'], answers: ['johnny depp'] })
+    expect(p).toContain('DÉJÀ POSÉS')
+    expect(p).toContain('titanic|realisateur|james_cameron')
+    expect(p).toContain('johnny depp')
+  })
+  it('demande toujours un factKey dans le format de sortie attendu', () => {
+    const p = buildPrompt('le sport', 5)
+    expect(p).toContain('factKey')
+  })
 })
 
 describe('parseGenerationOutput', () => {
@@ -51,10 +73,43 @@ describe('parseGenerationOutput', () => {
     expect(() => parseGenerationOutput('boom', 2)).toThrow()
   })
   it('normalise accepted manquant en tableau vide', () => {
-    const noAccepted = { questions: [{ text: 'Q ?', answer: 'R' }] }
+    const noAccepted = { questions: [{ text: 'Q ?', answer: 'R', factKey: 'x|y|r' }] }
     expect(parseGenerationOutput(cliEnvelope(JSON.stringify(noAccepted)), 1)).toEqual([
-      { text: 'Q ?', answer: 'R', accepted: [] },
+      { text: 'Q ?', answer: 'R', accepted: [], factKey: 'x|y|r' },
     ])
+  })
+  it('rejette une question sans factKey', () => {
+    const bad = { questions: [{ text: 'Q ?', answer: 'R', accepted: [] }] }
+    expect(() => parseGenerationOutput(cliEnvelope(JSON.stringify(bad)), 1)).toThrow(/factKey/)
+  })
+})
+
+describe('filterUnseenQuestions', () => {
+  it('écarte un candidat dont le factKey a déjà été utilisé', () => {
+    const kept = filterUnseenQuestions(questions, { factKeys: ['france|capitale|paris'], answers: [] })
+    expect(kept).toEqual([questions[1]])
+  })
+  it('écarte un candidat dont la réponse normalisée a déjà été utilisée', () => {
+    const kept = filterUnseenQuestions(questions, { factKeys: [], answers: ['victor hugo'] })
+    expect(kept).toEqual([questions[0]])
+  })
+  it('écarte les doublons internes au même lot', () => {
+    const dup = { text: 'Qui a écrit Les Misérables, en 1862 ?', answer: 'Victor Hugo', accepted: [], factKey: 'miserables|auteur|victor_hugo' }
+    const kept = filterUnseenQuestions([...questions, dup], { factKeys: [], answers: [] })
+    expect(kept).toEqual(questions)
+  })
+  it('ignore accents/casse lors de la comparaison', () => {
+    const kept = filterUnseenQuestions(questions, { factKeys: [], answers: ['VICTOR HUGO'] })
+    expect(kept).toEqual([questions[0]])
+  })
+})
+
+describe('normalizeText', () => {
+  it('retire accents, casse et espaces superflus', () => {
+    expect(normalizeText('  Cinéma Français  ')).toBe('cinema francais')
+  })
+  it('préserve la ponctuation interne (factKey)', () => {
+    expect(normalizeText('Titanic|Réalisateur|James_Cameron')).toBe('titanic|realisateur|james_cameron')
   })
 })
 
