@@ -89,6 +89,9 @@ export function attachSockets(app: FastifyInstance, db: DB, manager: GameManager
     socket.on('host:validate', ({ code, targetUserId, accepted }: { code: string; targetUserId: number; accepted: boolean }, ack?: Ack) =>
       safe(() => manager.hostValidate(user.id, code, Number(targetUserId), Boolean(accepted)))(ack)
     )
+    socket.on('answer:forfeit', ({ code }: { code: string }, ack?: Ack) =>
+      safe(() => manager.reportWindowLeft(user.id, code))(ack)
+    )
     socket.on('host:next', ({ code }: { code: string }, ack?: Ack) => safe(() => manager.next(user.id, code))(ack))
     socket.on('game:retry', ({ code }: { code: string }, ack?: Ack) => safe(() => manager.retryGeneration(user.id, code))(ack))
 

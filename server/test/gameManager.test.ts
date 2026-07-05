@@ -487,6 +487,80 @@ describe('validation par l’hôte', () => {
   })
 })
 
+describe('anti-triche — sortie de fenêtre', () => {
+  it('mode normal : forfait = 0 point, bloque toute réponse ultérieure', async () => {
+    const code = await readyGame()
+    manager.startGame(alice.id, code)
+    manager.reportWindowLeft(bob.id, code)
+    expect(last('player:forfeited')!.payload).toMatchObject({ userId: bob.id, penalty: 'zero_points' })
+    manager.submitAnswer(alice.id, code, 'Paris') // dernier vivant à répondre -> endQuestion
+    const result = last('question:result')!.payload as { results: { userId: number; points: number }[] }
+    expect(result.results.find((r) => r.userId === bob.id)).toMatchObject({ points: 0 })
+    expect(() => manager.submitAnswer(bob.id, code, 'Paris')).toThrow()
+  })
+  it('ignoré si le joueur a déjà répondu', async () => {
+    const code = await readyGame()
+    manager.startGame(alice.id, code)
+    manager.submitAnswer(alice.id, code, 'Paris')
+    manager.reportWindowLeft(alice.id, code)
+    expect(last('player:forfeited')).toBeUndefined()
+  })
+  it('ignoré hors question active', async () => {
+    const code = await readyGame()
+    manager.startGame(alice.id, code)
+    manager.submitAnswer(alice.id, code, 'Paris')
+    manager.submitAnswer(bob.id, code, 'Paris') // tous répondent -> validating/reveal
+    manager.reportWindowLeft(alice.id, code)
+    expect(last('player:forfeited')).toBeUndefined()
+  })
+})
+
+describe('anti-triche — sortie de fenêtre (mode survie)', () => {
+  const genFixed = async (_theme: string | null, n: number) =>
+    Array.from({ length: n }, (_, i) => ({ text: `Q${i} ?`, answer: `R${i}`, accepted: [] }))
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  async function readySurvivalGame(initialMs: number): Promise<{ code: string; m: GameManager }> {
+    const m = new GameManager(db, { generate: genFixed, now: () => Date.now() })
+    const { code } = m.createGame(alice, 'x', 0, 'survival', initialMs)
+    await vi.advanceTimersByTimeAsync(0)
+    m.joinGame(bob, code)
+    return { code, m }
+  }
+
+  it('élimine immédiatement, sans attendre l’expiration du chrono', async () => {
+    const { code, m } = await readySurvivalGame(30_000)
+    const evts: ManagerEvent[] = []
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    m.startGame(alice.id, code)
+    m.reportWindowLeft(bob.id, code) // bien avant les 30s de chrono
+    expect(evts.find((e) => e.event === 'player:forfeited')?.payload).toMatchObject({
+      userId: bob.id,
+      penalty: 'eliminated',
+    })
+    expect(evts.find((e) => e.event === 'player:eliminated')?.payload).toMatchObject({ userIds: [bob.id] })
+    expect(m.getState(code, alice.id).status).toBe('reveal') // plus qu’alice, vivante -> fin de question
+    expect(m.getState(code, alice.id).survivors).toEqual([alice.id])
+  })
+  it('ignoré si déjà éliminé', async () => {
+    const { code, m } = await readySurvivalGame(30_000)
+    const evts: ManagerEvent[] = []
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    m.startGame(alice.id, code)
+    m.reportWindowLeft(bob.id, code)
+    evts.length = 0
+    m.reportWindowLeft(bob.id, code) // déjà éliminé
+    expect(evts.find((e) => e.event === 'player:forfeited')).toBeUndefined()
+  })
+})
+
 describe('fin de partie', () => {
   it('persiste scores et rangs, émet le podium', async () => {
     const code = await readyGame()
@@ -504,6 +578,26 @@ describe('fin de partie', () => {
       .prepare("SELECT gp.rank FROM game_players gp JOIN games g ON g.id = gp.game_id WHERE g.status = 'finished' ORDER BY gp.rank")
       .all() as { rank: number }[]
     expect(rows.map((r) => r.rank)).toEqual([1, 2])
+  })
+
+  it('émet la revue des réponses de chaque joueur pour chaque question', async () => {
+    const code = await readyGame()
+    manager.startGame(alice.id, code)
+    manager.submitAnswer(alice.id, code, 'Paris')
+    manager.submitAnswer(bob.id, code, '')
+    manager.next(alice.id, code) // question 2
+    manager.submitAnswer(alice.id, code, 'Hugo')
+    manager.submitAnswer(bob.id, code, '')
+    manager.next(alice.id, code)
+    const finished = last('game:finished')!.payload as { review: import('../src/gameManager.js').QuestionReview[] }
+    expect(finished.review).toHaveLength(2)
+    expect(finished.review[0]).toMatchObject({ index: 0, text: 'Capitale de la France ?', answer: 'Paris' })
+    const q1Alice = finished.review[0].answers.find((a) => a.userId === alice.id)!
+    expect(q1Alice).toMatchObject({ pseudo: 'alice', text: 'Paris', correct: true })
+    expect(q1Alice.points).toBeGreaterThan(0)
+    const q1Bob = finished.review[0].answers.find((a) => a.userId === bob.id)!
+    expect(q1Bob).toMatchObject({ pseudo: 'bob', text: '', correct: false, points: 0 })
+    expect(finished.review[1]).toMatchObject({ index: 1, text: 'Auteur des Misérables ?', answer: 'Victor Hugo' })
   })
 })
 

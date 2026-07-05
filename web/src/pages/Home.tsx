@@ -28,14 +28,13 @@ function TiltCard({ glow, children }: { glow: 'violet' | 'cyan'; children: React
 
   const hoverGlow =
     glow === 'violet'
-      ? 'hover:shadow-[0_0_40px_4px_rgb(139_92_246/0.6)]'
-      : 'hover:shadow-[0_0_40px_4px_rgb(34_211_238/0.55)]'
+      ? 'hover:shadow-[0_0_24px_2px_rgb(139_92_246/0.4)]'
+      : 'hover:shadow-[0_0_24px_2px_rgb(34_211_238/0.35)]'
 
   return (
     <motion.div
       variants={item}
-      style={{ transformPerspective: 900 }}
-      whileHover={reduced ? undefined : { rotateY: glow === 'violet' ? 7 : -7 }}
+      whileHover={reduced ? undefined : { scale: 1.02 }}
       transition={{ type: 'spring', stiffness: 200, damping: 20 }}
     >
       <GlassCard glow={glow} className={`flex h-full flex-col transition-shadow duration-300 ${hoverGlow}`}>

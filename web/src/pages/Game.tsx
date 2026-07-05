@@ -8,6 +8,7 @@ import NeonButton from '../components/NeonButton'
 import ReactionBar from '../components/ReactionBar'
 import ReactionOverlay from '../components/ReactionOverlay'
 import EliminationToast from '../components/EliminationToast'
+import ForfeitToast from '../components/ForfeitToast'
 import GeneratingScreen from '../screens/GeneratingScreen'
 import FailedScreen from '../screens/FailedScreen'
 import LobbyScreen from '../screens/LobbyScreen'
@@ -15,9 +16,10 @@ import QuestionScreen from '../screens/QuestionScreen'
 import ValidatingScreen from '../screens/ValidatingScreen'
 import RevealScreen from '../screens/RevealScreen'
 import FinishedScreen from '../screens/FinishedScreen'
-import type { Award, GameState, PendingAnswer, Player, QuestionResult, Ranking } from '../screens/types'
+import type { Award, GameState, PendingAnswer, Player, QuestionResult, QuestionReview, Ranking } from '../screens/types'
 
 const QUESTION_MS = 25_000
+const FORFEIT_HIDDEN_DELAY_MS = 1500
 
 export default function Game() {
   const { code = '' } = useParams()
@@ -41,6 +43,7 @@ export default function Game() {
   const [canonical, setCanonical] = useState('')
   const [result, setResult] = useState<QuestionResult | null>(null)
   const [podium, setPodium] = useState<Ranking | null>(null)
+  const [review, setReview] = useState<QuestionReview[] | null>(null)
   const [awards, setAwards] = useState<Award[] | null>(null)
   const [awardsFailed, setAwardsFailed] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -101,9 +104,10 @@ export default function Game() {
       setPending([])
       setState((s) => (s ? { ...s, status: 'reveal' } : s))
     }
-    const onFinished = (p: { ranking: Ranking }) => {
+    const onFinished = (p: { ranking: Ranking; review: QuestionReview[] }) => {
       fanfare()
       setPodium(p.ranking)
+      setReview(p.review)
       setState((s) => (s ? { ...s, status: 'finished' } : s))
     }
     const onAwards = (p: { awards: Award[] }) => setAwards(p.awards)
@@ -184,6 +188,36 @@ export default function Game() {
     }, 200)
     return () => clearInterval(id)
   }, [question, state?.status, playerEndsAt])
+
+  // Anti-triche : signale au serveur si l'onglet reste caché pendant une question
+  // active à laquelle on n'a pas encore répondu. Le serveur reste seul décisionnaire
+  // (pénalité + idempotence) ; on ne fait ici que reporter le signal.
+  const answeredRef = useRef(answered)
+  answeredRef.current = answered
+  const questionActiveRef = useRef(false)
+  questionActiveRef.current = state?.status === 'question'
+  const eliminatedRef = useRef(false)
+  eliminatedRef.current =
+    state?.mode === 'survival' && state.survivors !== undefined && user !== null && !state.survivors.includes(user.id)
+
+  useEffect(() => {
+    let hiddenTimer: ReturnType<typeof setTimeout> | undefined
+    const onVisibilityChange = () => {
+      clearTimeout(hiddenTimer)
+      if (document.hidden) {
+        hiddenTimer = setTimeout(() => {
+          if (questionActiveRef.current && !answeredRef.current && !eliminatedRef.current) {
+            socket.emit('answer:forfeit', { code })
+          }
+        }, FORFEIT_HIDDEN_DELAY_MS)
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      clearTimeout(hiddenTimer)
+    }
+  }, [code])
 
   const act = (fn: () => Promise<unknown>) => {
     setError('')
@@ -310,13 +344,20 @@ export default function Game() {
           )}
 
           {state.status === 'finished' && podium && (
-            <FinishedScreen podium={podium} awards={awards} awardsFailed={awardsFailed} onHome={() => navigate('/')} />
+            <FinishedScreen
+              podium={podium}
+              awards={awards}
+              awardsFailed={awardsFailed}
+              review={review}
+              onHome={() => navigate('/')}
+            />
           )}
         </motion.div>
       </AnimatePresence>
 
       <ReactionOverlay />
       <EliminationToast players={state.players} />
+      <ForfeitToast />
       <ReactionBar onReact={(emoji) => socket.emit('reaction:send', { code, emoji })} />
     </div>
   )

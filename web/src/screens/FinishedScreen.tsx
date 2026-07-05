@@ -4,17 +4,24 @@ import GlassCard from '../components/GlassCard'
 import NeonButton from '../components/NeonButton'
 import Podium from '../components/Podium'
 import { ding } from '../sound'
-import type { Award, Ranking } from './types'
+import type { Award, QuestionReview, Ranking } from './types'
 
-type Props = { podium: Ranking; awards: Award[] | null; awardsFailed: boolean; onHome: () => void }
+type Props = {
+  podium: Ranking
+  awards: Award[] | null
+  awardsFailed: boolean
+  review: QuestionReview[] | null
+  onHome: () => void
+}
 
 const FIRST_REVEAL_MS = 800
 const REVEAL_INTERVAL_MS = 3000
 
 // Le serveur envoie les awards déjà triés dans l'ordre de cérémonie
 // (du dernier du classement au premier) : on les révèle un par un.
-export default function FinishedScreen({ podium, awards, awardsFailed, onHome }: Props) {
+export default function FinishedScreen({ podium, awards, awardsFailed, review, onHome }: Props) {
   const [revealed, setRevealed] = useState(0)
+  const [showReview, setShowReview] = useState(false)
 
   useEffect(() => {
     if (!awards || revealed >= awards.length) return
@@ -65,6 +72,49 @@ export default function FinishedScreen({ podium, awards, awardsFailed, onHome }:
             </motion.div>
           ))}
           {revealed < awards.length && waiting}
+        </div>
+      )}
+
+      {review && review.length > 0 && (
+        <div className="flex w-full max-w-2xl flex-col gap-3">
+          <NeonButton variant="ghost" onClick={() => setShowReview((s) => !s)}>
+            {showReview ? 'Masquer les réponses' : '📋 Revoir les réponses'}
+          </NeonButton>
+          {showReview && (
+            <GlassCard className="flex flex-col gap-1">
+              {review.map((q) => (
+                <details key={q.index} className="rounded-lg odd:bg-white/[0.03]">
+                  <summary className="cursor-pointer rounded-lg px-3 py-2 font-medium text-slate-200 select-none">
+                    Question {q.index + 1} · {q.text}
+                  </summary>
+                  <div className="px-3 pb-3">
+                    <p className="mb-2 text-sm text-slate-400">
+                      Réponse : <span className="font-semibold text-neon-cyan">{q.answer}</span>
+                    </p>
+                    <div className="flex flex-col gap-1">
+                      {q.answers.map((a) => (
+                        <div
+                          key={a.userId}
+                          className="flex items-center gap-3 rounded-lg px-3 py-1.5 odd:bg-white/[0.03]"
+                        >
+                          <span>{a.correct ? '✅' : '❌'}</span>
+                          <span className="font-medium">{a.pseudo}</span>
+                          <span className="min-w-0 flex-1 truncate text-sm text-slate-400">
+                            {a.text ? `« ${a.text} »` : '—'}
+                          </span>
+                          <span
+                            className={`font-display text-sm font-bold ${a.points > 0 ? 'text-neon-cyan' : 'text-slate-500'}`}
+                          >
+                            +{a.points}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </details>
+              ))}
+            </GlassCard>
+          )}
         </div>
       )}
 

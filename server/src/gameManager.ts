@@ -34,6 +34,13 @@ type LiveAnswer = {
   points: number
 }
 
+export type QuestionReview = {
+  index: number
+  text: string
+  answer: string
+  answers: { userId: number; pseudo: string; text: string; correct: boolean; points: number }[]
+}
+
 type LiveGame = {
   id: number
   code: string
@@ -347,25 +354,50 @@ export class GameManager extends EventEmitter {
     game.timer.unref?.()
   }
 
+  private eliminatePlayers(game: LiveGame, userIds: number[]) {
+    const order = game.eliminated.size + 1
+    for (const userId of userIds) {
+      const player = game.players.get(userId)!
+      game.remainingMs.set(userId, 0)
+      game.eliminated.set(userId, { order, scoreAtElimination: player.score })
+    }
+    this.send(game.code, 'player:eliminated', { userIds, remaining: this.livingIds(game).length })
+  }
+
   private processEliminations(game: LiveGame) {
     if (game.status !== 'question') return
     const elapsed = this.now() - game.questionStartedAt
     const due = this.livingIds(game).filter(
       (id) => !game.answers.has(id) && (game.remainingMs.get(id) ?? 0) - elapsed <= 0
     )
-    if (due.length > 0) {
-      const order = game.eliminated.size + 1
-      for (const userId of due) {
-        const player = game.players.get(userId)!
-        game.remainingMs.set(userId, 0)
-        game.eliminated.set(userId, { order, scoreAtElimination: player.score })
-      }
-      this.send(game.code, 'player:eliminated', { userIds: due, remaining: this.livingIds(game).length })
-    }
+    if (due.length > 0) this.eliminatePlayers(game, due)
     if (this.livingIds(game).length <= 1 || this.allLivingAnswered(game)) {
       this.endQuestion(game.code)
     } else {
       this.armEliminationTimer(game)
+    }
+  }
+
+  // Signalé par le client quand l'onglet/fenêtre passe en arrière-plan pendant
+  // une question active et non répondue : pas de garantie contre un client modifié,
+  // le but est la dissuasion et la visibilité sociale (party-game), pas l'inviolabilité.
+  // On retombe sur les pipelines existants plutôt que d'inventer une pénalité à part :
+  // forfait = réponse vide en mode normal, élimination immédiate en mode survie.
+  reportWindowLeft(userId: number, code: string) {
+    const game = this.mustGet(code)
+    if (game.status !== 'question') return
+    const player = game.players.get(userId)
+    if (!player) return
+    if (game.answers.has(userId)) return
+    if (game.mode === 'survival') {
+      if (game.eliminated.has(userId)) return
+      this.send(code, 'player:forfeited', { userId, pseudo: player.pseudo, penalty: 'eliminated' })
+      this.eliminatePlayers(game, [userId])
+      if (this.livingIds(game).length <= 1 || this.allLivingAnswered(game)) this.endQuestion(code)
+      else this.armEliminationTimer(game)
+    } else {
+      this.send(code, 'player:forfeited', { userId, pseudo: player.pseudo, penalty: 'zero_points' })
+      this.submitAnswer(userId, code, '')
     }
   }
 
@@ -460,13 +492,52 @@ export class GameManager extends EventEmitter {
     else this.startQuestion(game, game.currentIndex + 1)
   }
 
+  // Reconstruit, question par question, la réponse de chaque joueur (depuis SQLite,
+  // déjà persistées par finalizeQuestion) pour la revue de fin de partie.
+  private reviewOf(game: LiveGame): QuestionReview[] {
+    const rows = this.db
+      .prepare(
+        `SELECT q.idx, q.text, q.answer, a.user_id, a.text AS given, a.status, a.points
+         FROM questions q LEFT JOIN answers a ON a.question_id = q.id
+         WHERE q.game_id = ? ORDER BY q.idx`
+      )
+      .all(game.id) as {
+      idx: number
+      text: string
+      answer: string
+      user_id: number | null
+      given: string | null
+      status: string | null
+      points: number | null
+    }[]
+    const questions = [...new Map(rows.map((r) => [r.idx, { text: r.text, answer: r.answer }]))].sort(
+      (a, b) => a[0] - b[0]
+    )
+    return questions.map(([idx, q]) => ({
+      index: idx,
+      text: q.text,
+      answer: q.answer,
+      answers: [...game.players.values()].map((p) => {
+        const row = rows.find((r) => r.idx === idx && r.user_id === p.userId)
+        return {
+          userId: p.userId,
+          pseudo: p.pseudo,
+          text: row?.given ?? '',
+          correct: row?.status === 'auto_validated' || row?.status === 'host_validated',
+          points: row?.points ?? 0,
+        }
+      }),
+    }))
+  }
+
   private finishGame(game: LiveGame) {
     game.status = 'finished'
     const ranking = this.ranking(game)
+    const review = this.reviewOf(game)
     const upd = this.db.prepare('UPDATE game_players SET score = ?, rank = ? WHERE game_id = ? AND user_id = ?')
     for (const r of ranking) upd.run(r.score, r.rank, game.id, r.userId)
     this.updateDbStatus(game, 'finished')
-    this.send(game.code, 'game:finished', { ranking })
+    this.send(game.code, 'game:finished', { ranking, review })
     this.runAwards(game)
     this.games.delete(game.code)
   }
