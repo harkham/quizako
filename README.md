@@ -1,4 +1,4 @@
-# Quiz entre amis 🎲
+# ComanIA 🎲
 
 Quiz multijoueur en temps réel (type Kahoot) : l'hôte choisit un thème libre,
 Claude génère les questions, tout le monde répond en champ libre, l'hôte
