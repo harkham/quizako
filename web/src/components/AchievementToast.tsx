@@ -4,15 +4,15 @@ import { socket } from '../socket'
 import { fanfare } from '../sound'
 import Avatar from './Avatar'
 
-const LIFETIME_MS = 3500
+const LIFETIME_MS = 4500
 
 type Tier = 'bronze' | 'silver' | 'gold'
 type Entry = { id: number; pseudo: string; avatar: string; label: string; emoji: string; tier: Tier }
 
 const TIER_STYLE: Record<Tier, string> = {
-  bronze: 'border-bronze/30 bg-bronze/10 text-bronze',
-  silver: 'border-silver/30 bg-silver/10 text-silver',
-  gold: 'border-gold/30 bg-gold/10 text-gold',
+  bronze: 'border-bronze/60 bg-bronze/20 text-bronze shadow-lg',
+  silver: 'border-silver/60 bg-silver/20 text-silver shadow-lg',
+  gold: 'border-gold/60 bg-gold/20 text-gold shadow-lg shadow-glow-gold',
 }
 
 export default function AchievementToast() {
@@ -47,15 +47,18 @@ export default function AchievementToast() {
         {entries.map((e) => (
           <motion.div
             key={e.id}
-            initial={{ opacity: 0, x: 40, scale: 0.9 }}
+            initial={{ opacity: 0, x: 40, scale: 0.8 }}
             animate={{ opacity: 1, x: 0, scale: 1 }}
-            exit={{ opacity: 0, x: 40 }}
-            transition={{ type: 'spring', duration: 0.4 }}
-            className={`rounded-lg border px-4 py-2 text-sm ${TIER_STYLE[e.tier]}`}
+            exit={{ opacity: 0, x: 40, scale: 0.9 }}
+            transition={{ type: 'spring', duration: 0.5, bounce: 0.5 }}
+            className={`rounded-xl border-2 px-5 py-3 text-base ${TIER_STYLE[e.tier]}`}
           >
-            <span className="mr-1.5 text-lg">{e.emoji}</span>
-            <Avatar seed={e.avatar} size={18} className="mr-1 align-middle" />
-            <strong>{e.pseudo}</strong> — {e.label}
+            <div className="mb-0.5 text-[11px] font-bold tracking-wide uppercase opacity-80">Haut fait débloqué</div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-2xl">{e.emoji}</span>
+              <Avatar seed={e.avatar} size={22} />
+              <strong>{e.pseudo}</strong> — {e.label}
+            </div>
           </motion.div>
         ))}
       </AnimatePresence>

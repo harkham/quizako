@@ -6,6 +6,12 @@ export type ExcludeHistory = { factKeys: string[]; answers: string[] }
 const TIMEOUT_MS = 90_000
 const OVERSAMPLE_FACTOR = 1.5
 const MAX_PROMPT_EXCLUDE = 80
+// Nombre max de questions demandées en un seul appel CLI : au-delà, un gros lot (ex. 30
+// questions) prend trop de temps à produire par le modèle et risque le timeout/la troncature.
+const CHUNK_SIZE = 10
+// Process `claude` simultanés autorisés sur tout le serveur (remplace l'ancienne sérialisation
+// stricte, qui forçait un seul appel à la fois même entre parties différentes).
+const MAX_CONCURRENT_CLAUDE = 4
 
 // Normalise pour comparaison (accents/casse/espaces), sans toucher à la ponctuation
 // interne (ex. les "|" et "_" d'un factKey restent intacts).
@@ -126,14 +132,38 @@ export function filterUnseenQuestions(candidates: GeneratedQuestion[], exclude: 
   return kept
 }
 
+let activeClaudeCalls = 0
+const claudeWaiters: (() => void)[] = []
+
+async function withClaudeConcurrencyLimit<T>(fn: () => Promise<T>): Promise<T> {
+  if (activeClaudeCalls >= MAX_CONCURRENT_CLAUDE) {
+    await new Promise<void>((resolve) => claudeWaiters.push(resolve))
+  }
+  activeClaudeCalls++
+  try {
+    return await fn()
+  } finally {
+    activeClaudeCalls--
+    claudeWaiters.shift()?.()
+  }
+}
+
 function runClaude(prompt: string): Promise<string> {
+  return withClaudeConcurrencyLimit(() => spawnClaude(prompt))
+}
+
+function spawnClaude(prompt: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn('claude', ['-p', prompt, '--output-format', 'json'], {
-      shell: false,
-      timeout: TIMEOUT_MS,
-      env: process.env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
+    const child = spawn(
+      'claude',
+      ['-p', prompt, '--output-format', 'json', '--safe-mode', '--tools', '', '--no-session-persistence'],
+      {
+        shell: false,
+        timeout: TIMEOUT_MS,
+        env: process.env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }
+    )
     let stdout = ''
     let stderr = ''
     child.stdout.on('data', (d) => (stdout += d))
@@ -150,12 +180,31 @@ function runClaude(prompt: string): Promise<string> {
   })
 }
 
-let queue: Promise<unknown> = Promise.resolve()
+// Répartit `total` en plusieurs appels d'au plus CHUNK_SIZE questions, de taille aussi égale
+// que possible (ex. 30 → [10, 10, 10], 22 → [8, 7, 7]).
+export function splitIntoChunks(total: number, chunkSize: number): number[] {
+  const chunkCount = Math.max(1, Math.ceil(total / chunkSize))
+  const base = Math.floor(total / chunkCount)
+  const extra = total % chunkCount
+  return Array.from({ length: chunkCount }, (_, i) => base + (i < extra ? 1 : 0))
+}
+
+// Génère `total` questions en parallèle par lots d'au plus CHUNK_SIZE (au lieu d'un unique gros
+// appel), pour rester rapide et sous le timeout même pour de grosses parties. Un lot qui échoue
+// (timeout, JSON invalide…) ne fait pas échouer les autres : il contribue simplement 0 candidat,
+// et le manque éventuel est comblé par la passe de retry de `generateRound`.
+async function generateChunked(theme: string | null, total: number, exclude: ExcludeHistory): Promise<GeneratedQuestion[]> {
+  const sizes = splitIntoChunks(total, CHUNK_SIZE)
+  const results = await Promise.allSettled(
+    sizes.map((size) => runClaude(buildPrompt(theme, size, exclude)).then((out) => parseGenerationOutput(out, size)))
+  )
+  return results.flatMap((r) => (r.status === 'fulfilled' ? r.value : []))
+}
 
 async function generateRound(theme: string | null, n: number, exclude: ExcludeHistory): Promise<GeneratedQuestion[]> {
   const cappedExclude = { factKeys: exclude.factKeys.slice(0, MAX_PROMPT_EXCLUDE), answers: exclude.answers.slice(0, MAX_PROMPT_EXCLUDE) }
   const m = Math.max(n, Math.ceil(n * OVERSAMPLE_FACTOR))
-  const candidates = await runClaude(buildPrompt(theme, m, cappedExclude)).then((out) => parseGenerationOutput(out, m))
+  const candidates = await generateChunked(theme, m, cappedExclude)
   let kept = filterUnseenQuestions(candidates, exclude)
   if (kept.length < n) {
     const missing = n - kept.length
@@ -167,9 +216,7 @@ async function generateRound(theme: string | null, n: number, exclude: ExcludeHi
       factKeys: retryExclude.factKeys.slice(0, MAX_PROMPT_EXCLUDE),
       answers: retryExclude.answers.slice(0, MAX_PROMPT_EXCLUDE),
     }
-    const retryCandidates = await runClaude(buildPrompt(theme, missing, cappedRetryExclude)).then((out) =>
-      parseGenerationOutput(out, missing)
-    )
+    const retryCandidates = await generateChunked(theme, missing, cappedRetryExclude)
     kept = [...kept, ...filterUnseenQuestions(retryCandidates, retryExclude)]
   }
   if (kept.length < n) {
@@ -185,10 +232,7 @@ export function generateQuestions(
   n: number,
   exclude: ExcludeHistory = { factKeys: [], answers: [] }
 ): Promise<GeneratedQuestion[]> {
-  const run = () => generateRound(theme, n, exclude)
-  const task = queue.then(run, run)
-  queue = task.catch(() => {})
-  return task
+  return generateRound(theme, n, exclude)
 }
 
 export type AwardsPlayerData = {
@@ -257,8 +301,5 @@ export function parseAwardsOutput(stdout: string, userIds: number[]): Award[] {
 
 export function generateAwards(players: AwardsPlayerData[]): Promise<Award[]> {
   const ids = players.map((p) => p.userId)
-  const run = () => runClaude(buildAwardsPrompt(players)).then((out) => parseAwardsOutput(out, ids))
-  const task = queue.then(run, run)
-  queue = task.catch(() => {})
-  return task
+  return runClaude(buildAwardsPrompt(players)).then((out) => parseAwardsOutput(out, ids))
 }

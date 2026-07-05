@@ -20,7 +20,15 @@ type QuestionReview = {
   index: number
   text: string
   answer: string
-  answers: { userId: number; pseudo: string; avatar: string; text: string; correct: boolean; points: number }[]
+  answers: {
+    userId: number
+    pseudo: string
+    avatar: string
+    text: string
+    correct: boolean
+    points: number
+    responseMs: number | null
+  }[]
 }
 
 type GameDetail = {
@@ -69,6 +77,11 @@ function GameDetailPanel({ code }: { code: string }) {
                   <span className="min-w-0 flex-1 truncate text-sm text-slate-400">
                     {a.text ? `« ${a.text} »` : '—'}
                   </span>
+                  {a.responseMs !== null && (
+                    <span className="shrink-0 text-xs text-slate-500">
+                      {(a.responseMs / 1000).toFixed(1).replace('.', ',')} s
+                    </span>
+                  )}
                   <span
                     className={`font-display text-sm font-bold ${a.points > 0 ? 'text-neon-cyan' : a.points < 0 ? 'text-rose-400' : 'text-slate-500'}`}
                   >

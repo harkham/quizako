@@ -59,7 +59,7 @@ export function registerHistoryRoutes(app: FastifyInstance, db: DB) {
 
     const rows = db
       .prepare(
-        `SELECT q.idx, q.text, q.answer, a.user_id AS userId, a.text AS given, a.status, a.points
+        `SELECT q.idx, q.text, q.answer, a.user_id AS userId, a.text AS given, a.status, a.points, a.response_ms AS responseMs
          FROM questions q LEFT JOIN answers a ON a.question_id = q.id
          WHERE q.game_id = ? ORDER BY q.idx`
       )
@@ -71,6 +71,7 @@ export function registerHistoryRoutes(app: FastifyInstance, db: DB) {
       given: string | null
       status: string | null
       points: number | null
+      responseMs: number | null
     }[]
     const questions = [...new Map(rows.map((r) => [r.idx, { text: r.text, answer: r.answer }]))].sort(
       (a, b) => a[0] - b[0]
@@ -88,6 +89,7 @@ export function registerHistoryRoutes(app: FastifyInstance, db: DB) {
           text: row?.given ?? '',
           correct: row?.status === 'auto_validated' || row?.status === 'vote_validated',
           points: row?.points ?? 0,
+          responseMs: row?.responseMs ?? null,
         }
       }),
     }))

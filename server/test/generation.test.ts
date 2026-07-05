@@ -6,6 +6,7 @@ import {
   normalizeText,
   buildAwardsPrompt,
   parseAwardsOutput,
+  splitIntoChunks,
   type AwardsPlayerData,
 } from '../src/generation.js'
 
@@ -101,6 +102,23 @@ describe('filterUnseenQuestions', () => {
   it('ignore accents/casse lors de la comparaison', () => {
     const kept = filterUnseenQuestions(questions, { factKeys: [], answers: ['VICTOR HUGO'] })
     expect(kept).toEqual([questions[0]])
+  })
+})
+
+describe('splitIntoChunks', () => {
+  it('ne dépasse jamais la taille de lot pour un total qui la dépasse', () => {
+    expect(splitIntoChunks(30, 10)).toEqual([10, 10, 10])
+  })
+  it('répartit le reste le plus équitablement possible', () => {
+    expect(splitIntoChunks(22, 10)).toEqual([8, 7, 7])
+  })
+  it('retourne un seul lot si le total tient dedans', () => {
+    expect(splitIntoChunks(8, 10)).toEqual([8])
+  })
+  it('la somme des lots est toujours égale au total', () => {
+    for (const total of [1, 5, 10, 11, 15, 22, 30, 45]) {
+      expect(splitIntoChunks(total, 10).reduce((a, b) => a + b, 0)).toBe(total)
+    }
   })
 })
 
