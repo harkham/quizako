@@ -80,6 +80,20 @@ describe('sockets', () => {
     expect(podium.ranking[0].pseudo).toBe('alice')
   })
 
+  it('game:create accepte mode et initialMs pour une partie survie', async () => {
+    const host = await connectAs('alice')
+    const player = await connectAs('bob')
+
+    const created = await emitAck(host, 'game:create', { theme: 'x', mode: 'survival', initialMs: 60_000 })
+    expect(created.ok).toBe(true)
+    const code = created.code as string
+
+    await new Promise((r) => setTimeout(r, 20)) // génération (stub) → lobby
+    const joined = await emitAck(player, 'game:join', { code })
+    expect(joined.ok).toBe(true)
+    expect((joined.state as { mode: string }).mode).toBe('survival')
+  })
+
   it('reaction:send : diffuse aux joueurs, valide la palette et throttle', async () => {
     const host = await connectAs('alice')
     const player = await connectAs('bob')

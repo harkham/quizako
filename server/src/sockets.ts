@@ -46,13 +46,30 @@ export function attachSockets(app: FastifyInstance, db: DB, manager: GameManager
       }
     }
 
-    socket.on('game:create', ({ theme, numQuestions }: { theme: string; numQuestions: number }, ack?: Ack) =>
-      safe(() => {
-        const { code } = manager.createGame(user, theme, Number(numQuestions))
-        socket.join(`game:${code}`)
-        currentCode = code
-        return { code }
-      })(ack)
+    socket.on(
+      'game:create',
+      (
+        {
+          theme,
+          mode,
+          numQuestions,
+          initialMs,
+        }: { theme: string; mode?: 'normal' | 'survival'; numQuestions?: number; initialMs?: number },
+        ack?: Ack
+      ) =>
+        safe(() => {
+          const m = mode === 'survival' ? 'survival' : 'normal'
+          const { code } = manager.createGame(
+            user,
+            theme,
+            Number(numQuestions ?? 0),
+            m,
+            initialMs !== undefined ? Number(initialMs) : undefined
+          )
+          socket.join(`game:${code}`)
+          currentCode = code
+          return { code }
+        })(ack)
     )
 
     socket.on('game:join', ({ code }: { code: string }, ack?: Ack) =>
