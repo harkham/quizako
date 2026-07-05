@@ -58,4 +58,25 @@ describe('checkNewlyUnlocked', () => {
     const unlocked = checkNewlyUnlocked({ totalCorrect: 1, currentStreak: 1, won: false }, new Set())
     expect(unlocked.map((a) => a.key)).not.toContain('first_win')
   })
+
+  it('débloque "win_streak_3" à partir de 3 victoires d’affilée', () => {
+    const unlocked = checkNewlyUnlocked(
+      { totalCorrect: 1, currentStreak: 1, won: true, winStreak: 3 },
+      new Set(['first_win'])
+    )
+    expect(unlocked.map((a) => a.key)).toEqual(['win_streak_3'])
+  })
+
+  it('débloque "win_streak_5" à partir de 5 victoires d’affilée', () => {
+    const unlocked = checkNewlyUnlocked(
+      { totalCorrect: 1, currentStreak: 1, won: true, winStreak: 5 },
+      new Set(['first_win', 'win_streak_3'])
+    )
+    expect(unlocked.map((a) => a.key)).toEqual(['win_streak_5'])
+  })
+
+  it('ne débloque pas "win_streak_3" avant 3 victoires d’affilée', () => {
+    const unlocked = checkNewlyUnlocked({ totalCorrect: 1, currentStreak: 1, won: true, winStreak: 2 }, new Set())
+    expect(unlocked.map((a) => a.key)).not.toContain('win_streak_3')
+  })
 })
