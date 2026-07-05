@@ -412,11 +412,12 @@ export class GameManager extends EventEmitter {
     )
     const results: { userId: number; pseudo: string; text: string; correct: boolean; points: number }[] = []
     let fastest: { userId: number; pseudo: string; responseMs: number } | undefined
+    const totalMs = game.mode === 'survival' ? game.initialMs : this.questionMs
     for (const [userId, p] of game.players) {
       const a = game.answers.get(userId)
       if (a) {
         const correct = a.status === 'auto_validated' || a.status === 'host_validated'
-        a.points = correct ? computePoints(a.responseMs, this.questionMs) : 0
+        a.points = correct ? computePoints(a.responseMs, totalMs) : 0
         p.score += a.points
         insert.run(q.id, userId, a.text, a.status, a.responseMs, a.points)
         results.push({ userId, pseudo: p.pseudo, text: a.text, correct, points: a.points })
@@ -433,7 +434,10 @@ export class GameManager extends EventEmitter {
       answer: q.answer,
       results,
       ranking: this.ranking(game),
-      isLast: game.currentIndex === game.questions.length - 1,
+      isLast:
+        game.mode === 'survival'
+          ? this.livingIds(game).length <= 1
+          : game.currentIndex === game.questions.length - 1,
       fastest,
     })
   }
@@ -442,7 +446,8 @@ export class GameManager extends EventEmitter {
     const game = this.mustGet(code)
     this.mustBeHost(game, userId)
     if (game.status !== 'reveal') throw new Error('La question n’est pas terminée.')
-    if (game.mode !== 'survival' && game.currentIndex >= game.questions.length - 1) this.finishGame(game)
+    const isOver = game.mode === 'survival' ? this.livingIds(game).length <= 1 : game.currentIndex >= game.questions.length - 1
+    if (isOver) this.finishGame(game)
     else this.startQuestion(game, game.currentIndex + 1)
   }
 
@@ -510,6 +515,7 @@ export class GameManager extends EventEmitter {
   }
 
   private ranking(game: LiveGame) {
+    if (game.mode === 'survival') return this.survivalRanking(game)
     const players = [...game.players.values()]
     return players
       .slice()
@@ -520,6 +526,25 @@ export class GameManager extends EventEmitter {
         score: p.score,
         rank: players.filter((x) => x.score > p.score).length + 1,
       }))
+  }
+
+  private survivalRanking(game: LiveGame) {
+    const players = [...game.players.values()]
+    const key = (userId: number): [number, number] => {
+      const e = game.eliminated.get(userId)
+      return e ? [e.order, e.scoreAtElimination] : [Infinity, Infinity]
+    }
+    const better = (a: number, b: number) => {
+      const [oa, sa] = key(a)
+      const [ob, sb] = key(b)
+      return oa > ob || (oa === ob && sa > sb)
+    }
+    return players.map((p) => ({
+      userId: p.userId,
+      pseudo: p.pseudo,
+      score: p.score,
+      rank: players.filter((x) => better(x.userId, p.userId)).length + 1,
+    }))
   }
 
   setConnected(userId: number, code: string, connected: boolean) {

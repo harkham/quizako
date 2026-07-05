@@ -290,6 +290,63 @@ describe('mode survie — élimination en cascade', () => {
   })
 })
 
+describe('mode survie — score et classement final', () => {
+  const genFixed = async (_theme: string | null, n: number) =>
+    Array.from({ length: n }, (_, i) => ({ text: `Q${i} ?`, answer: `R${i}`, accepted: [] }))
+
+  it('normalise les points sur le chrono initial de la partie, pas sur le budget restant', async () => {
+    const m = new GameManager(db, { generate: genFixed, now: () => clock.t })
+    const evts: ManagerEvent[] = []
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    const { code } = m.createGame(alice, 'x', 0, 'survival', 30_000)
+    await tick()
+    m.joinGame(bob, code)
+    m.startGame(alice.id, code)
+    clock.t += 5_000
+    m.submitAnswer(alice.id, code, 'R0') // répond en 5s sur un chrono de 30s
+    m.submitAnswer(bob.id, code, 'R0')
+    const result = [...evts].reverse().find((e) => e.event === 'question:result')!.payload as {
+      results: { userId: number; points: number }[]
+    }
+    // 500 + round(500*(30000-5000)/30000) = 917 (normalisé sur initialMs=30000, pas sur questionMs=25000 par défaut,
+    // qui donnerait 900 — cf. le test équivalent en mode normal)
+    expect(result.results.find((r) => r.userId === alice.id)!.points).toBe(917)
+    expect(result.results.find((r) => r.userId === bob.id)!.points).toBe(917)
+  })
+
+  it('classement : dernier survivant 1er ; départage par score au moment de l’élimination', async () => {
+    // L'élimination par timer repose sur un vrai setTimeout : cette horloge simulée (clock.t) ne le déclenche
+    // pas, donc ce test utilise vi.useFakeTimers() + now: () => Date.now(), comme dans la suite « élimination
+    // en cascade » ci-dessus.
+    vi.useFakeTimers()
+    try {
+      const m = new GameManager(db, { generate: genFixed, now: () => Date.now() })
+      const evts: ManagerEvent[] = []
+      m.on('event', (e: ManagerEvent) => evts.push(e))
+      const { code } = m.createGame(alice, 'x', 0, 'survival', 30_000)
+      await vi.advanceTimersByTimeAsync(0)
+      m.joinGame(bob, code)
+      // carol doit exister dans `users` (foreign_keys = ON sur game_players.user_id).
+      const carolRow = db.prepare("INSERT INTO users (pseudo, password_hash) VALUES ('carol', 'h')").run()
+      const carol = { id: Number(carolRow.lastInsertRowid), pseudo: 'carol' }
+      m.joinGame(carol, code)
+      m.startGame(alice.id, code) // tous à 30000ms
+      m.submitAnswer(alice.id, code, 'R0') // alice répond tout de suite (le score le plus haut)
+      await vi.advanceTimersByTimeAsync(30_000) // bob et carol n'ont pas répondu -> éliminés ensemble
+      expect(m.getState(code, alice.id).status).toBe('reveal') // alice seule vivante -> fin de question
+      m.next(alice.id, code) // un seul survivant restant -> fin de partie
+      const finished = [...evts].reverse().find((e) => e.event === 'game:finished')!.payload as {
+        ranking: { userId: number; rank: number }[]
+      }
+      expect(finished.ranking[0]).toMatchObject({ userId: alice.id, rank: 1 })
+      // bob et carol éliminés au même tick -> vrai ex æquo, départagé seulement par le score cumulé
+      expect(finished.ranking.slice(1).map((r) => r.rank)).toEqual([2, 2])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
 describe('lobby', () => {
   it('les joueurs rejoignent par code, refus après démarrage pour un inconnu', async () => {
     const code = await readyGame()
