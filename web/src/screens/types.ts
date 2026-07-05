@@ -27,3 +27,5 @@ export type QuestionResult = {
 }
 
 export type Ranking = { userId: number; pseudo: string; score: number; rank: number }[]
+
+export type Award = { userId: number; pseudo: string; title: string; reason: string }

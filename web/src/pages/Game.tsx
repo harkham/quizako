@@ -14,7 +14,7 @@ import QuestionScreen from '../screens/QuestionScreen'
 import ValidatingScreen from '../screens/ValidatingScreen'
 import RevealScreen from '../screens/RevealScreen'
 import FinishedScreen from '../screens/FinishedScreen'
-import type { GameState, PendingAnswer, Player, QuestionResult, Ranking } from '../screens/types'
+import type { Award, GameState, PendingAnswer, Player, QuestionResult, Ranking } from '../screens/types'
 
 const QUESTION_MS = 25_000
 
@@ -40,6 +40,8 @@ export default function Game() {
   const [canonical, setCanonical] = useState('')
   const [result, setResult] = useState<QuestionResult | null>(null)
   const [podium, setPodium] = useState<Ranking | null>(null)
+  const [awards, setAwards] = useState<Award[] | null>(null)
+  const [awardsFailed, setAwardsFailed] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const [muted, setMutedState] = useState(isMuted())
   const lastTickSecond = useRef(-1)
@@ -88,6 +90,8 @@ export default function Game() {
       setPodium(p.ranking)
       setState((s) => (s ? { ...s, status: 'finished' } : s))
     }
+    const onAwards = (p: { awards: Award[] }) => setAwards(p.awards)
+    const onAwardsFailed = () => setAwardsFailed(true)
 
     socket.on('game:state', onState)
     socket.on('generation:status', onGeneration)
@@ -97,6 +101,8 @@ export default function Game() {
     socket.on('validation:pending', onValidation)
     socket.on('question:result', onResult)
     socket.on('game:finished', onFinished)
+    socket.on('awards:ready', onAwards)
+    socket.on('awards:failed', onAwardsFailed)
 
     // (Re)join : récupère l'état courant (gère aussi le refresh de la page)
     emitAck<{ ok: boolean; state: GameState }>('game:join', { code })
@@ -124,6 +130,8 @@ export default function Game() {
       socket.off('validation:pending', onValidation)
       socket.off('question:result', onResult)
       socket.off('game:finished', onFinished)
+      socket.off('awards:ready', onAwards)
+      socket.off('awards:failed', onAwardsFailed)
     }
   }, [code])
 
@@ -257,7 +265,7 @@ export default function Game() {
           )}
 
           {state.status === 'finished' && podium && (
-            <FinishedScreen podium={podium} onHome={() => navigate('/')} />
+            <FinishedScreen podium={podium} awards={awards} awardsFailed={awardsFailed} onHome={() => navigate('/')} />
           )}
         </motion.div>
       </AnimatePresence>
