@@ -90,6 +90,11 @@ export default function RevealScreen({ result, votes, myUserId, isHost, onVote, 
                   {r.text ? `« ${r.text} »` : '—'}
                 </span>
               )}
+              {r.responseMs !== null && !r.forfeited && (
+                <span className="shrink-0 text-xs text-slate-500">
+                  {(r.responseMs / 1000).toFixed(1).replace('.', ',')} s
+                </span>
+              )}
               <span
                 className={`font-display text-sm font-bold ${r.points > 0 ? 'text-neon-cyan' : r.points < 0 ? 'text-rose-400' : 'text-slate-500'}`}
               >

@@ -596,6 +596,7 @@ export class GameManager extends EventEmitter {
       correct: boolean | null
       points: number
       forfeited: boolean
+      responseMs: number | null
     }[] = []
     let fastest: { userId: number; pseudo: string; avatar: string; responseMs: number } | undefined
     const toVote: { userId: number; pseudo: string; avatar: string; text: string; responseMs: number }[] = []
@@ -628,6 +629,7 @@ export class GameManager extends EventEmitter {
           correct,
           points: a.points,
           forfeited: game.forfeited.has(userId),
+          responseMs: a.responseMs,
         })
         if (a.status === 'pending')
           toVote.push({ userId, pseudo: p.pseudo, avatar: p.avatar, text: a.text, responseMs: a.responseMs })
@@ -654,6 +656,7 @@ export class GameManager extends EventEmitter {
           correct: false,
           points,
           forfeited: game.forfeited.has(userId),
+          responseMs: null,
         })
         this.applyAchievementResult(game, userId, false)
       }

@@ -42,6 +42,7 @@ export type QuestionResult = {
     correct: boolean | null
     points: number
     forfeited: boolean
+    responseMs: number | null
   }[]
   ranking: { userId: number; pseudo: string; avatar: string; score: number; rank: number }[]
   fastest?: { userId: number; pseudo: string; avatar: string; responseMs: number }
