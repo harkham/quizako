@@ -147,6 +147,7 @@ export default function QuestionScreen({
               <PlayerChip
                 pseudo={p.pseudo}
                 avatar={p.avatar}
+                totalScore={p.totalScore}
                 winStreak={p.winStreak}
                 isHost={p.userId === hostUserId}
                 connected={p.connected}

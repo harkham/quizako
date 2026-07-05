@@ -5,6 +5,7 @@ export type Player = {
   score: number
   connected: boolean
   winStreak: number
+  totalScore: number
 }
 
 export type JokerId = 'first_letter' | 'extra_time'
@@ -58,7 +59,16 @@ export type QuestionResult = {
   votes: VoteView[]
 }
 
-export type Ranking = { userId: number; pseudo: string; avatar: string; score: number; rank: number; winStreak: number }[]
+export type Ranking = {
+  userId: number
+  pseudo: string
+  avatar: string
+  score: number
+  rank: number
+  winStreak: number
+  xpBefore: number
+  xpAfter: number
+}[]
 
 export type Award = { userId: number; pseudo: string; avatar: string; title: string; reason: string }
 

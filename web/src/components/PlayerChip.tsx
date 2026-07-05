@@ -1,10 +1,11 @@
 import { motion } from 'motion/react'
-import Avatar from './Avatar'
+import AvatarWithLevel from './AvatarWithLevel'
 import WinStreak from './WinStreak'
 
 type Props = {
   pseudo: string
   avatar: string
+  totalScore: number
   winStreak?: number
   isHost: boolean
   connected: boolean
@@ -15,6 +16,7 @@ type Props = {
 export default function PlayerChip({
   pseudo,
   avatar,
+  totalScore,
   winStreak = 0,
   isHost,
   connected,
@@ -33,7 +35,7 @@ export default function PlayerChip({
       } ${eliminated ? 'grayscale' : ''} ${answered && !eliminated ? 'ring-2 ring-neon-cyan/60 shadow-[0_0_12px_rgba(34,211,238,0.35)]' : ''}`}
     >
       {isHost && <span aria-label="hôte">👑</span>}
-      <Avatar seed={avatar} size={20} />
+      <AvatarWithLevel seed={avatar} totalScore={totalScore} size={20} />
       {pseudo}
       <WinStreak streak={winStreak} />
       {eliminated ? (

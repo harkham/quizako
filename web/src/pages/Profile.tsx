@@ -4,7 +4,7 @@ import { api } from '../api'
 import { useAuth } from '../auth'
 import PageTransition from '../components/PageTransition'
 import GlassCard from '../components/GlassCard'
-import Avatar from '../components/Avatar'
+import AvatarWithLevel from '../components/AvatarWithLevel'
 import AvatarPicker from '../components/AvatarPicker'
 import WinStreak from '../components/WinStreak'
 
@@ -44,7 +44,7 @@ export default function Profile() {
   return (
     <PageTransition>
       <div className="mb-6 flex flex-col items-center gap-3">
-        <Avatar seed={user?.avatar ?? ''} size={72} />
+        <AvatarWithLevel seed={user?.avatar ?? ''} totalScore={totalScore} size={72} />
         <h1 className="flex items-center gap-2 text-center font-display text-2xl font-bold tracking-widest uppercase">
           {user?.pseudo}
           <WinStreak streak={user?.winStreak ?? 0} />

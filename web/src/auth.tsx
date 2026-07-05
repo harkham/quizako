@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { api } from './api'
 import { connectSocket, disconnectSocket } from './socket'
 
-type User = { id: number; pseudo: string; avatar: string; winStreak: number }
+type User = { id: number; pseudo: string; avatar: string; winStreak: number; totalScore: number }
 type AuthCtx = {
   user: User | null
   loading: boolean
@@ -10,6 +10,7 @@ type AuthCtx = {
   register: (pseudo: string, password: string) => Promise<void>
   logout: () => Promise<void>
   updateAvatar: (avatar: string) => Promise<void>
+  refreshUser: () => Promise<void>
 }
 
 const Ctx = createContext<AuthCtx | null>(null)
@@ -44,8 +45,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const u = await api<User>('/api/me/avatar', { method: 'PATCH', body: JSON.stringify({ avatar }) })
     setUser(u)
   }
+  const refreshUser = async () => {
+    const u = await api<User>('/api/me')
+    setUser(u)
+  }
 
-  return <Ctx.Provider value={{ user, loading, login, register, logout, updateAvatar }}>{children}</Ctx.Provider>
+  return (
+    <Ctx.Provider value={{ user, loading, login, register, logout, updateAvatar, refreshUser }}>{children}</Ctx.Provider>
+  )
 }
 
 export function useAuth(): AuthCtx {

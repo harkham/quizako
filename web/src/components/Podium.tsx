@@ -2,8 +2,9 @@ import { useEffect } from 'react'
 import { motion } from 'motion/react'
 import confetti from 'canvas-confetti'
 import AnimatedNumber from './AnimatedNumber'
-import Avatar from './Avatar'
+import AvatarWithLevel from './AvatarWithLevel'
 import WinStreak from './WinStreak'
+import LevelProgressBar from './LevelProgressBar'
 
 export type RankingEntry = {
   userId: number
@@ -12,6 +13,8 @@ export type RankingEntry = {
   score: number
   rank: number
   winStreak: number
+  xpBefore: number
+  xpAfter: number
 }
 
 const STEP = {
@@ -65,7 +68,7 @@ export default function Podium({ ranking }: { ranking: RankingEntry[] }) {
                       key={entry.userId}
                       className={`inline-flex max-w-full items-center gap-1 truncate font-semibold ${cfg.color}`}
                     >
-                      <Avatar seed={entry.avatar} size={20} />
+                      <AvatarWithLevel seed={entry.avatar} totalScore={entry.xpAfter} size={20} />
                       {entry.pseudo}
                       <WinStreak streak={entry.winStreak} />
                     </span>
@@ -102,7 +105,7 @@ export default function Podium({ ranking }: { ranking: RankingEntry[] }) {
               className="flex items-center gap-3 rounded-lg border border-white/5 bg-white/5 px-4 py-2 text-sm"
             >
               <span className="font-display w-6 text-slate-400">{p.rank}</span>
-              <Avatar seed={p.avatar} size={20} />
+              <AvatarWithLevel seed={p.avatar} totalScore={p.xpAfter} size={20} />
               <span className="flex-1">{p.pseudo}</span>
               <WinStreak streak={p.winStreak} />
               <span className="font-display text-slate-300">{p.score.toLocaleString('fr-FR')} pts</span>
@@ -110,6 +113,26 @@ export default function Podium({ ranking }: { ranking: RankingEntry[] }) {
           ))}
         </div>
       )}
+      <div className="flex w-full max-w-sm flex-col gap-2">
+        {ranking
+          .slice()
+          .sort((a, b) => a.rank - b.rank)
+          .map((entry, i) => (
+            <motion.div
+              key={entry.userId}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 1.8 + i * 0.1 }}
+            >
+              <LevelProgressBar
+                pseudo={entry.pseudo}
+                avatar={entry.avatar}
+                xpBefore={entry.xpBefore}
+                xpAfter={entry.xpAfter}
+              />
+            </motion.div>
+          ))}
+      </div>
     </div>
   )
 }

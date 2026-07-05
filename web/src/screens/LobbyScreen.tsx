@@ -24,6 +24,7 @@ export default function LobbyScreen({ state, isHost, onStart }: Props) {
             key={p.userId}
             pseudo={p.pseudo}
             avatar={p.avatar}
+            totalScore={p.totalScore}
             winStreak={p.winStreak}
             isHost={p.userId === state.hostUserId}
             connected={p.connected}

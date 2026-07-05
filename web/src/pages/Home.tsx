@@ -152,7 +152,7 @@ export default function Home() {
             />
             {mode === 'normal' ? (
               <label className="flex items-center gap-3 text-sm text-slate-300">
-                Questions :
+                <span className="whitespace-nowrap">Questions :</span>
                 <NeonInput
                   type="number"
                   min={1}

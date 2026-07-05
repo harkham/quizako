@@ -4,6 +4,7 @@ import GlassCard from '../components/GlassCard'
 import NeonButton from '../components/NeonButton'
 import Podium from '../components/Podium'
 import Avatar from '../components/Avatar'
+import WinnerIntro from '../components/WinnerIntro'
 import { ding } from '../sound'
 import type { Award, QuestionReview, Ranking } from './types'
 
@@ -23,6 +24,7 @@ const REVEAL_INTERVAL_MS = 3000
 export default function FinishedScreen({ podium, awards, awardsFailed, review, onHome }: Props) {
   const [revealed, setRevealed] = useState(0)
   const [showReview, setShowReview] = useState(false)
+  const [showIntro, setShowIntro] = useState(() => podium.length > 1 && podium.some((p) => p.rank === 1))
 
   useEffect(() => {
     if (!awards || revealed >= awards.length) return
@@ -45,6 +47,10 @@ export default function FinishedScreen({ podium, awards, awardsFailed, review, o
       🏆 Le jury délibère…
     </motion.p>
   )
+
+  if (showIntro) {
+    return <WinnerIntro winners={podium.filter((p) => p.rank === 1)} onDone={() => setShowIntro(false)} />
+  }
 
   return (
     <GlassCard glow="violet" className="flex flex-col items-center gap-8 py-10">

@@ -3,7 +3,7 @@ import { motion } from 'motion/react'
 import { api } from '../api'
 import PageTransition from '../components/PageTransition'
 import GlassCard from '../components/GlassCard'
-import Avatar from '../components/Avatar'
+import AvatarWithLevel from '../components/AvatarWithLevel'
 import WinStreak from '../components/WinStreak'
 
 type Row = {
@@ -68,7 +68,7 @@ export default function Leaderboard() {
                 {i + 1}
               </span>
               <span className="flex min-w-0 items-center gap-2 truncate font-medium">
-                <Avatar seed={p.avatar} size={22} />
+                <AvatarWithLevel seed={p.avatar} totalScore={p.totalScore} size={22} />
                 <span className="truncate">{p.pseudo}</span>
                 <WinStreak streak={p.winStreak} />
               </span>

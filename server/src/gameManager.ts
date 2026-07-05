@@ -18,6 +18,7 @@ export type PlayerView = {
   score: number
   connected: boolean
   winStreak: number
+  totalScore: number
 }
 export type VoteView = {
   authorUserId: number
@@ -167,6 +168,21 @@ export class GameManager extends EventEmitter {
     }
   }
 
+  // Total de points cumulés sur les parties déjà terminées (base du niveau du joueur, cf. level.ts
+  // côté client). Figé au moment où le joueur rejoint cette partie : le niveau affiché en lobby/en jeu
+  // ne bouge pas pendant la partie en cours, il se met à jour au podium suivant.
+  private totalScoreOf(userId: number): number {
+    return (
+      this.db
+        .prepare(
+          `SELECT COALESCE(SUM(gp.score), 0) AS total FROM game_players gp
+           JOIN games g ON g.id = gp.game_id
+           WHERE gp.user_id = ? AND g.status = 'finished'`
+        )
+        .get(userId) as { total: number }
+    ).total
+  }
+
   private addPlayer(game: LiveGame, user: { id: number; pseudo: string; avatar?: string }) {
     this.db
       .prepare('INSERT OR IGNORE INTO game_players (game_id, user_id) VALUES (?, ?)')
@@ -182,6 +198,7 @@ export class GameManager extends EventEmitter {
         score: 0,
         connected: true,
         winStreak: streakRow?.winStreak ?? 0,
+        totalScore: this.totalScoreOf(user.id),
       })
       const totalCorrect = (
         this.db
@@ -213,10 +230,10 @@ export class GameManager extends EventEmitter {
     this.unlockAchievements(game, userId, { ...state, lastCorrectResponseMs: correct ? responseMs : undefined })
   }
 
-  private applyWinAchievement(game: LiveGame, userId: number) {
+  private applyWinAchievement(game: LiveGame, userId: number, winStreak?: number) {
     const state = game.achievementState.get(userId)
     if (!state) return
-    this.unlockAchievements(game, userId, { ...state, won: true })
+    this.unlockAchievements(game, userId, { ...state, won: true, winStreak })
   }
 
   private unlockAchievements(game: LiveGame, userId: number, progress: AchievementProgress) {
@@ -857,14 +874,17 @@ export class GameManager extends EventEmitter {
     const soloGame = game.players.size === 1
     for (const r of ranking) {
       upd.run(r.score, r.rank, game.id, r.userId)
-      if (r.rank === 1) this.applyWinAchievement(game, r.userId)
       if (!soloGame) {
         r.winStreak = r.rank === 1 ? r.winStreak + 1 : 0
         updStreak.run(r.winStreak, r.userId)
       }
+      if (r.rank === 1) this.applyWinAchievement(game, r.userId, soloGame ? undefined : r.winStreak)
     }
     this.updateDbStatus(game, 'finished')
-    this.send(game.code, 'game:finished', { ranking, review })
+    // r.totalScore a été figé à l'arrivée du joueur dans cette partie (avant qu'elle ne soit
+    // "finished"), c'est donc bien le total d'avant-partie recherché pour l'animation du podium.
+    const rankingWithXp = ranking.map(({ totalScore, ...r }) => ({ ...r, xpBefore: totalScore, xpAfter: totalScore + r.score }))
+    this.send(game.code, 'game:finished', { ranking: rankingWithXp, review })
     this.runAwards(game)
     this.games.delete(game.code)
   }
@@ -946,6 +966,7 @@ export class GameManager extends EventEmitter {
         score: p.score,
         rank: players.filter((x) => x.score > p.score).length + 1,
         winStreak: p.winStreak,
+        totalScore: p.totalScore,
       }))
   }
 
@@ -968,6 +989,7 @@ export class GameManager extends EventEmitter {
         score: p.score,
         rank: players.filter((x) => better(x.userId, p.userId)).length + 1,
         winStreak: p.winStreak,
+        totalScore: p.totalScore,
       }))
       .sort((a, b) => a.rank - b.rank)
   }

@@ -3,7 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate, Link, NavLink } from 'react-rou
 import { AuthProvider, useAuth } from './auth'
 import Background from './components/Background'
 import Logo from './components/Logo'
-import Avatar from './components/Avatar'
+import AvatarWithLevel from './components/AvatarWithLevel'
 import WinStreak from './components/WinStreak'
 import Login from './pages/Login'
 import Register from './pages/Register'
@@ -43,7 +43,7 @@ function Layout({ children }: { children: ReactNode }) {
         <span className="flex-1" />
         {user && (
           <span className="hidden items-center gap-1.5 text-sm text-slate-400 sm:flex">
-            <Avatar seed={user.avatar} size={22} />
+            <AvatarWithLevel seed={user.avatar} totalScore={user.totalScore} size={22} />
             {user.pseudo}
             <WinStreak streak={user.winStreak} />
           </span>

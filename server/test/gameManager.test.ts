@@ -1143,6 +1143,38 @@ describe('fin de partie', () => {
     expect(rows.map((r) => r.rank)).toEqual([1, 2])
   })
 
+  it('expose xpBefore/xpAfter cumulés sur plusieurs parties', async () => {
+    const code1 = await readyGame()
+    manager.startGame(alice.id, code1)
+    manager.submitAnswer(alice.id, code1, 'Paris')
+    manager.submitAnswer(bob.id, code1, '')
+    manager.next(alice.id, code1)
+    manager.submitAnswer(alice.id, code1, 'Hugo')
+    manager.submitAnswer(bob.id, code1, '')
+    manager.next(alice.id, code1)
+    const first = last('game:finished')!.payload as {
+      ranking: { userId: number; score: number; xpBefore: number; xpAfter: number }[]
+    }
+    const aliceFirst = first.ranking.find((r) => r.userId === alice.id)!
+    expect(aliceFirst.xpBefore).toBe(0)
+    expect(aliceFirst.xpAfter).toBe(aliceFirst.score)
+
+    const code2 = await readyGame()
+    manager.startGame(alice.id, code2)
+    manager.submitAnswer(alice.id, code2, 'Paris')
+    manager.submitAnswer(bob.id, code2, '')
+    manager.next(alice.id, code2)
+    manager.submitAnswer(alice.id, code2, 'Hugo')
+    manager.submitAnswer(bob.id, code2, '')
+    manager.next(alice.id, code2)
+    const second = last('game:finished')!.payload as {
+      ranking: { userId: number; score: number; xpBefore: number; xpAfter: number }[]
+    }
+    const aliceSecond = second.ranking.find((r) => r.userId === alice.id)!
+    expect(aliceSecond.xpBefore).toBe(aliceFirst.xpAfter)
+    expect(aliceSecond.xpAfter).toBe(aliceFirst.xpAfter + aliceSecond.score)
+  })
+
   it('émet la revue des réponses de chaque joueur pour chaque question', async () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)

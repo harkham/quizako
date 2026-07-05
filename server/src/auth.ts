@@ -5,7 +5,19 @@ import type { DB } from './db.js'
 
 const SESSION_DAYS = 30
 
-export type SessionUser = { id: number; pseudo: string; avatar: string; winStreak: number }
+export type SessionUser = { id: number; pseudo: string; avatar: string; winStreak: number; totalScore: number }
+
+function totalScoreOf(db: DB, userId: number): number {
+  return (
+    db
+      .prepare(
+        `SELECT COALESCE(SUM(gp.score), 0) AS total FROM game_players gp
+         JOIN games g ON g.id = gp.game_id
+         WHERE gp.user_id = ? AND g.status = 'finished'`
+      )
+      .get(userId) as { total: number }
+  ).total
+}
 
 export function createSession(db: DB, userId: number): string {
   const token = randomBytes(32).toString('hex')
@@ -23,8 +35,8 @@ export function getSessionUser(db: DB, token: string | undefined): SessionUser |
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token = ? AND s.expires_at > datetime('now')`
     )
-    .get(token) as SessionUser | undefined
-  return row ?? null
+    .get(token) as Omit<SessionUser, 'totalScore'> | undefined
+  return row ? { ...row, totalScore: totalScoreOf(db, row.id) } : null
 }
 
 export function userFromRequest(db: DB, req: FastifyRequest): SessionUser | null {
@@ -58,7 +70,7 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB) {
       const res = db.prepare('INSERT INTO users (pseudo, password_hash) VALUES (?, ?)').run(pseudo.trim(), hash)
       const id = Number(res.lastInsertRowid)
       setSessionCookie(reply, createSession(db, id))
-      return reply.code(201).send({ id, pseudo: pseudo.trim(), avatar: pseudo.trim(), winStreak: 0 })
+      return reply.code(201).send({ id, pseudo: pseudo.trim(), avatar: pseudo.trim(), winStreak: 0, totalScore: 0 })
     } catch (e: unknown) {
       if (e instanceof Error && e.message.includes('UNIQUE')) {
         return reply.code(409).send({ error: 'Ce pseudo est déjà pris.' })
@@ -82,7 +94,13 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB) {
       return reply.code(401).send({ error: 'Pseudo ou mot de passe incorrect.' })
     }
     setSessionCookie(reply, createSession(db, row.id))
-    return reply.send({ id: row.id, pseudo: row.pseudo, avatar: row.avatar, winStreak: row.winStreak })
+    return reply.send({
+      id: row.id,
+      pseudo: row.pseudo,
+      avatar: row.avatar,
+      winStreak: row.winStreak,
+      totalScore: totalScoreOf(db, row.id),
+    })
   })
 
   app.post('/api/logout', async (req, reply) => {
@@ -109,6 +127,12 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB) {
       return reply.code(400).send({ error: 'Avatar invalide.' })
     }
     db.prepare('UPDATE users SET avatar = ? WHERE id = ?').run(avatar.trim(), user.id)
-    return reply.send({ id: user.id, pseudo: user.pseudo, avatar: avatar.trim(), winStreak: user.winStreak })
+    return reply.send({
+      id: user.id,
+      pseudo: user.pseudo,
+      avatar: avatar.trim(),
+      winStreak: user.winStreak,
+      totalScore: user.totalScore,
+    })
   })
 }

@@ -24,7 +24,7 @@ const FORFEIT_HIDDEN_DELAY_MS = 1500
 export default function Game() {
   const { code = '' } = useParams()
   const navigate = useNavigate()
-  const { user } = useAuth()
+  const { user, refreshUser } = useAuth()
   const [state, setState] = useState<GameState | null>(null)
   const [error, setError] = useState('')
   const [question, setQuestion] = useState<{
@@ -125,6 +125,7 @@ export default function Game() {
       setPodium(p.ranking)
       setReview(p.review)
       setState((s) => (s ? { ...s, status: 'finished' } : s))
+      void refreshUser()
     }
     const onAwards = (p: { awards: Award[] }) => setAwards(p.awards)
     const onAwardsFailed = () => setAwardsFailed(true)

@@ -4,6 +4,7 @@ export type AchievementCondition =
   | { type: 'total_correct'; count: number }
   | { type: 'fast_correct'; maxMs: number }
   | { type: 'win' }
+  | { type: 'win_streak'; count: number }
 
 export type AchievementDef = {
   key: string
@@ -55,6 +56,22 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     description: 'Terminer une partie à la 1ère place.',
     condition: { type: 'win' },
   },
+  {
+    key: 'win_streak_3',
+    label: '3 victoires d’affilée',
+    emoji: '🔥',
+    tier: 'silver',
+    description: 'Gagner 3 parties d’affilée.',
+    condition: { type: 'win_streak', count: 3 },
+  },
+  {
+    key: 'win_streak_5',
+    label: '5 victoires d’affilée',
+    emoji: '👑',
+    tier: 'gold',
+    description: 'Gagner 5 parties d’affilée.',
+    condition: { type: 'win_streak', count: 5 },
+  },
 ]
 
 export type AchievementProgress = {
@@ -62,6 +79,7 @@ export type AchievementProgress = {
   currentStreak: number
   lastCorrectResponseMs?: number
   won?: boolean
+  winStreak?: number
 }
 
 export function checkNewlyUnlocked(
@@ -81,6 +99,8 @@ export function checkNewlyUnlocked(
         return progress.lastCorrectResponseMs !== undefined && progress.lastCorrectResponseMs < a.condition.maxMs
       case 'win':
         return progress.won === true
+      case 'win_streak':
+        return progress.winStreak !== undefined && progress.winStreak >= a.condition.count
     }
   })
 }
