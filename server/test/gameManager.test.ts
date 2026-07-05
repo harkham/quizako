@@ -729,7 +729,7 @@ describe('jokers', () => {
     await tick()
     const state = last('game:state')!
     expect(state.toUserId).toBe(alice.id)
-    expect((state.payload as { jokerUsesLeft: unknown }).jokerUsesLeft).toEqual({ first_letter: 3, extra_time: 2 })
+    expect((state.payload as { jokerUsesLeft: unknown }).jokerUsesLeft).toEqual({ first_letter: 3, extra_time: 2, lone_wolf: 1 })
   })
 
   it('révèle la première lettre de la réponse et l’envoie uniquement au demandeur', async () => {
@@ -961,6 +961,92 @@ describe('jokers', () => {
       expect(carolEntry.score).toBe(0)
       // même ordre d'élimination, mais carol (0) devance bob (-50) au départage par score
       expect(carolEntry.rank).toBeLessThan(bobEntry.rank)
+    })
+  })
+
+  describe('bonus rareté (Cavalier seul)', () => {
+    function addCarol(m: GameManager, code: string) {
+      const r = db.prepare("INSERT INTO users (pseudo, password_hash) VALUES ('carol', 'h')").run()
+      const carol = { id: Number(r.lastInsertRowid), pseudo: 'carol' }
+      m.joinGame(carol, code)
+      return carol
+    }
+
+    it('seul à avoir bon : +100 de bonus', async () => {
+      const { code, m, evts } = await readyJokerGame(1)
+      m.startGame(alice.id, code)
+      m.useJoker(alice.id, code, 'lone_wolf')
+      m.submitAnswer(alice.id, code, 'Reponse0') // seule bonne réponse
+      m.submitAnswer(bob.id, code, '') // rejetée
+      const bonusEvt = [...evts].reverse().find((e) => e.event === 'joker:rarity_bonus')!
+      expect(bonusEvt.payload).toMatchObject({ userId: alice.id, bonus: 100, correctCount: 1 })
+      const row = db.prepare('SELECT points FROM answers WHERE user_id = ?').get(alice.id) as { points: number }
+      expect(row.points).toBe(250) // 150 (base + bonus 1re place) + 100 (cavalier seul)
+    })
+
+    it('à deux avoir bon : +50 de bonus', async () => {
+      const { code, m, evts } = await readyJokerGame(1)
+      m.startGame(alice.id, code)
+      m.useJoker(alice.id, code, 'lone_wolf')
+      m.submitAnswer(alice.id, code, 'Reponse0')
+      m.submitAnswer(bob.id, code, 'Reponse0') // 2 bonnes réponses
+      const bonusEvt = [...evts].reverse().find((e) => e.event === 'joker:rarity_bonus')!
+      expect(bonusEvt.payload).toMatchObject({ userId: alice.id, bonus: 50, correctCount: 2 })
+    })
+
+    it('trois bonnes réponses ou plus : aucun bonus', async () => {
+      const { code, m, evts } = await readyJokerGame(1)
+      const carol = addCarol(m, code)
+      m.startGame(alice.id, code)
+      m.useJoker(alice.id, code, 'lone_wolf')
+      m.submitAnswer(alice.id, code, 'Reponse0')
+      m.submitAnswer(bob.id, code, 'Reponse0')
+      m.submitAnswer(carol.id, code, 'Reponse0') // 3 bonnes réponses
+      expect(evts.find((e) => e.event === 'joker:rarity_bonus')).toBeUndefined()
+      const row = db.prepare('SELECT points FROM answers WHERE user_id = ?').get(alice.id) as { points: number }
+      expect(row.points).toBe(150) // base + bonus 1re place, sans bonus rareté
+    })
+
+    it('parieur qui se trompe : aucun bonus ni pénalité', async () => {
+      const { code, m, evts } = await readyJokerGame(1)
+      m.startGame(alice.id, code)
+      m.useJoker(alice.id, code, 'lone_wolf')
+      m.submitAnswer(alice.id, code, '') // rejetée
+      m.submitAnswer(bob.id, code, 'Reponse0')
+      expect(evts.find((e) => e.event === 'joker:rarity_bonus')).toBeUndefined()
+      const row = db.prepare('SELECT points FROM answers WHERE user_id = ?').get(alice.id) as { points: number }
+      expect(row.points).toBe(0)
+    })
+
+    it('bonus réglé seulement après résolution du vote (réponse validée par vote)', async () => {
+      const { code, m, evts } = await readyJokerGame(1)
+      m.startGame(alice.id, code)
+      m.useJoker(alice.id, code, 'lone_wolf')
+      m.submitAnswer(alice.id, code, 'repons0') // ambigu -> vote (proche de Reponse0)
+      m.submitAnswer(bob.id, code, '') // rejetée
+      expect(evts.find((e) => e.event === 'joker:rarity_bonus')).toBeUndefined() // tant que le vote n'est pas résolu
+      m.castVote(bob.id, code, alice.id, true) // seul votant -> résolution immédiate, alice devient correcte
+      const bonusEvt = [...evts].reverse().find((e) => e.event === 'joker:rarity_bonus')!
+      expect(bonusEvt.payload).toMatchObject({ userId: alice.id, bonus: 100, correctCount: 1 })
+    })
+
+    it('cumulable avec « Première lettre » sur la même question', async () => {
+      const { code, m } = await readyJokerGame(1)
+      m.startGame(alice.id, code)
+      m.useJoker(alice.id, code, 'first_letter')
+      expect(() => m.useJoker(alice.id, code, 'lone_wolf')).not.toThrow()
+    })
+
+    it('refuse le bonus rareté en mode survie', async () => {
+      const m = new GameManager(db, {
+        generate: async (_theme, n) => Array.from({ length: n }, (_, i) => ({ text: `Q${i} ?`, answer: `R${i}`, accepted: [] })),
+        now: () => clock.t,
+      })
+      const { code } = m.createGame(alice, 'x', 0, 'survival', 60_000)
+      await tick()
+      m.joinGame(bob, code)
+      m.startGame(alice.id, code)
+      expect(() => m.useJoker(alice.id, code, 'lone_wolf')).toThrow(/mode normal/)
     })
   })
 })

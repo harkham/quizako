@@ -32,6 +32,10 @@ type Props = {
   extraTimeAvailable: boolean
   extraTimeUsesLeft: number
   onUseExtraTime: () => void
+  loneWolfAvailable: boolean
+  loneWolfUsesLeft: number
+  loneWolfActive: boolean
+  onUseLoneWolf: () => void
 }
 
 export default function QuestionScreen({
@@ -59,6 +63,10 @@ export default function QuestionScreen({
   extraTimeAvailable,
   extraTimeUsesLeft,
   onUseExtraTime,
+  loneWolfAvailable,
+  loneWolfUsesLeft,
+  loneWolfActive,
+  onUseLoneWolf,
 }: Props) {
   return (
     <GlassCard className="flex flex-col items-center gap-6 py-8">
@@ -77,7 +85,7 @@ export default function QuestionScreen({
       >
         {question.text}
       </motion.h2>
-      {(jokerAvailable || extraTimeAvailable) && !isEliminated && !answered && (
+      {(jokerAvailable || extraTimeAvailable || loneWolfAvailable) && !isEliminated && !answered && (
         <div className="flex flex-col items-center gap-1">
           <div className="flex flex-wrap justify-center gap-2">
             {jokerAvailable && (
@@ -96,11 +104,28 @@ export default function QuestionScreen({
                 {extraTimeUsesLeft > 0 ? `(${extraTimeUsesLeft} restante${extraTimeUsesLeft > 1 ? 's' : ''})` : ''}
               </NeonButton>
             )}
+            {loneWolfAvailable && (
+              <NeonButton
+                type="button"
+                variant="ghost"
+                disabled={loneWolfUsesLeft <= 0 || loneWolfActive}
+                onClick={onUseLoneWolf}
+              >
+                🐺 Cavalier seul{' '}
+                {loneWolfUsesLeft > 0 ? `(${loneWolfUsesLeft} restante${loneWolfUsesLeft > 1 ? 's' : ''})` : ''}
+              </NeonButton>
+            )}
           </div>
           {jokerHint && (
             <p className="text-sm text-slate-400">
               Indice : <span className="font-semibold text-neon-cyan">{jokerHint}…</span> (−50 pts si tu ne trouves
               pas)
+            </p>
+          )}
+          {loneWolfActive && (
+            <p className="text-sm text-slate-400">
+              🐺 Pari activé : <span className="font-semibold text-neon-violet">+100</span> si tu es le seul à trouver,{' '}
+              <span className="font-semibold text-neon-violet">+50</span> si vous êtes deux.
             </p>
           )}
         </div>

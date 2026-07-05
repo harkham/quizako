@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import { randomInt } from 'node:crypto'
 import type { DB } from './db.js'
 import { isMatch } from './matching.js'
-import { BASE_POINTS, computePoints, FORFEIT_PENALTY } from './scoring.js'
+import { BASE_POINTS, computePoints, FORFEIT_PENALTY, loneWolfBonus } from './scoring.js'
 import { checkNewlyUnlocked, type AchievementProgress } from './achievements.js'
 import { JOKERS, activateJoker, EXTRA_TIME_MS, type JokerId } from './jokers.js'
 import type { Award, AwardsPlayerData, ExcludeHistory, GeneratedQuestion } from './generation.js'
@@ -99,6 +99,10 @@ type LiveGame = {
   activeVotes: Map<number, ActiveVote>
   achievementState: Map<number, { totalCorrect: number; currentStreak: number; unlocked: Set<string> }>
   pendingJokers: Map<number, JokerId>
+  // Joueurs ayant activé le joker « Cavalier seul » sur la question en cours. Suivi à part de
+  // pendingJokers car son bonus se règle après résolution de tous les votes (settleRarityBonuses),
+  // alors que pendingJokers est consommé dès la finalisation ; et il peut se cumuler avec un autre joker.
+  rarityBets: Set<number>
   jokerUses: Map<number, Partial<Record<JokerId, number>>>
   jokerConfig: Partial<Record<JokerId, number>>
 }
@@ -334,6 +338,7 @@ export class GameManager extends EventEmitter {
       activeVotes: new Map(),
       achievementState: new Map(),
       pendingJokers: new Map(),
+      rarityBets: new Set(),
       jokerUses: new Map(),
       jokerConfig: config,
     }
@@ -516,6 +521,7 @@ export class GameManager extends EventEmitter {
     game.answers = new Map()
     game.forfeited = new Set()
     game.pendingJokers = new Map()
+    game.rarityBets = new Set()
     game.extraTimeMs = 0
     game.questionStartedAt = this.now()
     const q = game.questions[idx]
@@ -584,6 +590,16 @@ export class GameManager extends EventEmitter {
       game.timer = setTimeout(() => this.endQuestion(game.code), remainingMs)
       game.timer.unref?.()
       this.send(game.code, 'question:time_extended', { remainingMs, totalMs: this.questionMs + game.extraTimeMs })
+      this.send(game.code, 'joker:used', { jokerId, usesLeft: maxUses - uses[jokerId] }, userId)
+      return
+    }
+    if (jokerId === 'lone_wolf') {
+      if (game.mode !== 'normal') throw new Error('Ce bonus n’est disponible qu’en mode normal.')
+      uses[jokerId] = used + 1
+      game.jokerUses.set(userId, uses)
+      // Pari indépendant des jokers « pending » : réglé après résolution des votes (settleRarityBonuses),
+      // et cumulable avec « Première lettre ». Aucun indice révélé, donc aucune pénalité.
+      game.rarityBets.add(userId)
       this.send(game.code, 'joker:used', { jokerId, usesLeft: maxUses - uses[jokerId] }, userId)
       return
     }
@@ -768,9 +784,49 @@ export class GameManager extends EventEmitter {
           : game.currentIndex === game.questions.length - 1,
       fastest,
     })
+    // Sans vote ambigu, la question est déjà totalement résolue : on règle les paris « Cavalier
+    // seul » ici. Sinon, ce sera fait à la clôture du dernier vote (resolveVote).
+    if (game.activeVotes.size === 0) this.settleRarityBonuses(game, q.id)
     if (game.mode === 'normal' && game.currentIndex === game.questions.length - 1 && game.activeVotes.size === 0) {
       this.startAwards(game)
     }
+  }
+
+  // Règle les bonus « Cavalier seul » une fois la question TOTALEMENT résolue (plus aucun vote en
+  // cours) : le nombre de bonnes réponses n'est définitif qu'à ce moment (une réponse ambiguë peut
+  // devenir vote_validated). Lit le compte définitif en base (source de vérité après finalisation),
+  // applique le bonus aux parieurs ayant eux-mêmes bien répondu, et émet un event par bonus.
+  private settleRarityBonuses(game: LiveGame, questionId: number) {
+    if (game.rarityBets.size === 0) return
+    const correctCount = (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS c FROM answers WHERE question_id = ? AND status IN ('auto_validated', 'vote_validated')`
+        )
+        .get(questionId) as { c: number }
+    ).c
+    const bonus = loneWolfBonus(correctCount)
+    for (const userId of game.rarityBets) {
+      const row = this.db
+        .prepare('SELECT status, points FROM answers WHERE question_id = ? AND user_id = ?')
+        .get(questionId, userId) as { status: string; points: number } | undefined
+      const correct = row?.status === 'auto_validated' || row?.status === 'vote_validated'
+      if (!correct || bonus === 0) continue
+      this.db
+        .prepare('UPDATE answers SET points = ? WHERE question_id = ? AND user_id = ?')
+        .run(row!.points + bonus, questionId, userId)
+      const player = game.players.get(userId)
+      if (player) player.score += bonus
+      this.send(game.code, 'joker:rarity_bonus', {
+        userId,
+        pseudo: player?.pseudo,
+        avatar: player?.avatar,
+        bonus,
+        correctCount,
+        ranking: this.ranking(game),
+      })
+    }
+    game.rarityBets = new Set()
   }
 
   // Réponse ambiguë : vote de tous les joueurs (hors l'auteur), en parallèle des
@@ -845,6 +901,11 @@ export class GameManager extends EventEmitter {
       points,
       ranking: this.ranking(game),
     })
+    // Dernier vote de la question résolu : le compte des bonnes réponses est désormais définitif,
+    // on peut régler les paris « Cavalier seul » (avant les awards pour que le podium les intègre).
+    if (game.status === 'reveal' && game.activeVotes.size === 0) {
+      this.settleRarityBonuses(game, current.questionId)
+    }
     if (
       game.mode === 'normal' &&
       game.status === 'reveal' &&

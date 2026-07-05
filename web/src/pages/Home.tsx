@@ -53,6 +53,7 @@ export default function Home() {
   const [bonusesEnabled, setBonusesEnabled] = useState(true)
   const [firstLetterUses, setFirstLetterUses] = useState(3)
   const [extraTimeUses, setExtraTimeUses] = useState(2)
+  const [loneWolfUses, setLoneWolfUses] = useState(1)
   const [joinCode, setJoinCode] = useState('')
   const [error, setError] = useState('')
   const [creating, setCreating] = useState(false)
@@ -63,7 +64,10 @@ export default function Home() {
     setCreating(true)
     try {
       const jokers = bonusesEnabled
-        ? { first_letter: firstLetterUses, ...(mode === 'normal' ? { extra_time: extraTimeUses } : {}) }
+        ? {
+            first_letter: firstLetterUses,
+            ...(mode === 'normal' ? { extra_time: extraTimeUses, lone_wolf: loneWolfUses } : {}),
+          }
         : {}
       const res = await emitAck<{ ok: boolean; code: string }>(
         'game:create',
@@ -226,6 +230,19 @@ export default function Home() {
                   className="w-24"
                   value={extraTimeUses}
                   onChange={(e) => setExtraTimeUses(Number(e.target.value))}
+                />
+              </label>
+            )}
+            {bonusesEnabled && mode === 'normal' && (
+              <label className="flex items-center gap-3 text-sm text-slate-300">
+                Bonus cavalier seul :
+                <NeonInput
+                  type="number"
+                  min={0}
+                  max={10}
+                  className="w-24"
+                  value={loneWolfUses}
+                  onChange={(e) => setLoneWolfUses(Number(e.target.value))}
                 />
               </label>
             )}

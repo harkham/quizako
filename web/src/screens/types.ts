@@ -8,7 +8,7 @@ export type Player = {
   totalScore: number
 }
 
-export type JokerId = 'first_letter' | 'extra_time'
+export type JokerId = 'first_letter' | 'extra_time' | 'lone_wolf'
 
 export type GameState = {
   code: string

@@ -51,6 +51,7 @@ export default function Game() {
   const [playerEndsAt, setPlayerEndsAt] = useState<Record<number, number> | null>(null)
   const [playerRemaining, setPlayerRemaining] = useState<Record<number, number>>({})
   const [jokerHint, setJokerHint] = useState<string | null>(null)
+  const [loneWolfActive, setLoneWolfActive] = useState(false)
 
   const isHost = state !== null && user !== null && state.hostUserId === user.id
 
@@ -86,6 +87,7 @@ export default function Game() {
       lastTickSecond.current = -1
       setResult(null)
       setJokerHint(null)
+      setLoneWolfActive(false)
       setState((s) => (s ? { ...s, status: 'question' } : s))
       setTimeout(() => inputRef.current?.focus(), 400)
     }
@@ -133,7 +135,21 @@ export default function Game() {
       setState((s) => (s && s.survivors ? { ...s, survivors: s.survivors.filter((id) => !p.userIds.includes(id)) } : s))
     const onJokerUsed = (p: { jokerId: JokerId; hint?: string; usesLeft: number }) => {
       if (p.jokerId === 'first_letter') setJokerHint(p.hint ?? null)
+      if (p.jokerId === 'lone_wolf') setLoneWolfActive(true)
       setState((s) => (s ? { ...s, jokerUsesLeft: { ...s.jokerUsesLeft, [p.jokerId]: p.usesLeft } } : s))
+    }
+    // Bonus « Cavalier seul » réglé après clôture de la question (et des votes) : met à jour le
+    // classement et ajoute le bonus aux points de la réponse concernée, comme onVoteResult.
+    const onRarityBonus = (p: { userId: number; bonus: number; correctCount: number; ranking: Ranking }) => {
+      setResult((r) =>
+        r
+          ? {
+              ...r,
+              ranking: p.ranking,
+              results: r.results.map((x) => (x.userId === p.userId ? { ...x, points: x.points + p.bonus } : x)),
+            }
+          : r
+      )
     }
     const onTimeExtended = (p: { remainingMs: number; totalMs: number }) =>
       setQuestion((q) => (q ? { ...q, endsAt: Date.now() + p.remainingMs, totalMs: p.totalMs } : q))
@@ -151,6 +167,7 @@ export default function Game() {
     socket.on('awards:failed', onAwardsFailed)
     socket.on('player:eliminated', onEliminated)
     socket.on('joker:used', onJokerUsed)
+    socket.on('joker:rarity_bonus', onRarityBonus)
     socket.on('question:time_extended', onTimeExtended)
 
     // (Re)join : récupère l'état courant (gère aussi le refresh de la page)
@@ -193,6 +210,7 @@ export default function Game() {
       socket.off('awards:failed', onAwardsFailed)
       socket.off('player:eliminated', onEliminated)
       socket.off('joker:used', onJokerUsed)
+      socket.off('joker:rarity_bonus', onRarityBonus)
       socket.off('question:time_extended', onTimeExtended)
     }
   }, [code])
@@ -378,6 +396,10 @@ export default function Game() {
               extraTimeAvailable={state.jokerUsesLeft?.extra_time !== undefined}
               extraTimeUsesLeft={state.jokerUsesLeft?.extra_time ?? 0}
               onUseExtraTime={() => useJoker('extra_time')}
+              loneWolfAvailable={state.jokerUsesLeft?.lone_wolf !== undefined}
+              loneWolfUsesLeft={state.jokerUsesLeft?.lone_wolf ?? 0}
+              loneWolfActive={loneWolfActive}
+              onUseLoneWolf={() => useJoker('lone_wolf')}
             />
           )}
 
