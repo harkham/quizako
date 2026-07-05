@@ -7,6 +7,7 @@ import { tick, ding, fanfare, isMuted, setMuted } from '../sound'
 import NeonButton from '../components/NeonButton'
 import ReactionBar from '../components/ReactionBar'
 import ReactionOverlay from '../components/ReactionOverlay'
+import EliminationToast from '../components/EliminationToast'
 import GeneratingScreen from '../screens/GeneratingScreen'
 import FailedScreen from '../screens/FailedScreen'
 import LobbyScreen from '../screens/LobbyScreen'
@@ -45,6 +46,8 @@ export default function Game() {
   const inputRef = useRef<HTMLInputElement>(null)
   const [muted, setMutedState] = useState(isMuted())
   const lastTickSecond = useRef(-1)
+  const [playerEndsAt, setPlayerEndsAt] = useState<Record<number, number> | null>(null)
+  const [playerRemaining, setPlayerRemaining] = useState<Record<number, number>>({})
 
   const isHost = state !== null && user !== null && state.hostUserId === user.id
 
@@ -59,8 +62,21 @@ export default function Game() {
     const onGeneration = (p: { status: string; error?: string }) =>
       setState((s) => (s ? { ...s, status: p.status === 'failed' ? 'failed' : 'generating', error: p.error } : s))
     const onLobby = (p: { players: Player[] }) => setState((s) => (s ? { ...s, players: p.players } : s))
-    const onQuestionStart = (q: { index: number; total: number; text: string; durationMs: number }) => {
-      setQuestion({ index: q.index, total: q.total, text: q.text, endsAt: Date.now() + q.durationMs, totalMs: q.durationMs })
+    const onQuestionStart = (q: {
+      index: number
+      total: number
+      text: string
+      durationMs: number
+      playerRemainingMs?: Record<number, number>
+    }) => {
+      const ownMs = q.playerRemainingMs?.[user?.id ?? -1] ?? q.durationMs
+      setQuestion({ index: q.index, total: q.total, text: q.text, endsAt: Date.now() + ownMs, totalMs: q.durationMs })
+      if (q.playerRemainingMs) {
+        const now = Date.now()
+        setPlayerEndsAt(Object.fromEntries(Object.entries(q.playerRemainingMs).map(([id, ms]) => [Number(id), now + Number(ms)])))
+      } else {
+        setPlayerEndsAt(null)
+      }
       setAnswered(false)
       setAnswerText('')
       setAnsweredCount(0)
@@ -92,6 +108,8 @@ export default function Game() {
     }
     const onAwards = (p: { awards: Award[] }) => setAwards(p.awards)
     const onAwardsFailed = () => setAwardsFailed(true)
+    const onEliminated = (p: { userIds: number[]; remaining: number }) =>
+      setState((s) => (s && s.survivors ? { ...s, survivors: s.survivors.filter((id) => !p.userIds.includes(id)) } : s))
 
     socket.on('game:state', onState)
     socket.on('generation:status', onGeneration)
@@ -103,17 +121,28 @@ export default function Game() {
     socket.on('game:finished', onFinished)
     socket.on('awards:ready', onAwards)
     socket.on('awards:failed', onAwardsFailed)
+    socket.on('player:eliminated', onEliminated)
 
     // (Re)join : récupère l'état courant (gère aussi le refresh de la page)
     emitAck<{ ok: boolean; state: GameState }>('game:join', { code })
       .then((res) => {
         setState(res.state)
         if (res.state.status === 'question' && res.state.question) {
+          const isSurvival = res.state.mode === 'survival'
+          const ownMs = isSurvival
+            ? (res.state.playerRemainingMs?.[user?.id ?? -1] ?? res.state.initialMs ?? QUESTION_MS)
+            : res.state.question.remainingMs
           setQuestion({
             ...res.state.question,
-            endsAt: Date.now() + res.state.question.remainingMs,
-            totalMs: QUESTION_MS,
+            endsAt: Date.now() + ownMs,
+            totalMs: isSurvival ? (res.state.initialMs ?? QUESTION_MS) : QUESTION_MS,
           })
+          if (isSurvival && res.state.playerRemainingMs) {
+            const now = Date.now()
+            setPlayerEndsAt(
+              Object.fromEntries(Object.entries(res.state.playerRemainingMs).map(([id, ms]) => [Number(id), now + Number(ms)]))
+            )
+          }
         }
         if (res.state.answeredUserIds) setAnsweredIds(res.state.answeredUserIds)
         if (res.state.pendingValidation) setPending(res.state.pendingValidation)
@@ -132,14 +161,21 @@ export default function Game() {
       socket.off('game:finished', onFinished)
       socket.off('awards:ready', onAwards)
       socket.off('awards:failed', onAwardsFailed)
+      socket.off('player:eliminated', onEliminated)
     }
   }, [code])
 
   useEffect(() => {
     if (!question || state?.status !== 'question') return
     const id = setInterval(() => {
-      const ms = Math.max(0, question.endsAt - Date.now())
+      const now = Date.now()
+      const ms = Math.max(0, question.endsAt - now)
       setRemaining(ms)
+      if (playerEndsAt) {
+        setPlayerRemaining(
+          Object.fromEntries(Object.entries(playerEndsAt).map(([uid, endsAt]) => [Number(uid), Math.max(0, endsAt - now)]))
+        )
+      }
       const sec = Math.ceil(ms / 1000)
       if (sec <= 3 && sec >= 1 && sec !== lastTickSecond.current) {
         lastTickSecond.current = sec
@@ -147,7 +183,7 @@ export default function Game() {
       }
     }, 200)
     return () => clearInterval(id)
-  }, [question, state?.status])
+  }, [question, state?.status, playerEndsAt])
 
   const act = (fn: () => Promise<unknown>) => {
     setError('')
@@ -245,6 +281,15 @@ export default function Game() {
               onAnswerText={setAnswerText}
               onSubmit={submitAnswer}
               inputRef={inputRef}
+              mode={state.mode}
+              survivors={state.survivors}
+              playerRemaining={playerRemaining}
+              isEliminated={
+                state.mode === 'survival' &&
+                state.survivors !== undefined &&
+                user !== null &&
+                !state.survivors.includes(user.id)
+              }
             />
           )}
 
@@ -271,6 +316,7 @@ export default function Game() {
       </AnimatePresence>
 
       <ReactionOverlay />
+      <EliminationToast players={state.players} />
       <ReactionBar onReact={(emoji) => socket.emit('reaction:send', { code, emoji })} />
     </div>
   )

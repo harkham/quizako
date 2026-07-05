@@ -21,6 +21,10 @@ type Props = {
   onAnswerText: (v: string) => void
   onSubmit: (e: FormEvent) => void
   inputRef: Ref<HTMLInputElement>
+  mode: 'normal' | 'survival'
+  survivors?: number[]
+  playerRemaining?: Record<number, number>
+  isEliminated?: boolean
 }
 
 export default function QuestionScreen({
@@ -37,11 +41,17 @@ export default function QuestionScreen({
   onAnswerText,
   onSubmit,
   inputRef,
+  mode,
+  survivors,
+  playerRemaining,
+  isEliminated = false,
 }: Props) {
   return (
     <GlassCard className="flex flex-col items-center gap-6 py-8">
       <p className="font-display text-sm tracking-widest text-slate-400 uppercase">
-        Question {question.index + 1} / {question.total}
+        {mode === 'survival'
+          ? `Question ${question.index + 1} • ${survivors?.length ?? playerCount} survivants / ${playerCount}`
+          : `Question ${question.index + 1} / ${question.total}`}
       </p>
       <CircularTimer remainingMs={remainingMs} totalMs={totalMs} />
       <motion.h2
@@ -53,7 +63,9 @@ export default function QuestionScreen({
       >
         {question.text}
       </motion.h2>
-      {answered ? (
+      {isEliminated ? (
+        <p className="text-sm text-slate-400">💀 Tu es éliminé — spectateur</p>
+      ) : answered ? (
         <div className="flex flex-col items-center gap-2 py-2">
           <motion.div
             initial={{ scale: 0 }}
@@ -82,16 +94,24 @@ export default function QuestionScreen({
           </NeonButton>
         </form>
       )}
-      <div className="flex flex-wrap justify-center gap-2">
-        {players.map((p) => (
-          <PlayerChip
-            key={p.userId}
-            pseudo={p.pseudo}
-            isHost={p.userId === hostUserId}
-            connected={p.connected}
-            answered={answeredIds.includes(p.userId)}
-          />
-        ))}
+      <div className="flex flex-wrap justify-center gap-3">
+        {players.map((p) => {
+          const alive = mode !== 'survival' || survivors === undefined || survivors.includes(p.userId)
+          return (
+            <div key={p.userId} className="flex flex-col items-center gap-1">
+              {mode === 'survival' && alive && playerRemaining && (
+                <CircularTimer remainingMs={playerRemaining[p.userId] ?? 0} totalMs={totalMs} size="sm" />
+              )}
+              <PlayerChip
+                pseudo={p.pseudo}
+                isHost={p.userId === hostUserId}
+                connected={p.connected}
+                answered={answeredIds.includes(p.userId)}
+                eliminated={mode === 'survival' && !alive}
+              />
+            </div>
+          )
+        })}
       </div>
     </GlassCard>
   )
