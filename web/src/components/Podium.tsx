@@ -22,9 +22,12 @@ function fireConfetti() {
 }
 
 export default function Podium({ ranking }: { ranking: RankingEntry[] }) {
-  const steps = ranking.slice(0, 3)
-  const others = ranking.slice(3)
-  const bySlot = [steps[1], steps[0], steps[2]] // 2e, 1er, 3e
+  const groups = new Map<number, RankingEntry[]>()
+  for (const r of ranking) groups.set(r.rank, [...(groups.get(r.rank) ?? []), r])
+  const ranks = [...groups.keys()].sort((a, b) => a - b)
+  const stepRanks = ranks.slice(0, 3)
+  const otherRanks = ranks.slice(3)
+  const bySlot = [stepRanks[1], stepRanks[0], stepRanks[2]] // 2e, 1er, 3e
 
   useEffect(() => {
     const t = setTimeout(fireConfetti, 1500)
@@ -34,11 +37,12 @@ export default function Podium({ ranking }: { ranking: RankingEntry[] }) {
   return (
     <div className="flex flex-col items-center gap-8">
       <div className="flex items-end justify-center gap-4">
-        {bySlot.map((entry) => {
-          if (!entry) return null
-          const cfg = STEP[Math.min(entry.rank, 3) as 1 | 2 | 3]
+        {bySlot.map((rank) => {
+          if (rank === undefined) return null
+          const group = groups.get(rank)!
+          const cfg = STEP[Math.min(rank, 3) as 1 | 2 | 3]
           return (
-            <div key={entry.userId} className="flex w-28 flex-col items-center gap-2 sm:w-36">
+            <div key={rank} className="flex w-28 flex-col items-center gap-2 sm:w-36">
               <motion.div
                 initial={{ opacity: 0, y: 16 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -46,9 +50,19 @@ export default function Podium({ ranking }: { ranking: RankingEntry[] }) {
                 className="text-center"
               >
                 <div className="text-3xl">{cfg.medal}</div>
-                <div className={`max-w-full truncate font-semibold ${cfg.color}`}>{entry.pseudo}</div>
+                <div className="flex flex-wrap justify-center gap-x-2">
+                  {group.map((entry) => (
+                    <span key={entry.userId} className={`max-w-full truncate font-semibold ${cfg.color}`}>
+                      {entry.pseudo}
+                    </span>
+                  ))}
+                </div>
                 <div className="font-display text-sm text-slate-300">
-                  <AnimatedNumber value={entry.score} /> pts
+                  {group.map((entry) => (
+                    <div key={entry.userId}>
+                      <AnimatedNumber value={entry.score} /> pts
+                    </div>
+                  ))}
                 </div>
               </motion.div>
               <motion.div
@@ -57,15 +71,15 @@ export default function Podium({ ranking }: { ranking: RankingEntry[] }) {
                 transition={{ delay: cfg.delay, type: 'spring', stiffness: 160, damping: 20 }}
                 className={`w-full origin-bottom rounded-t-xl border border-b-0 bg-gradient-to-t from-white/5 to-white/15 ${cfg.height} ${cfg.glow} flex items-start justify-center pt-3`}
               >
-                <span className={`font-display text-2xl font-black ${cfg.color}`}>{entry.rank}</span>
+                <span className={`font-display text-2xl font-black ${cfg.color}`}>{rank}</span>
               </motion.div>
             </div>
           )
         })}
       </div>
-      {others.length > 0 && (
+      {otherRanks.length > 0 && (
         <div className="flex w-full max-w-sm flex-col gap-1.5">
-          {others.map((p, i) => (
+          {otherRanks.flatMap((rank) => groups.get(rank)!).map((p, i) => (
             <motion.div
               key={p.userId}
               initial={{ opacity: 0, x: -16 }}
