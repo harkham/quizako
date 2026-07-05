@@ -27,7 +27,17 @@ const CALIBRATION_EXAMPLES = `- « Quelle ville est la plus peuplée du royaume 
 - « Quelle est la seule planète du système solaire à ne pas tenir son nom d’une divinité de la mythologie ? » → La Terre
 - « Quelle grotte fut découverte par hasard en 1940 par Robot, le chien égaré du jeune Marcel Ravidat ? » → Lascaux
 - « Quelle capitale asiatique abrite le quartier d’affaires de Shinjuku ? » → Tokyo
-- « Quel félin du genre panthera est souvent reconnaissable grâce à sa fourrure rousse rayée de noire ? Il possède des espèces dites du Bengale et de Sibérie. » → Le tigre`
+- « Quel félin du genre panthera est souvent reconnaissable grâce à sa fourrure rousse rayée de noire ? Il possède des espèces dites du Bengale et de Sibérie. » → Le tigre
+- « Quel nom porte le héros du manga One Piece, reconnaissable à son chapeau de paille ? » → Luffy
+- « Quel golfeur étasunien né en 1975, vainqueur des Masters en 1997, moins d’un an après être devenu professionnel, possède l’un des plus grands palmarès de l’histoire de son sport ? En 2019, à l’âge de 43 ans, il remporte de nouveau les Masters, onze ans après son dernier titre majeur. » → Tiger Woods
+- « Sous quel nom, sous forme d’abréviation de 4 lettres, est connue la société japonaise de développement et d’édition de jeux vidéo, à l’origine de la création du personnage de Sonic notamment ? » → Sega
+- « Quel nom porte le shérif, ayant Pride pour nom de famille, et héros de la saga Toy Story ? » → Woody
+- « De quel pays le roi Léopold Ier fut-il le premier souverain, de 1831 à 1865 ? Il a eu pour épouse Louise d’Orléans, fille du roi des Français Louis-Philippe Ier. » → La Belgique
+- « Quel est le nom de l’étoile la plus proche de la planète Terre ? » → Le Soleil
+- « Quelle île est la plus grande appartenant à la France métropolitaine ? » → La Corse
+- « Selon le titre communément donné à la Bagatelle en la mineur, WoO 59, à qui était destinée la "lettre" composée par Ludwig Van Beethoven ? » → Élise (Für Elise)
+- « Quel nom de cinq lettres au singulier sert communément à désigner le chamois dans la chaîne des Pyrénées ? » → Isard
+- « Quel nom issu du latin signifiant "grand" désigne une bouteille en verre contenant 1,5 litre de liquide ? » → Magnum`
 
 export function buildPrompt(
   theme: string | null,

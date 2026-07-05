@@ -185,23 +185,32 @@ export default function Game() {
 
   useEffect(() => {
     if (!question || state?.status !== 'question') return
+    const isSurvival = state?.mode === 'survival'
     const id = setInterval(() => {
       const now = Date.now()
-      const ms = Math.max(0, question.endsAt - now)
-      setRemaining(ms)
-      if (playerEndsAt) {
-        setPlayerRemaining(
-          Object.fromEntries(Object.entries(playerEndsAt).map(([uid, endsAt]) => [Number(uid), Math.max(0, endsAt - now)]))
-        )
+      if (!isSurvival || !answered) {
+        const ms = Math.max(0, question.endsAt - now)
+        setRemaining(ms)
+        const sec = Math.ceil(ms / 1000)
+        if (sec <= 3 && sec >= 1 && sec !== lastTickSecond.current) {
+          lastTickSecond.current = sec
+          tick()
+        }
       }
-      const sec = Math.ceil(ms / 1000)
-      if (sec <= 3 && sec >= 1 && sec !== lastTickSecond.current) {
-        lastTickSecond.current = sec
-        tick()
+      if (playerEndsAt) {
+        setPlayerRemaining((prev) =>
+          Object.fromEntries(
+            Object.entries(playerEndsAt).map(([uid, endsAt]) => {
+              const uidNum = Number(uid)
+              if (answeredIds.includes(uidNum)) return [uidNum, prev[uidNum] ?? Math.max(0, endsAt - now)]
+              return [uidNum, Math.max(0, endsAt - now)]
+            })
+          )
+        )
       }
     }, 200)
     return () => clearInterval(id)
-  }, [question, state?.status, playerEndsAt])
+  }, [question, state?.status, state?.mode, playerEndsAt, answered, answeredIds])
 
   // Anti-triche : signale au serveur si l'onglet reste caché pendant une question
   // active à laquelle on n'a pas encore répondu. Le serveur reste seul décisionnaire

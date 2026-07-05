@@ -220,7 +220,7 @@ export class GameManager extends EventEmitter {
         `SELECT q.fact_key AS factKey, q.answer_normalized AS answerNormalized
          FROM questions q JOIN games g ON g.id = q.game_id
          WHERE g.theme_normalized = ? AND (q.fact_key != '' OR q.answer_normalized != '')
-         ORDER BY q.id DESC LIMIT 300`
+         ORDER BY q.id DESC LIMIT 1000`
       )
       .all(themeNormalized) as { factKey: string; answerNormalized: string }[]
     return {

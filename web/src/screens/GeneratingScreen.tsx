@@ -17,7 +17,7 @@ export default function GeneratingScreen({ theme, numQuestions, players, hostUse
           Préparation du quiz…
         </h2>
         <p className="mt-2 text-sm text-slate-400">
-          Claude invente {numQuestions} question{numQuestions > 1 ? 's' : ''} sur «&nbsp;{theme}&nbsp;» (10-30 s)
+          Génération de {numQuestions} question{numQuestions > 1 ? 's' : ''} sur «&nbsp;{theme}&nbsp;» (10-30 s)
         </p>
       </div>
       <div className="flex flex-wrap justify-center gap-2">
