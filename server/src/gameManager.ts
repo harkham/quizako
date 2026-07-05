@@ -469,6 +469,8 @@ export class GameManager extends EventEmitter {
   // Lance la génération des awards (idempotent). Appelé dès le dernier reveal
   // pour masquer la latence (~7 s) pendant que les joueurs lisent les résultats ;
   // finishGame sert de filet si ce démarrage anticipé n'a pas eu lieu (mode survie).
+  // Les réponses sont relues depuis SQLite (déjà persistées par finalizeQuestion) ;
+  // rien n'est stocké côté awards, ils sont éphémères (émis puis oubliés).
   private startAwards(game: LiveGame) {
     const generateAwards = this.opts.generateAwards
     if (!generateAwards || game.awardsPromise) return
@@ -477,9 +479,9 @@ export class GameManager extends EventEmitter {
       .prepare(
         `SELECT q.idx, q.text, q.answer, a.user_id, a.text AS given, a.status, a.response_ms
          FROM questions q LEFT JOIN answers a ON a.question_id = q.id
-         WHERE q.game_id = ? ORDER BY q.idx`
+         WHERE q.game_id = ? AND q.idx <= ? ORDER BY q.idx`
       )
-      .all(game.id) as {
+      .all(game.id, game.currentIndex) as {
       idx: number
       text: string
       answer: string

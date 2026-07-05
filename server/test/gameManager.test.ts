@@ -520,8 +520,38 @@ describe('awards de fin de partie', () => {
       throw new Error('boom')
     })
     await playFullGame(m)
-    expect(evts.some((e) => e.event === 'awards:failed')).toBe(true)
+    const failed = [...evts].reverse().find((e) => e.event === 'awards:failed')!
+    expect(failed).toBeDefined()
+    expect(failed.payload).toEqual({})
+    expect(failed.toUserId).toBeUndefined() // diffusé à toute la room
     expect(evts.some((e) => e.event === 'awards:ready')).toBe(false)
+  })
+
+  it('ignore les questions persistées mais jamais jouées (pré-chargement survie)', async () => {
+    let received: AwardsPlayerData[] = []
+    const { m } = awardsManager(async (players) => {
+      received = players
+      return players.map((p) => ({ userId: p.userId, title: 'T', reason: 'R.' }))
+    })
+    const { code } = m.createGame(alice, 'la France', 2)
+    await tick()
+    m.joinGame(bob, code)
+    m.startGame(alice.id, code)
+    m.submitAnswer(alice.id, code, 'Paris')
+    m.submitAnswer(bob.id, code, '')
+    m.next(alice.id, code)
+    // Simule un lot pré-chargé jamais joué (comportement du mode survie).
+    const gameId = (db.prepare('SELECT id FROM games WHERE code = ?').get(code) as { id: number }).id
+    db.prepare("INSERT INTO questions (game_id, idx, text, answer, accepted) VALUES (?, 2, 'Jamais posée ?', 'Jamais', '[]')").run(gameId)
+    m.submitAnswer(alice.id, code, 'Hugo')
+    m.submitAnswer(bob.id, code, '')
+    m.next(alice.id, code)
+    await tick()
+    expect(received.length).toBe(2)
+    for (const p of received) {
+      expect(p.answers).toHaveLength(2)
+      expect(p.answers.map((a) => a.canonical)).toEqual(['Paris', 'Victor Hugo'])
+    }
   })
 
   it("n'émet rien si aucun générateur d'awards n'est fourni", async () => {
