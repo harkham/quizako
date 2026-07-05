@@ -130,10 +130,12 @@ export default function Game() {
     const onAwardsFailed = () => setAwardsFailed(true)
     const onEliminated = (p: { userIds: number[]; remaining: number }) =>
       setState((s) => (s && s.survivors ? { ...s, survivors: s.survivors.filter((id) => !p.userIds.includes(id)) } : s))
-    const onJokerUsed = (p: { jokerId: JokerId; hint: string; usesLeft: number }) => {
-      setJokerHint(p.hint)
+    const onJokerUsed = (p: { jokerId: JokerId; hint?: string; usesLeft: number }) => {
+      if (p.jokerId === 'first_letter') setJokerHint(p.hint ?? null)
       setState((s) => (s ? { ...s, jokerUsesLeft: { ...s.jokerUsesLeft, [p.jokerId]: p.usesLeft } } : s))
     }
+    const onTimeExtended = (p: { remainingMs: number; totalMs: number }) =>
+      setQuestion((q) => (q ? { ...q, endsAt: Date.now() + p.remainingMs, totalMs: p.totalMs } : q))
 
     socket.on('game:state', onState)
     socket.on('generation:status', onGeneration)
@@ -148,6 +150,7 @@ export default function Game() {
     socket.on('awards:failed', onAwardsFailed)
     socket.on('player:eliminated', onEliminated)
     socket.on('joker:used', onJokerUsed)
+    socket.on('question:time_extended', onTimeExtended)
 
     // (Re)join : récupère l'état courant (gère aussi le refresh de la page)
     emitAck<{ ok: boolean; state: GameState }>('game:join', { code })
@@ -161,7 +164,7 @@ export default function Game() {
           setQuestion({
             ...res.state.question,
             endsAt: Date.now() + ownMs,
-            totalMs: isSurvival ? (res.state.initialMs ?? QUESTION_MS) : QUESTION_MS,
+            totalMs: isSurvival ? (res.state.initialMs ?? QUESTION_MS) : res.state.question.totalMs,
           })
           if (isSurvival && res.state.playerRemainingMs) {
             const now = Date.now()
@@ -189,6 +192,7 @@ export default function Game() {
       socket.off('awards:failed', onAwardsFailed)
       socket.off('player:eliminated', onEliminated)
       socket.off('joker:used', onJokerUsed)
+      socket.off('question:time_extended', onTimeExtended)
     }
   }, [code])
 
@@ -277,7 +281,7 @@ export default function Game() {
     act(() => emitAck('answer:submit', { code, text: answerText }))
   }
 
-  const useJoker = () => act(() => emitAck('joker:use', { code, jokerId: 'first_letter' }))
+  const useJoker = (jokerId: JokerId) => act(() => emitAck('joker:use', { code, jokerId }))
 
   if (error && !state) {
     return (
@@ -369,7 +373,10 @@ export default function Game() {
               jokerAvailable={state.jokerUsesLeft?.first_letter !== undefined}
               jokerUsesLeft={state.jokerUsesLeft?.first_letter ?? 0}
               jokerHint={jokerHint}
-              onUseJoker={useJoker}
+              onUseJoker={() => useJoker('first_letter')}
+              extraTimeAvailable={state.jokerUsesLeft?.extra_time !== undefined}
+              extraTimeUsesLeft={state.jokerUsesLeft?.extra_time ?? 0}
+              onUseExtraTime={() => useJoker('extra_time')}
             />
           )}
 

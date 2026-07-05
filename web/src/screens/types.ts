@@ -1,6 +1,6 @@
 export type Player = { userId: number; pseudo: string; avatar: string; score: number; connected: boolean }
 
-export type JokerId = 'first_letter'
+export type JokerId = 'first_letter' | 'extra_time'
 
 export type GameState = {
   code: string
@@ -14,11 +14,11 @@ export type GameState = {
   initialMs?: number
   survivors?: number[]
   playerRemainingMs?: Record<number, number>
-  question?: { index: number; total: number; text: string; remainingMs: number }
+  question?: { index: number; total: number; text: string; remainingMs: number; totalMs: number }
   answeredUserIds?: number[]
   votes?: VoteView[]
   error?: string
-  jokerUsesLeft?: Record<JokerId, number>
+  jokerUsesLeft?: Partial<Record<JokerId, number>>
 }
 
 export type VoteView = {

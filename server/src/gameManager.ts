@@ -2,9 +2,9 @@ import { EventEmitter } from 'node:events'
 import { randomInt } from 'node:crypto'
 import type { DB } from './db.js'
 import { isMatch } from './matching.js'
-import { BASE_POINTS, computePoints } from './scoring.js'
+import { BASE_POINTS, computePoints, FORFEIT_PENALTY } from './scoring.js'
 import { checkNewlyUnlocked, type AchievementProgress } from './achievements.js'
-import { JOKERS, activateJoker, type JokerId } from './jokers.js'
+import { JOKERS, activateJoker, EXTRA_TIME_MS, type JokerId } from './jokers.js'
 import type { Award, AwardsPlayerData, ExcludeHistory, GeneratedQuestion } from './generation.js'
 import { normalizeText } from './generation.js'
 
@@ -30,13 +30,13 @@ export type GameState = {
   numQuestions: number
   currentIndex: number
   players: PlayerView[]
-  question?: { index: number; total: number; text: string; remainingMs: number }
+  question?: { index: number; total: number; text: string; remainingMs: number; totalMs: number }
   answeredUserIds?: number[]
   votes?: VoteView[]
   error?: string
   survivors?: number[]
   playerRemainingMs?: Record<number, number>
-  jokerUsesLeft?: Record<JokerId, number>
+  jokerUsesLeft?: Partial<Record<JokerId, number>>
 }
 
 type LiveAnswer = {
@@ -83,6 +83,7 @@ type LiveGame = {
   forfeited: Set<number>
   error?: string
   timer?: ReturnType<typeof setTimeout>
+  extraTimeMs: number
   remainingMs: Map<number, number>
   eliminated: Map<number, { order: number; scoreAtElimination: number }>
   pendingBatch?: Promise<void>
@@ -252,7 +253,7 @@ export class GameManager extends EventEmitter {
       survivalMs = Math.floor(initialMs!)
     } else {
       n = Math.floor(numQuestions)
-      if (!Number.isFinite(n) || n < 1 || n > 30) throw new Error('Nombre de questions entre 1 et 30.')
+      if (!Number.isFinite(n) || n < 1 || n > 20) throw new Error('Nombre de questions entre 1 et 20.')
     }
     const jokerSource =
       jokerConfig ?? Object.fromEntries((Object.keys(JOKERS) as JokerId[]).map((id) => [id, JOKERS[id].defaultUses]))
@@ -288,6 +289,7 @@ export class GameManager extends EventEmitter {
       questionStartedAt: 0,
       answers: new Map(),
       forfeited: new Set(),
+      extraTimeMs: 0,
       remainingMs: new Map(),
       eliminated: new Map(),
       activeVotes: new Map(),
@@ -445,6 +447,7 @@ export class GameManager extends EventEmitter {
     game.answers = new Map()
     game.forfeited = new Set()
     game.pendingJokers = new Map()
+    game.extraTimeMs = 0
     game.questionStartedAt = this.now()
     const q = game.questions[idx]
     this.send(game.code, 'question:start', {
@@ -476,7 +479,7 @@ export class GameManager extends EventEmitter {
     if (!game.players.has(userId)) throw new Error('Vous n’êtes pas dans cette partie.')
     if (game.answers.has(userId)) throw new Error('Vous avez déjà répondu.')
     if (game.mode === 'survival' && game.eliminated.has(userId)) throw new Error('Vous avez été éliminé.')
-    const cap = game.mode === 'survival' ? (game.remainingMs.get(userId) ?? 0) : this.questionMs
+    const cap = game.mode === 'survival' ? (game.remainingMs.get(userId) ?? 0) : this.questionMs + game.extraTimeMs
     const responseMs = Math.min(Math.max(0, this.now() - game.questionStartedAt), cap)
     game.answers.set(userId, { text: text.trim(), responseMs, status: 'pending', points: 0 })
     if (game.mode === 'survival') game.remainingMs.set(userId, cap - responseMs)
@@ -499,15 +502,28 @@ export class GameManager extends EventEmitter {
     if (!def) throw new Error('Joker inconnu.')
     const maxUses = game.jokerConfig[jokerId] ?? 0
     if (maxUses <= 0) throw new Error('Ce bonus n’est pas activé pour cette partie.')
-    if (game.pendingJokers.has(userId)) throw new Error('Un joker est déjà actif sur cette question.')
     const uses = game.jokerUses.get(userId) ?? {}
     const used = uses[jokerId] ?? 0
     if (used >= maxUses) throw new Error('Plus d’utilisations disponibles pour ce joker.')
+    if (jokerId === 'extra_time') {
+      if (game.mode !== 'normal') throw new Error('Ce bonus n’est disponible qu’en mode normal.')
+      uses[jokerId] = used + 1
+      game.jokerUses.set(userId, uses)
+      game.extraTimeMs += EXTRA_TIME_MS
+      clearTimeout(game.timer)
+      const remainingMs = Math.max(0, this.questionMs + game.extraTimeMs - (this.now() - game.questionStartedAt))
+      game.timer = setTimeout(() => this.endQuestion(game.code), remainingMs)
+      game.timer.unref?.()
+      this.send(game.code, 'question:time_extended', { remainingMs, totalMs: this.questionMs + game.extraTimeMs })
+      this.send(game.code, 'joker:used', { jokerId, usesLeft: maxUses - uses[jokerId] }, userId)
+      return
+    }
+    if (game.pendingJokers.has(userId)) throw new Error('Un joker est déjà actif sur cette question.')
     uses[jokerId] = used + 1
     game.jokerUses.set(userId, uses)
     game.pendingJokers.set(userId, jokerId)
     const q = game.questions[game.currentIndex]
-    const hint = activateJoker(jokerId, q.answer)
+    const hint = activateJoker(q.answer)
     this.send(game.code, 'joker:used', { jokerId, hint, usesLeft: maxUses - uses[jokerId] }, userId)
   }
 
@@ -611,7 +627,11 @@ export class GameManager extends EventEmitter {
         // d'ouvrir un vote qui ne se résoudra qu'au bout de this.voteMs.
         if (a.status === 'pending' && game.players.size === 1) a.status = 'rejected'
         const correct = a.status === 'pending' ? null : a.status === 'auto_validated'
-        a.points = correct ? computePoints(correctOrder.indexOf(userId) + 1, correctOrder.length) : 0
+        a.points = correct
+          ? computePoints(correctOrder.indexOf(userId) + 1, correctOrder.length)
+          : game.forfeited.has(userId)
+            ? FORFEIT_PENALTY
+            : 0
         if (correct !== null) {
           const jokerId = game.pendingJokers.get(userId)
           if (jokerId) {
@@ -958,11 +978,13 @@ export class GameManager extends EventEmitter {
     }
     if (game.status === 'question') {
       const q = game.questions[game.currentIndex]
+      const totalMs = this.questionMs + game.extraTimeMs
       state.question = {
         index: game.currentIndex,
         total: game.questions.length,
         text: q.text,
-        remainingMs: Math.max(0, this.questionMs - (this.now() - game.questionStartedAt)),
+        remainingMs: Math.max(0, totalMs - (this.now() - game.questionStartedAt)),
+        totalMs,
       }
       state.answeredUserIds = [...game.answers.keys()]
     }
@@ -999,7 +1021,7 @@ export class GameManager extends EventEmitter {
       if (active.length > 0) {
         state.jokerUsesLeft = Object.fromEntries(
           active.map((id) => [id, (game.jokerConfig[id] ?? 0) - (uses[id] ?? 0)])
-        ) as Record<JokerId, number>
+        )
       }
     }
     return state

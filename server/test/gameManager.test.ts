@@ -713,7 +713,7 @@ describe('jokers', () => {
     await tick()
     const state = last('game:state')!
     expect(state.toUserId).toBe(alice.id)
-    expect((state.payload as { jokerUsesLeft: unknown }).jokerUsesLeft).toEqual({ first_letter: 3 })
+    expect((state.payload as { jokerUsesLeft: unknown }).jokerUsesLeft).toEqual({ first_letter: 3, extra_time: 2 })
   })
 
   it('révèle la première lettre de la réponse et l’envoie uniquement au demandeur', async () => {
@@ -845,6 +845,67 @@ describe('jokers', () => {
     manager.castVote(bob.id, code, alice.id, true) // seul votant -> résolution immédiate
     const result = last('vote:result')!.payload as { accepted: boolean; points: number }
     expect(result).toMatchObject({ accepted: true, points: 100 })
+  })
+
+  describe('bonus +30 secondes', () => {
+    it('étend le timer partagé et diffuse la nouvelle durée à tous les joueurs', async () => {
+      const { code, m, evts } = await readyJokerGame(1)
+      m.startGame(alice.id, code)
+      clock.t += 10_000 // 10s écoulées sur les 25s de la question
+      m.useJoker(alice.id, code, 'extra_time')
+      const extended = [...evts].reverse().find((e) => e.event === 'question:time_extended')!
+      expect(extended.toUserId).toBeUndefined()
+      expect(extended.payload).toEqual({ remainingMs: 45_000, totalMs: 55_000 })
+      expect(m.getState(code, alice.id).question).toMatchObject({ totalMs: 55_000 })
+      const used = [...evts].reverse().find((e) => e.event === 'joker:used')!
+      expect(used.toUserId).toBe(alice.id)
+      expect(used.payload).toEqual({ jokerId: 'extra_time', usesLeft: 1 })
+    })
+
+    it('ne plafonne pas le temps de réponse à la durée initiale après extension', async () => {
+      const { code, m } = await readyJokerGame(1)
+      m.startGame(alice.id, code)
+      m.useJoker(alice.id, code, 'extra_time')
+      clock.t += 30_000 // au-delà des 25s initiales, dans les 30s supplémentaires
+      m.submitAnswer(alice.id, code, 'Reponse0')
+      m.submitAnswer(bob.id, code, 'Reponse0')
+      const row = db.prepare('SELECT response_ms FROM answers WHERE user_id = ?').get(alice.id) as {
+        response_ms: number
+      }
+      expect(row.response_ms).toBe(30_000)
+    })
+
+    it('n’applique aucune pénalité même si le joueur ne répond pas après avoir pris le bonus', async () => {
+      const { code, m, evts } = await readyJokerGame(1)
+      m.startGame(alice.id, code)
+      m.useJoker(alice.id, code, 'extra_time')
+      m.submitAnswer(bob.id, code, 'Reponse0')
+      m.endQuestion(code) // simule l'expiration
+      const result = [...evts].reverse().find((e) => e.event === 'question:result')!.payload as {
+        results: { userId: number; points: number }[]
+      }
+      expect(result.results.find((r) => r.userId === alice.id)!.points).toBe(0)
+    })
+
+    it('plafonne les utilisations du bonus +30 secondes', async () => {
+      const { code, m } = await readyJokerGame(1)
+      m.startGame(alice.id, code)
+      m.useJoker(alice.id, code, 'extra_time')
+      m.useJoker(alice.id, code, 'extra_time')
+      expect(() => m.useJoker(alice.id, code, 'extra_time')).toThrow(/utilisations/)
+    })
+
+    it('refuse le bonus +30 secondes en mode survie', async () => {
+      const m = new GameManager(db, {
+        generate: async (_theme, n) => Array.from({ length: n }, (_, i) => ({ text: `Q${i} ?`, answer: `R${i}`, accepted: [] })),
+        now: () => clock.t,
+      })
+      const { code } = m.createGame(alice, 'x', 0, 'survival', 60_000)
+      await tick()
+      m.joinGame(bob, code)
+      m.startGame(alice.id, code)
+      expect(() => m.useJoker(alice.id, code, 'extra_time')).toThrow(/mode normal/)
+    })
   })
 
   describe('mode survie', () => {
@@ -990,14 +1051,14 @@ describe('hauts faits', () => {
 })
 
 describe('anti-triche — sortie de fenêtre', () => {
-  it('mode normal : forfait = 0 point, bloque toute réponse ultérieure', async () => {
+  it('mode normal : forfait = -200 points, bloque toute réponse ultérieure', async () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)
     manager.reportWindowLeft(bob.id, code)
     expect(last('player:forfeited')!.payload).toMatchObject({ userId: bob.id, penalty: 'zero_points' })
     manager.submitAnswer(alice.id, code, 'Paris') // dernier vivant à répondre -> endQuestion
     const result = last('question:result')!.payload as { results: { userId: number; points: number }[] }
-    expect(result.results.find((r) => r.userId === bob.id)).toMatchObject({ points: 0 })
+    expect(result.results.find((r) => r.userId === bob.id)).toMatchObject({ points: -200 })
     expect(() => manager.submitAnswer(bob.id, code, 'Paris')).toThrow()
   })
   it('ignoré si le joueur a déjà répondu', async () => {

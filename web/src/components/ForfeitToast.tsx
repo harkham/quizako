@@ -38,7 +38,7 @@ export default function ForfeitToast() {
             className="flex items-center gap-1.5 rounded-full border border-amber-400/30 bg-amber-500/10 px-4 py-1.5 text-sm text-amber-200"
           >
             🚪 <Avatar seed={e.avatar} size={18} /> {e.pseudo} a quitté la fenêtre —{' '}
-            {e.penalty === 'eliminated' ? 'éliminé' : '0 point'}
+            {e.penalty === 'eliminated' ? 'éliminé' : '-200 points'}
           </motion.div>
         ))}
       </AnimatePresence>

@@ -29,6 +29,9 @@ type Props = {
   jokerUsesLeft: number
   jokerHint: string | null
   onUseJoker: () => void
+  extraTimeAvailable: boolean
+  extraTimeUsesLeft: number
+  onUseExtraTime: () => void
 }
 
 export default function QuestionScreen({
@@ -53,6 +56,9 @@ export default function QuestionScreen({
   jokerUsesLeft,
   jokerHint,
   onUseJoker,
+  extraTimeAvailable,
+  extraTimeUsesLeft,
+  onUseExtraTime,
 }: Props) {
   return (
     <GlassCard className="flex flex-col items-center gap-6 py-8">
@@ -71,16 +77,26 @@ export default function QuestionScreen({
       >
         {question.text}
       </motion.h2>
-      {jokerAvailable && !isEliminated && !answered && (
+      {(jokerAvailable || extraTimeAvailable) && !isEliminated && !answered && (
         <div className="flex flex-col items-center gap-1">
-          <NeonButton
-            type="button"
-            variant="ghost"
-            disabled={jokerUsesLeft <= 0 || jokerHint !== null}
-            onClick={onUseJoker}
-          >
-            💡 Première lettre {jokerUsesLeft > 0 ? `(${jokerUsesLeft} restante${jokerUsesLeft > 1 ? 's' : ''})` : ''}
-          </NeonButton>
+          <div className="flex flex-wrap justify-center gap-2">
+            {jokerAvailable && (
+              <NeonButton
+                type="button"
+                variant="ghost"
+                disabled={jokerUsesLeft <= 0 || jokerHint !== null}
+                onClick={onUseJoker}
+              >
+                💡 Première lettre {jokerUsesLeft > 0 ? `(${jokerUsesLeft} restante${jokerUsesLeft > 1 ? 's' : ''})` : ''}
+              </NeonButton>
+            )}
+            {extraTimeAvailable && (
+              <NeonButton type="button" variant="ghost" disabled={extraTimeUsesLeft <= 0} onClick={onUseExtraTime}>
+                ⏱️ +30 secondes{' '}
+                {extraTimeUsesLeft > 0 ? `(${extraTimeUsesLeft} restante${extraTimeUsesLeft > 1 ? 's' : ''})` : ''}
+              </NeonButton>
+            )}
+          </div>
           {jokerHint && (
             <p className="text-sm text-slate-400">
               Indice : <span className="font-semibold text-neon-cyan">{jokerHint}…</span> (−50 pts si tu ne trouves

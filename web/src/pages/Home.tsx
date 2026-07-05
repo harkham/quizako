@@ -52,6 +52,7 @@ export default function Home() {
   const [initialSec, setInitialSec] = useState(60)
   const [bonusesEnabled, setBonusesEnabled] = useState(true)
   const [firstLetterUses, setFirstLetterUses] = useState(3)
+  const [extraTimeUses, setExtraTimeUses] = useState(2)
   const [joinCode, setJoinCode] = useState('')
   const [error, setError] = useState('')
   const [creating, setCreating] = useState(false)
@@ -61,7 +62,9 @@ export default function Home() {
     setError('')
     setCreating(true)
     try {
-      const jokers = bonusesEnabled ? { first_letter: firstLetterUses } : {}
+      const jokers = bonusesEnabled
+        ? { first_letter: firstLetterUses, ...(mode === 'normal' ? { extra_time: extraTimeUses } : {}) }
+        : {}
       const res = await emitAck<{ ok: boolean; code: string }>(
         'game:create',
         mode === 'survival'
@@ -153,7 +156,7 @@ export default function Home() {
                 <NeonInput
                   type="number"
                   min={1}
-                  max={30}
+                  max={20}
                   className="w-24"
                   value={numQuestions}
                   onChange={(e) => setNumQuestions(Number(e.target.value))}
@@ -210,6 +213,19 @@ export default function Home() {
                   className="w-24"
                   value={firstLetterUses}
                   onChange={(e) => setFirstLetterUses(Number(e.target.value))}
+                />
+              </label>
+            )}
+            {bonusesEnabled && mode === 'normal' && (
+              <label className="flex items-center gap-3 text-sm text-slate-300">
+                Bonus +30 secondes :
+                <NeonInput
+                  type="number"
+                  min={0}
+                  max={10}
+                  className="w-24"
+                  value={extraTimeUses}
+                  onChange={(e) => setExtraTimeUses(Number(e.target.value))}
                 />
               </label>
             )}
