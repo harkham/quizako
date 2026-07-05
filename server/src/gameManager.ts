@@ -23,6 +23,8 @@ export type GameState = {
   pendingValidation?: { userId: number; pseudo: string; text: string }[]
   canonicalAnswer?: string
   error?: string
+  survivors?: number[]
+  playerRemainingMs?: Record<number, number>
 }
 
 type LiveAnswer = {
@@ -90,6 +92,18 @@ export class GameManager extends EventEmitter {
 
   private mustBeHost(game: LiveGame, userId: number) {
     if (game.hostUserId !== userId) throw new Error("Seul l'hôte peut faire ça.")
+  }
+
+  private livingIds(game: LiveGame): number[] {
+    return [...game.players.keys()].filter((id) => !game.eliminated.has(id))
+  }
+
+  private livingCount(game: LiveGame): number {
+    return game.mode === 'survival' ? this.livingIds(game).length : game.players.size
+  }
+
+  private allLivingAnswered(game: LiveGame): boolean {
+    return this.livingIds(game).every((id) => game.answers.has(id))
   }
 
   private updateDbStatus(game: LiveGame, status: string) {
@@ -259,7 +273,13 @@ export class GameManager extends EventEmitter {
     const game = this.mustGet(code)
     this.mustBeHost(game, userId)
     if (game.status !== 'lobby') throw new Error('La partie ne peut pas démarrer.')
+    if (game.mode === 'survival' && game.players.size < 2) {
+      throw new Error('Il faut au moins 2 joueurs pour le mode survie.')
+    }
     this.updateDbStatus(game, 'playing')
+    if (game.mode === 'survival') {
+      for (const p of game.players.values()) game.remainingMs.set(p.userId, game.initialMs)
+    }
     this.startQuestion(game, 0)
   }
 
@@ -279,9 +299,13 @@ export class GameManager extends EventEmitter {
       text: q.text,
       durationMs: game.mode === 'survival' ? game.initialMs : this.questionMs,
     })
-    clearTimeout(game.timer)
-    game.timer = setTimeout(() => this.endQuestion(game.code), this.questionMs)
-    game.timer.unref?.()
+    if (game.mode === 'survival') {
+      this.armEliminationTimer(game)
+    } else {
+      clearTimeout(game.timer)
+      game.timer = setTimeout(() => this.endQuestion(game.code), this.questionMs)
+      game.timer.unref?.()
+    }
     if (game.mode === 'survival' && idx >= game.questions.length - 2) {
       this.ensureNextBatch(game).catch(() => {})
     }
@@ -292,14 +316,51 @@ export class GameManager extends EventEmitter {
     if (game.status !== 'question') throw new Error('Pas de question en cours.')
     if (!game.players.has(userId)) throw new Error('Vous n’êtes pas dans cette partie.')
     if (game.answers.has(userId)) throw new Error('Vous avez déjà répondu.')
-    game.answers.set(userId, {
-      text: text.trim(),
-      responseMs: Math.min(Math.max(0, this.now() - game.questionStartedAt), this.questionMs),
-      status: 'pending',
-      points: 0,
-    })
-    this.send(code, 'answer:received', { userId, answeredCount: game.answers.size, playerCount: game.players.size })
-    if (game.answers.size >= game.players.size) this.endQuestion(code)
+    if (game.mode === 'survival' && game.eliminated.has(userId)) throw new Error('Vous avez été éliminé.')
+    const cap = game.mode === 'survival' ? (game.remainingMs.get(userId) ?? 0) : this.questionMs
+    const responseMs = Math.min(Math.max(0, this.now() - game.questionStartedAt), cap)
+    game.answers.set(userId, { text: text.trim(), responseMs, status: 'pending', points: 0 })
+    if (game.mode === 'survival') game.remainingMs.set(userId, cap - responseMs)
+    this.send(code, 'answer:received', { userId, answeredCount: game.answers.size, playerCount: this.livingCount(game) })
+    if (game.mode === 'survival') {
+      if (this.allLivingAnswered(game)) this.endQuestion(code)
+      else this.armEliminationTimer(game)
+    } else if (game.answers.size >= game.players.size) {
+      this.endQuestion(code)
+    }
+  }
+
+  private armEliminationTimer(game: LiveGame) {
+    clearTimeout(game.timer)
+    const candidates = this.livingIds(game).filter((id) => !game.answers.has(id))
+    if (candidates.length === 0) return
+    const minRemaining = Math.min(...candidates.map((id) => game.remainingMs.get(id)!))
+    const deadline = game.questionStartedAt + minRemaining
+    const delay = Math.max(0, deadline - this.now())
+    game.timer = setTimeout(() => this.processEliminations(game), delay)
+    game.timer.unref?.()
+  }
+
+  private processEliminations(game: LiveGame) {
+    if (game.status !== 'question') return
+    const elapsed = this.now() - game.questionStartedAt
+    const due = this.livingIds(game).filter(
+      (id) => !game.answers.has(id) && (game.remainingMs.get(id) ?? 0) - elapsed <= 0
+    )
+    if (due.length > 0) {
+      const order = game.eliminated.size + 1
+      for (const userId of due) {
+        const player = game.players.get(userId)!
+        game.remainingMs.set(userId, 0)
+        game.eliminated.set(userId, { order, scoreAtElimination: player.score })
+      }
+      this.send(game.code, 'player:eliminated', { userIds: due, remaining: this.livingIds(game).length })
+    }
+    if (this.livingIds(game).length <= 1 || this.allLivingAnswered(game)) {
+      this.endQuestion(game.code)
+    } else {
+      this.armEliminationTimer(game)
+    }
   }
 
   endQuestion(code: string) {
@@ -502,6 +563,18 @@ export class GameManager extends EventEmitter {
       state.pendingValidation = [...game.answers.entries()]
         .filter(([, a]) => a.status === 'pending')
         .map(([uid, a]) => ({ userId: uid, pseudo: game.players.get(uid)!.pseudo, text: a.text }))
+    }
+    if (game.mode === 'survival') {
+      state.survivors = this.livingIds(game)
+      state.playerRemainingMs = Object.fromEntries(
+        [...game.players.keys()].map((id) => {
+          if (game.eliminated.has(id)) return [id, 0]
+          if (game.status === 'question' && !game.answers.has(id)) {
+            return [id, Math.max(0, (game.remainingMs.get(id) ?? 0) - (this.now() - game.questionStartedAt))]
+          }
+          return [id, game.remainingMs.get(id) ?? game.initialMs]
+        })
+      )
     }
     return state
   }

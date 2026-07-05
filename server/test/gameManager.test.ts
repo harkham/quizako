@@ -179,6 +179,117 @@ describe('mode survie — génération à la volée', () => {
   })
 })
 
+describe('mode survie — chrono par joueur', () => {
+  const genFixed = async (_theme: string | null, n: number) =>
+    Array.from({ length: n }, (_, i) => ({ text: `Q${i} ?`, answer: `R${i}`, accepted: [] }))
+
+  async function readySurvivalGame(initialMs = 60_000): Promise<{ code: string; m: GameManager }> {
+    const m = new GameManager(db, { generate: genFixed, now: () => clock.t })
+    const { code } = m.createGame(alice, 'x', 0, 'survival', initialMs)
+    await tick()
+    m.joinGame(bob, code)
+    return { code, m }
+  }
+
+  it('refuse de démarrer à moins de 2 joueurs', async () => {
+    const m = new GameManager(db, { generate: genFixed, now: () => clock.t })
+    const { code } = m.createGame(alice, 'x', 0, 'survival', 60_000)
+    await tick()
+    expect(() => m.startGame(alice.id, code)).toThrow(/2 joueurs/)
+  })
+
+  it('initialise le chrono de chaque joueur à initialMs au démarrage', async () => {
+    const { code, m } = await readySurvivalGame(60_000)
+    m.startGame(alice.id, code)
+    const state = m.getState(code, alice.id)
+    expect(state.survivors).toEqual(expect.arrayContaining([alice.id, bob.id]))
+    expect(state.playerRemainingMs).toEqual({ [alice.id]: 60_000, [bob.id]: 60_000 })
+  })
+
+  it('gèle le chrono du joueur qui répond, que la réponse soit juste ou fausse', async () => {
+    const { code, m } = await readySurvivalGame(60_000)
+    m.startGame(alice.id, code)
+    clock.t += 10_000
+    m.submitAnswer(alice.id, code, 'faux') // faux, mais fige quand même
+    let state = m.getState(code, alice.id)
+    expect(state.playerRemainingMs![alice.id]).toBe(50_000)
+    clock.t += 5_000 // le temps passe encore, mais alice a déjà répondu : son chrono ne bouge plus
+    state = m.getState(code, alice.id)
+    expect(state.playerRemainingMs![alice.id]).toBe(50_000)
+    expect(state.playerRemainingMs![bob.id]).toBe(45_000) // bob n'a pas répondu : son chrono continue de courir
+  })
+})
+
+describe('mode survie — élimination en cascade', () => {
+  const genFixed = async (_theme: string | null, n: number) =>
+    Array.from({ length: n }, (_, i) => ({ text: `Q${i} ?`, answer: `R${i}`, accepted: [] }))
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  async function readySurvivalGame(initialMs: number): Promise<{ code: string; m: GameManager }> {
+    const m = new GameManager(db, { generate: genFixed, now: () => Date.now() })
+    const { code } = m.createGame(alice, 'x', 0, 'survival', initialMs)
+    await vi.advanceTimersByTimeAsync(0) // laisse la promesse de génération se résoudre
+    m.joinGame(bob, code)
+    return { code, m }
+  }
+
+  // carol doit exister dans `users` (foreign_keys = ON sur game_players.user_id).
+  function addCarol(m: GameManager, code: string) {
+    const r = db.prepare("INSERT INTO users (pseudo, password_hash) VALUES ('carol', 'h')").run()
+    const carol = { id: Number(r.lastInsertRowid), pseudo: 'carol' }
+    m.joinGame(carol, code)
+    return carol
+  }
+
+  it('élimine automatiquement le joueur dont le chrono est épuisé, sans setInterval', async () => {
+    const { code, m } = await readySurvivalGame(30_000)
+    const evts: ManagerEvent[] = []
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    m.startGame(alice.id, code) // bob et alice : 30000ms chacun
+    m.submitAnswer(alice.id, code, 'R0') // alice répond tout de suite, gèle son chrono
+    await vi.advanceTimersByTimeAsync(30_000) // le chrono de bob (seul non-répondant) atteint zéro
+    const elim = evts.find((e) => e.event === 'player:eliminated')
+    expect(elim?.payload).toMatchObject({ userIds: [bob.id] })
+    expect(m.getState(code, alice.id).status).toBe('reveal') // plus qu'un vivant -> fin de question
+  })
+
+  it('rejette la soumission d’un joueur déjà éliminé alors que la question reste ouverte', async () => {
+    const { code, m } = await readySurvivalGame(30_000)
+    const carol = addCarol(m, code)
+    m.startGame(alice.id, code) // alice, bob, carol : 30000ms chacun
+    // tous répondent à Q0 avec des temps différents, ce qui gèle des chronos différents pour Q1
+    m.submitAnswer(alice.id, code, 'R0') // gèle alice à ~30000ms restants
+    await vi.advanceTimersByTimeAsync(1_000)
+    m.submitAnswer(bob.id, code, 'R0') // gèle bob à ~29000ms restants
+    await vi.advanceTimersByTimeAsync(24_000)
+    m.submitAnswer(carol.id, code, 'R0') // gèle carol à ~5000ms restants
+    m.next(alice.id, code) // Q1 : les trois repartent avec ces chronos figés (30000/29000/5000)
+    // en Q1, personne ne répond : carol (5000ms) doit s'épuiser bien avant bob et alice
+    await vi.advanceTimersByTimeAsync(5_000)
+    const state = m.getState(code, alice.id)
+    expect(state.survivors).not.toContain(carol.id)
+    expect(state.status).toBe('question') // alice et bob encore vivants et non-répondants -> question ouverte
+    expect(() => m.submitAnswer(carol.id, code, 'R1')).toThrow(/éliminé/)
+  })
+
+  it('classement final : dernier survivant 1er, ordre inverse d’élimination sinon', async () => {
+    const { code, m } = await readySurvivalGame(30_000)
+    addCarol(m, code)
+    m.startGame(alice.id, code)
+    m.submitAnswer(alice.id, code, 'R0') // alice répond, gèle son chrono ; bob et carol non
+    await vi.advanceTimersByTimeAsync(30_000) // bob et carol épuisent leur chrono ensemble -> alice seule vivante
+    const state = m.getState(code, alice.id)
+    expect(state.survivors).toEqual([alice.id])
+  })
+})
+
 describe('lobby', () => {
   it('les joueurs rejoignent par code, refus après démarrage pour un inconnu', async () => {
     const code = await readyGame()
