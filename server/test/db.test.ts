@@ -13,7 +13,15 @@ describe('openDb', () => {
       .all()
       .map((r) => (r as { name: string }).name)
       .sort()
-    expect(tables).toEqual(['answers', 'game_players', 'games', 'questions', 'sessions', 'users'])
+    expect(tables).toEqual([
+      'answers',
+      'game_players',
+      'games',
+      'player_achievements',
+      'questions',
+      'sessions',
+      'users',
+    ])
   })
 
   it('est idempotent (réouverture du même fichier)', () => {

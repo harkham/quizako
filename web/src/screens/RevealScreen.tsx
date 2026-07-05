@@ -75,11 +75,17 @@ export default function RevealScreen({ result, votes, myUserId, isHost, onVote, 
               transition={{ delay: 0.3 + i * 0.12 }}
               className="flex items-center gap-3 rounded-lg px-3 py-2 odd:bg-white/[0.03]"
             >
-              <span className="text-lg">{r.correct === null ? '⏳' : r.correct ? '✅' : '❌'}</span>
+              <span className="text-lg">{r.forfeited ? '🚪' : r.correct === null ? '⏳' : r.correct ? '✅' : '❌'}</span>
               <span className="font-medium">{r.pseudo}</span>
-              <span className="min-w-0 flex-1 truncate text-sm text-slate-400">
-                {r.text ? `« ${r.text} »` : '—'}
-              </span>
+              {r.forfeited ? (
+                <span className="min-w-0 flex-1 truncate text-sm font-semibold text-red-400">
+                  A quitté la fenêtre — question annulée
+                </span>
+              ) : (
+                <span className="min-w-0 flex-1 truncate text-sm text-slate-400">
+                  {r.text ? `« ${r.text} »` : '—'}
+                </span>
+              )}
               <span
                 className={`font-display text-sm font-bold ${r.points > 0 ? 'text-neon-cyan' : 'text-slate-500'}`}
               >

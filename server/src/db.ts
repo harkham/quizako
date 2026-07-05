@@ -52,6 +52,14 @@ CREATE TABLE IF NOT EXISTS answers (
   response_ms INTEGER NOT NULL,
   points INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS player_achievements (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  achievement_key TEXT NOT NULL,
+  game_id INTEGER REFERENCES games(id),
+  unlocked_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (user_id, achievement_key)
+);
 `
 
 export function openDb(path: string): DB {

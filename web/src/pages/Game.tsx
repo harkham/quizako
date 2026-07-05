@@ -9,6 +9,7 @@ import ReactionBar from '../components/ReactionBar'
 import ReactionOverlay from '../components/ReactionOverlay'
 import EliminationToast from '../components/EliminationToast'
 import ForfeitToast from '../components/ForfeitToast'
+import AchievementToast from '../components/AchievementToast'
 import GeneratingScreen from '../screens/GeneratingScreen'
 import FailedScreen from '../screens/FailedScreen'
 import LobbyScreen from '../screens/LobbyScreen'
@@ -388,6 +389,7 @@ export default function Game() {
       <ReactionOverlay />
       <EliminationToast players={state.players} />
       <ForfeitToast />
+      <AchievementToast />
       <ReactionBar onReact={(emoji) => socket.emit('reaction:send', { code, emoji })} />
     </div>
   )

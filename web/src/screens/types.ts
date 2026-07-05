@@ -30,7 +30,14 @@ export type VoteView = {
 export type QuestionResult = {
   index: number
   answer: string
-  results: { userId: number; pseudo: string; text: string; correct: boolean | null; points: number }[]
+  results: {
+    userId: number
+    pseudo: string
+    text: string
+    correct: boolean | null
+    points: number
+    forfeited: boolean
+  }[]
   ranking: { userId: number; pseudo: string; score: number; rank: number }[]
   fastest?: { userId: number; pseudo: string; responseMs: number }
   isLast: boolean

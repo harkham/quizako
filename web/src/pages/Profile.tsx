@@ -6,18 +6,30 @@ import PageTransition from '../components/PageTransition'
 import GlassCard from '../components/GlassCard'
 
 type HistoryGame = { code: string; theme: string; date: string; score: number; rank: number; playerCount: number }
+type AchievementDto = {
+  key: string
+  label: string
+  emoji: string
+  tier: 'bronze' | 'silver' | 'gold'
+  unlockedAt: string | null
+}
 
 const MEDALS: Record<number, string> = { 1: '🥇', 2: '🥈', 3: '🥉' }
+const TIER_TEXT: Record<AchievementDto['tier'], string> = { bronze: 'text-bronze', silver: 'text-silver', gold: 'text-gold' }
 
 export default function Profile() {
   const { user } = useAuth()
   const [games, setGames] = useState<HistoryGame[] | null>(null)
   const [error, setError] = useState('')
+  const [achievements, setAchievements] = useState<AchievementDto[] | null>(null)
 
   useEffect(() => {
     api<{ games: HistoryGame[] }>('/api/history')
       .then((r) => setGames(r.games))
       .catch((err) => setError(err instanceof Error ? err.message : 'Erreur.'))
+    api<{ achievements: AchievementDto[] }>('/api/achievements')
+      .then((r) => setAchievements(r.achievements))
+      .catch(() => {})
   }, [])
 
   if (error) return <p className="mt-16 text-center text-rose-400">{error}</p>
@@ -53,6 +65,27 @@ export default function Profile() {
           </motion.div>
         ))}
       </div>
+
+      {achievements && (
+        <GlassCard className="mb-6">
+          <h2 className="mb-3 text-xs tracking-widest text-slate-500 uppercase">Hauts faits</h2>
+          <div className="grid grid-cols-3 gap-3">
+            {achievements.map((a) => (
+              <div
+                key={a.key}
+                className={`flex flex-col items-center gap-1 rounded-lg border px-3 py-3 text-center ${
+                  a.unlockedAt ? 'border-white/10 bg-white/[0.03]' : 'border-white/5 bg-white/[0.01] opacity-40 grayscale'
+                }`}
+              >
+                <span className="text-3xl">{a.emoji}</span>
+                <span className={`text-xs font-medium ${a.unlockedAt ? TIER_TEXT[a.tier] : 'text-slate-500'}`}>
+                  {a.label}
+                </span>
+              </div>
+            ))}
+          </div>
+        </GlassCard>
+      )}
 
       {games.length === 0 ? (
         <GlassCard className="py-10 text-center text-slate-400">

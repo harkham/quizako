@@ -3,6 +3,7 @@ import { randomInt } from 'node:crypto'
 import type { DB } from './db.js'
 import { isMatch } from './matching.js'
 import { BASE_POINTS, computePoints } from './scoring.js'
+import { checkNewlyUnlocked } from './achievements.js'
 import type { Award, AwardsPlayerData, ExcludeHistory, GeneratedQuestion } from './generation.js'
 import { normalizeText } from './generation.js'
 
@@ -74,6 +75,7 @@ type LiveGame = {
   currentIndex: number
   questionStartedAt: number
   answers: Map<number, LiveAnswer>
+  forfeited: Set<number>
   error?: string
   timer?: ReturnType<typeof setTimeout>
   remainingMs: Map<number, number>
@@ -81,6 +83,7 @@ type LiveGame = {
   pendingBatch?: Promise<void>
   awardsPromise?: Promise<{ userId: number; pseudo: string; title: string; reason: string }[]>
   activeVotes: Map<number, ActiveVote>
+  achievementState: Map<number, { totalCorrect: number; currentStreak: number; unlocked: Set<string> }>
 }
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -154,8 +157,51 @@ export class GameManager extends EventEmitter {
       .run(game.id, user.id)
     if (!game.players.has(user.id)) {
       game.players.set(user.id, { userId: user.id, pseudo: user.pseudo, score: 0, connected: true })
+      const totalCorrect = (
+        this.db
+          .prepare(
+            `SELECT COUNT(*) AS c FROM answers WHERE user_id = ? AND status IN ('auto_validated', 'vote_validated')`
+          )
+          .get(user.id) as { c: number }
+      ).c
+      const unlockedRows = this.db
+        .prepare('SELECT achievement_key FROM player_achievements WHERE user_id = ?')
+        .all(user.id) as { achievement_key: string }[]
+      game.achievementState.set(user.id, {
+        totalCorrect,
+        currentStreak: 0,
+        unlocked: new Set(unlockedRows.map((r) => r.achievement_key)),
+      })
     }
     this.send(game.code, 'lobby:update', { players: [...game.players.values()] })
+  }
+
+  // Compteurs de série/total cumulés par joueur (carrière, cf. player_achievements) : mis à jour
+  // ici plutôt que dans finalizeQuestion/resolveVote directement, car une réponse ambiguë n'est
+  // tranchée correct/incorrect qu'à la résolution du vote (voir resolveVote).
+  private applyAchievementResult(game: LiveGame, userId: number, correct: boolean) {
+    const state = game.achievementState.get(userId)
+    const player = game.players.get(userId)
+    if (!state || !player) return
+    state.currentStreak = correct ? state.currentStreak + 1 : 0
+    if (correct) state.totalCorrect += 1
+    const unlocked = checkNewlyUnlocked(state, state.unlocked)
+    if (unlocked.length === 0) return
+    const insert = this.db.prepare(
+      'INSERT INTO player_achievements (user_id, achievement_key, game_id) VALUES (?, ?, ?)'
+    )
+    for (const a of unlocked) {
+      state.unlocked.add(a.key)
+      insert.run(userId, a.key, game.id)
+      this.send(game.code, 'achievement:unlocked', {
+        userId,
+        pseudo: player.pseudo,
+        key: a.key,
+        label: a.label,
+        emoji: a.emoji,
+        tier: a.tier,
+      })
+    }
   }
 
   createGame(
@@ -202,9 +248,11 @@ export class GameManager extends EventEmitter {
       currentIndex: -1,
       questionStartedAt: 0,
       answers: new Map(),
+      forfeited: new Set(),
       remainingMs: new Map(),
       eliminated: new Map(),
       activeVotes: new Map(),
+      achievementState: new Map(),
     }
     this.games.set(code, game)
     this.addPlayer(game, user)
@@ -351,6 +399,7 @@ export class GameManager extends EventEmitter {
     game.currentIndex = idx
     game.status = 'question'
     game.answers = new Map()
+    game.forfeited = new Set()
     game.questionStartedAt = this.now()
     const q = game.questions[idx]
     this.send(game.code, 'question:start', {
@@ -443,11 +492,13 @@ export class GameManager extends EventEmitter {
     if (game.answers.has(userId)) return
     if (game.mode === 'survival') {
       if (game.eliminated.has(userId)) return
+      game.forfeited.add(userId)
       this.send(code, 'player:forfeited', { userId, pseudo: player.pseudo, penalty: 'eliminated' })
       this.eliminatePlayers(game, [userId])
       if (this.livingIds(game).length <= 1 || this.allLivingAnswered(game)) this.endQuestion(code)
       else this.armEliminationTimer(game)
     } else {
+      game.forfeited.add(userId)
       this.send(code, 'player:forfeited', { userId, pseudo: player.pseudo, penalty: 'zero_points' })
       this.submitAnswer(userId, code, '')
     }
@@ -470,7 +521,14 @@ export class GameManager extends EventEmitter {
     const insert = this.db.prepare(
       'INSERT INTO answers (question_id, user_id, text, status, response_ms, points) VALUES (?, ?, ?, ?, ?, ?)'
     )
-    const results: { userId: number; pseudo: string; text: string; correct: boolean | null; points: number }[] = []
+    const results: {
+      userId: number
+      pseudo: string
+      text: string
+      correct: boolean | null
+      points: number
+      forfeited: boolean
+    }[] = []
     let fastest: { userId: number; pseudo: string; responseMs: number } | undefined
     const toVote: { userId: number; pseudo: string; text: string }[] = []
     const correctOrder = [...game.answers.entries()]
@@ -484,13 +542,29 @@ export class GameManager extends EventEmitter {
         a.points = correct ? computePoints(correctOrder.indexOf(userId) + 1, correctOrder.length) : 0
         p.score += a.points
         insert.run(q.id, userId, a.text, a.status, a.responseMs, a.points)
-        results.push({ userId, pseudo: p.pseudo, text: a.text, correct, points: a.points })
+        results.push({
+          userId,
+          pseudo: p.pseudo,
+          text: a.text,
+          correct,
+          points: a.points,
+          forfeited: game.forfeited.has(userId),
+        })
         if (a.status === 'pending') toVote.push({ userId, pseudo: p.pseudo, text: a.text })
+        if (correct !== null) this.applyAchievementResult(game, userId, correct)
         if (correct && (fastest === undefined || a.responseMs < fastest.responseMs)) {
           fastest = { userId, pseudo: p.pseudo, responseMs: a.responseMs }
         }
       } else {
-        results.push({ userId, pseudo: p.pseudo, text: '', correct: false, points: 0 })
+        results.push({
+          userId,
+          pseudo: p.pseudo,
+          text: '',
+          correct: false,
+          points: 0,
+          forfeited: game.forfeited.has(userId),
+        })
+        this.applyAchievementResult(game, userId, false)
       }
     }
     game.status = 'reveal'
@@ -562,6 +636,7 @@ export class GameManager extends EventEmitter {
       .run(accepted ? 'vote_validated' : 'rejected', points, current.questionId, authorUserId)
     const player = game.players.get(authorUserId)
     if (player) player.score += points
+    this.applyAchievementResult(game, authorUserId, accepted)
     this.send(game.code, 'vote:result', {
       authorUserId,
       pseudo: current.pseudo,

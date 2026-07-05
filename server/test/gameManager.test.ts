@@ -674,6 +674,74 @@ describe('vote sur réponse ambiguë', () => {
   })
 })
 
+describe('hauts faits', () => {
+  it('émet "first_correct" dès la première bonne réponse', async () => {
+    const code = await readyGame()
+    manager.startGame(alice.id, code)
+    manager.submitAnswer(alice.id, code, 'Paris')
+    manager.submitAnswer(bob.id, code, 'Lyon')
+    const unlocked = events.filter((e) => e.event === 'achievement:unlocked').map((e) => e.payload)
+    expect(unlocked).toContainEqual(expect.objectContaining({ userId: alice.id, key: 'first_correct' }))
+    expect(unlocked.some((p: any) => p.userId === bob.id)).toBe(false)
+  })
+
+  it('émet "streak_3" après 3 bonnes réponses d’affilée, une seule fois', async () => {
+    const qs = [
+      { text: 'Q0', answer: 'A0', accepted: [] },
+      { text: 'Q1', answer: 'A1', accepted: [] },
+      { text: 'Q2', answer: 'A2', accepted: [] },
+    ]
+    const m = new GameManager(db, { generate: async () => qs, now: () => clock.t })
+    const evts: ManagerEvent[] = []
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    const { code } = m.createGame(alice, 'x', 3)
+    await tick()
+    m.joinGame(bob, code)
+    m.startGame(alice.id, code)
+    for (let i = 0; i < 3; i++) {
+      m.submitAnswer(alice.id, code, `A${i}`)
+      m.submitAnswer(bob.id, code, `A${i}`)
+      if (i < 2) m.next(alice.id, code)
+    }
+    const unlocked = evts.filter((e) => e.event === 'achievement:unlocked').map((e) => e.payload as any)
+    const streakEvents = unlocked.filter((p) => p.key === 'streak_3' && p.userId === alice.id)
+    expect(streakEvents).toHaveLength(1)
+  })
+
+  it('une réponse validée par vote compte pour le streak', async () => {
+    const code = await readyGame()
+    manager.startGame(alice.id, code)
+    manager.submitAnswer(alice.id, code, 'pariss') // ambigu, en attente de vote
+    manager.submitAnswer(bob.id, code, 'Paris')
+    manager.castVote(bob.id, code, alice.id, true) // seul votant -> résolution immédiate
+    const unlocked = events.filter((e) => e.event === 'achievement:unlocked').map((e) => e.payload as any)
+    expect(unlocked).toContainEqual(expect.objectContaining({ userId: alice.id, key: 'first_correct' }))
+  })
+
+  it('ne re-débloque pas un haut fait déjà obtenu dans une partie précédente', async () => {
+    const code1 = await readyGame()
+    manager.startGame(alice.id, code1)
+    manager.submitAnswer(alice.id, code1, 'Paris')
+    manager.submitAnswer(bob.id, code1, '')
+    manager.next(alice.id, code1)
+    manager.submitAnswer(alice.id, code1, 'Hugo')
+    manager.submitAnswer(bob.id, code1, '')
+    manager.next(alice.id, code1)
+
+    const eventsBeforeGame2 = events.length
+    const code2 = await readyGame()
+    manager.startGame(alice.id, code2)
+    manager.submitAnswer(alice.id, code2, 'Paris')
+    manager.submitAnswer(bob.id, code2, '')
+    const unlockedInGame2 = events
+      .slice(eventsBeforeGame2)
+      .filter((e) => e.event === 'achievement:unlocked')
+      .map((e) => e.payload as any)
+      .filter((p) => p.userId === alice.id && p.key === 'first_correct')
+    expect(unlockedInGame2).toHaveLength(0) // déjà débloqué dans code1
+  })
+})
+
 describe('anti-triche — sortie de fenêtre', () => {
   it('mode normal : forfait = 0 point, bloque toute réponse ultérieure', async () => {
     const code = await readyGame()
