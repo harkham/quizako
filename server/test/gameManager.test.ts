@@ -1162,6 +1162,43 @@ describe('fin de partie', () => {
     expect(q1Bob).toMatchObject({ pseudo: 'bob', text: '', correct: false, points: 0 })
     expect(finished.review[1]).toMatchObject({ index: 1, text: 'Auteur des Misérables ?', answer: 'Victor Hugo' })
   })
+
+  const winStreakOf = (userId: number) =>
+    (db.prepare('SELECT win_streak AS s FROM users WHERE id = ?').get(userId) as { s: number }).s
+
+  async function playGame(code: string, winner: { id: number }, loser: { id: number }) {
+    manager.startGame(alice.id, code)
+    manager.submitAnswer(winner.id, code, 'Paris')
+    manager.submitAnswer(loser.id, code, '')
+    manager.next(alice.id, code)
+    manager.submitAnswer(winner.id, code, 'Hugo')
+    manager.submitAnswer(loser.id, code, '')
+    manager.next(alice.id, code)
+  }
+
+  it('incrémente la série de victoires du vainqueur et la remet à zéro pour le perdant', async () => {
+    await playGame(await readyGame(), alice, bob)
+    expect(winStreakOf(alice.id)).toBe(1)
+    expect(winStreakOf(bob.id)).toBe(0)
+
+    await playGame(await readyGame(), alice, bob)
+    expect(winStreakOf(alice.id)).toBe(2)
+
+    await playGame(await readyGame(), bob, alice)
+    expect(winStreakOf(alice.id)).toBe(0)
+    expect(winStreakOf(bob.id)).toBe(1)
+  })
+
+  it('ne modifie pas la série de victoires pour une partie jouée en solo', async () => {
+    const { code } = manager.createGame(alice, 'la France', 2)
+    await tick()
+    manager.startGame(alice.id, code)
+    manager.submitAnswer(alice.id, code, 'Paris')
+    manager.next(alice.id, code)
+    manager.submitAnswer(alice.id, code, 'Hugo')
+    manager.next(alice.id, code)
+    expect(winStreakOf(alice.id)).toBe(0)
+  })
 })
 
 describe('awards de fin de partie', () => {

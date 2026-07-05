@@ -6,6 +6,7 @@ import PageTransition from '../components/PageTransition'
 import GlassCard from '../components/GlassCard'
 import Avatar from '../components/Avatar'
 import AvatarPicker from '../components/AvatarPicker'
+import WinStreak from '../components/WinStreak'
 
 type HistoryGame = { code: string; theme: string; date: string; score: number; rank: number }
 type AchievementDto = {
@@ -44,8 +45,9 @@ export default function Profile() {
     <PageTransition>
       <div className="mb-6 flex flex-col items-center gap-3">
         <Avatar seed={user?.avatar ?? ''} size={72} />
-        <h1 className="text-center font-display text-2xl font-bold tracking-widest uppercase">
+        <h1 className="flex items-center gap-2 text-center font-display text-2xl font-bold tracking-widest uppercase">
           {user?.pseudo}
+          <WinStreak streak={user?.winStreak ?? 0} />
         </h1>
       </div>
 

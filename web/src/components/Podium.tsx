@@ -3,8 +3,16 @@ import { motion } from 'motion/react'
 import confetti from 'canvas-confetti'
 import AnimatedNumber from './AnimatedNumber'
 import Avatar from './Avatar'
+import WinStreak from './WinStreak'
 
-export type RankingEntry = { userId: number; pseudo: string; avatar: string; score: number; rank: number }
+export type RankingEntry = {
+  userId: number
+  pseudo: string
+  avatar: string
+  score: number
+  rank: number
+  winStreak: number
+}
 
 const STEP = {
   1: { height: 'h-44', delay: 1.1, color: 'text-gold', glow: 'shadow-glow-gold border-gold/40', medal: '🥇' },
@@ -59,6 +67,7 @@ export default function Podium({ ranking }: { ranking: RankingEntry[] }) {
                     >
                       <Avatar seed={entry.avatar} size={20} />
                       {entry.pseudo}
+                      <WinStreak streak={entry.winStreak} />
                     </span>
                   ))}
                 </div>
@@ -95,6 +104,7 @@ export default function Podium({ ranking }: { ranking: RankingEntry[] }) {
               <span className="font-display w-6 text-slate-400">{p.rank}</span>
               <Avatar seed={p.avatar} size={20} />
               <span className="flex-1">{p.pseudo}</span>
+              <WinStreak streak={p.winStreak} />
               <span className="font-display text-slate-300">{p.score.toLocaleString('fr-FR')} pts</span>
             </motion.div>
           ))}

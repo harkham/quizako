@@ -13,7 +13,7 @@ export default function CircularTimer({ remainingMs, totalMs, size = 'lg' }: Pro
 
   return (
     <div className={`relative ${dim} ${critical ? 'animate-timer-pulse' : ''}`}>
-      <svg viewBox="0 0 120 120" className="h-full w-full -rotate-90">
+      <svg viewBox="0 0 120 120" className="h-full w-full -rotate-90 overflow-visible">
         <circle cx="60" cy="60" r={R} fill="none" stroke="rgb(255 255 255 / 0.08)" strokeWidth={strokeWidth} />
         <circle
           cx="60"

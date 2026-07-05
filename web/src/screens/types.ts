@@ -1,4 +1,11 @@
-export type Player = { userId: number; pseudo: string; avatar: string; score: number; connected: boolean }
+export type Player = {
+  userId: number
+  pseudo: string
+  avatar: string
+  score: number
+  connected: boolean
+  winStreak: number
+}
 
 export type JokerId = 'first_letter' | 'extra_time'
 
@@ -44,14 +51,14 @@ export type QuestionResult = {
     forfeited: boolean
     responseMs: number | null
   }[]
-  ranking: { userId: number; pseudo: string; avatar: string; score: number; rank: number }[]
+  ranking: { userId: number; pseudo: string; avatar: string; score: number; rank: number; winStreak: number }[]
   fastest?: { userId: number; pseudo: string; avatar: string; responseMs: number }
   isLast: boolean
   provisionalRanking: boolean
   votes: VoteView[]
 }
 
-export type Ranking = { userId: number; pseudo: string; avatar: string; score: number; rank: number }[]
+export type Ranking = { userId: number; pseudo: string; avatar: string; score: number; rank: number; winStreak: number }[]
 
 export type Award = { userId: number; pseudo: string; avatar: string; title: string; reason: string }
 

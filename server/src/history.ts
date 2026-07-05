@@ -25,7 +25,7 @@ export function registerHistoryRoutes(app: FastifyInstance, db: DB) {
       playerCount: number
     }[]
     const opponentsStmt = db.prepare(
-      `SELECT u.pseudo, COALESCE(u.avatar, u.pseudo) AS avatar
+      `SELECT u.pseudo, COALESCE(u.avatar, u.pseudo) AS avatar, u.win_streak AS winStreak
        FROM game_players gp JOIN users u ON u.id = gp.user_id
        WHERE gp.game_id = ? AND gp.user_id != ?
        ORDER BY gp.rank`
@@ -51,11 +51,11 @@ export function registerHistoryRoutes(app: FastifyInstance, db: DB) {
 
     const ranking = db
       .prepare(
-        `SELECT gp.user_id AS userId, u.pseudo, COALESCE(u.avatar, u.pseudo) AS avatar, gp.score, gp.rank
+        `SELECT gp.user_id AS userId, u.pseudo, COALESCE(u.avatar, u.pseudo) AS avatar, gp.score, gp.rank, u.win_streak AS winStreak
          FROM game_players gp JOIN users u ON u.id = gp.user_id
          WHERE gp.game_id = ? ORDER BY gp.rank`
       )
-      .all(game.id) as { userId: number; pseudo: string; avatar: string; score: number; rank: number }[]
+      .all(game.id) as { userId: number; pseudo: string; avatar: string; score: number; rank: number; winStreak: number }[]
 
     const rows = db
       .prepare(
@@ -100,7 +100,7 @@ export function registerHistoryRoutes(app: FastifyInstance, db: DB) {
   app.get('/api/leaderboard', async (_req, reply) => {
     const players = db
       .prepare(
-        `SELECT u.pseudo, COALESCE(u.avatar, u.pseudo) AS avatar,
+        `SELECT u.pseudo, COALESCE(u.avatar, u.pseudo) AS avatar, u.win_streak AS winStreak,
                 SUM(gp.score) AS totalScore,
                 COUNT(*) AS gamesPlayed,
                 SUM(
@@ -115,7 +115,7 @@ export function registerHistoryRoutes(app: FastifyInstance, db: DB) {
          GROUP BY gp.user_id
          ORDER BY wins DESC, totalScore DESC`
       )
-      .all() as { pseudo: string; avatar: string; totalScore: number; gamesPlayed: number; wins: number }[]
+      .all() as { pseudo: string; avatar: string; winStreak: number; totalScore: number; gamesPlayed: number; wins: number }[]
     return reply.send({
       players: players.map((p) => ({ ...p, winRate: Math.round((p.wins / p.gamesPlayed) * 100) })),
     })

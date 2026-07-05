@@ -4,8 +4,17 @@ import { api } from '../api'
 import PageTransition from '../components/PageTransition'
 import GlassCard from '../components/GlassCard'
 import Avatar from '../components/Avatar'
+import WinStreak from '../components/WinStreak'
 
-type Row = { pseudo: string; avatar: string; totalScore: number; gamesPlayed: number; wins: number; winRate: number }
+type Row = {
+  pseudo: string
+  avatar: string
+  winStreak: number
+  totalScore: number
+  gamesPlayed: number
+  wins: number
+  winRate: number
+}
 
 const RANK_STYLE: Record<number, string> = {
   0: 'text-gold',
@@ -61,6 +70,7 @@ export default function Leaderboard() {
               <span className="flex min-w-0 items-center gap-2 truncate font-medium">
                 <Avatar seed={p.avatar} size={22} />
                 <span className="truncate">{p.pseudo}</span>
+                <WinStreak streak={p.winStreak} />
               </span>
               <span className="font-display text-right font-bold text-neon-cyan">
                 {p.totalScore.toLocaleString('fr-FR')}

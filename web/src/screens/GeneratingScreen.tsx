@@ -26,6 +26,7 @@ export default function GeneratingScreen({ theme, numQuestions, players, hostUse
             key={p.userId}
             pseudo={p.pseudo}
             avatar={p.avatar}
+            winStreak={p.winStreak}
             isHost={p.userId === hostUserId}
             connected={p.connected}
           />

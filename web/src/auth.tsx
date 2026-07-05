@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { api } from './api'
 import { connectSocket, disconnectSocket } from './socket'
 
-type User = { id: number; pseudo: string; avatar: string }
+type User = { id: number; pseudo: string; avatar: string; winStreak: number }
 type AuthCtx = {
   user: User | null
   loading: boolean

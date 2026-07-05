@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from './auth'
 import Background from './components/Background'
 import Logo from './components/Logo'
 import Avatar from './components/Avatar'
+import WinStreak from './components/WinStreak'
 import Login from './pages/Login'
 import Register from './pages/Register'
 import Home from './pages/Home'
@@ -44,6 +45,7 @@ function Layout({ children }: { children: ReactNode }) {
           <span className="hidden items-center gap-1.5 text-sm text-slate-400 sm:flex">
             <Avatar seed={user.avatar} size={22} />
             {user.pseudo}
+            <WinStreak streak={user.winStreak} />
           </span>
         )}
         <button

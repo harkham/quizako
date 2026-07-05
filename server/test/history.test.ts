@@ -53,12 +53,12 @@ describe('GET /api/history', () => {
     const res = await app.inject({ method: 'GET', url: '/api/history', headers: { cookie } })
     expect(res.statusCode).toBe(200)
     const { games } = res.json() as {
-      games: { code: string; score: number; rank: number; opponents: { pseudo: string; avatar: string }[] }[]
+      games: { code: string; score: number; rank: number; opponents: { pseudo: string; avatar: string; winStreak: number }[] }[]
     }
     expect(games).toHaveLength(3)
     expect(games.map((g) => g.code).sort()).toEqual(['AAAA', 'BBBB', 'EEEE'])
     const aaaa = games.find((g) => g.code === 'AAAA')
-    expect(aaaa?.opponents).toEqual([{ pseudo: 'bob', avatar: 'bob' }])
+    expect(aaaa?.opponents).toEqual([{ pseudo: 'bob', avatar: 'bob', winStreak: 0 }])
   })
 })
 

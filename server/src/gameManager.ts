@@ -11,7 +11,14 @@ import { normalizeText } from './generation.js'
 export type ManagerEvent = { code: string; event: string; payload: unknown; toUserId?: number }
 export type GameMode = 'normal' | 'survival'
 export type GameStatus = 'generating' | 'lobby' | 'question' | 'reveal' | 'finished' | 'failed'
-export type PlayerView = { userId: number; pseudo: string; avatar: string; score: number; connected: boolean }
+export type PlayerView = {
+  userId: number
+  pseudo: string
+  avatar: string
+  score: number
+  connected: boolean
+  winStreak: number
+}
 export type VoteView = {
   authorUserId: number
   pseudo: string
@@ -165,12 +172,16 @@ export class GameManager extends EventEmitter {
       .prepare('INSERT OR IGNORE INTO game_players (game_id, user_id) VALUES (?, ?)')
       .run(game.id, user.id)
     if (!game.players.has(user.id)) {
+      const streakRow = this.db.prepare('SELECT win_streak AS winStreak FROM users WHERE id = ?').get(user.id) as
+        | { winStreak: number }
+        | undefined
       game.players.set(user.id, {
         userId: user.id,
         pseudo: user.pseudo,
         avatar: user.avatar ?? user.pseudo,
         score: 0,
         connected: true,
+        winStreak: streakRow?.winStreak ?? 0,
       })
       const totalCorrect = (
         this.db
@@ -840,9 +851,17 @@ export class GameManager extends EventEmitter {
     const ranking = this.ranking(game)
     const review = this.reviewOf(game)
     const upd = this.db.prepare('UPDATE game_players SET score = ?, rank = ? WHERE game_id = ? AND user_id = ?')
+    // Série de victoires consécutives : +1 pour le(s) gagnant(s) (y compris ex-aequo),
+    // remise à 0 pour les autres. Une partie solo (aucun adversaire) ne modifie rien.
+    const updStreak = this.db.prepare('UPDATE users SET win_streak = ? WHERE id = ?')
+    const soloGame = game.players.size === 1
     for (const r of ranking) {
       upd.run(r.score, r.rank, game.id, r.userId)
       if (r.rank === 1) this.applyWinAchievement(game, r.userId)
+      if (!soloGame) {
+        r.winStreak = r.rank === 1 ? r.winStreak + 1 : 0
+        updStreak.run(r.winStreak, r.userId)
+      }
     }
     this.updateDbStatus(game, 'finished')
     this.send(game.code, 'game:finished', { ranking, review })
@@ -926,6 +945,7 @@ export class GameManager extends EventEmitter {
         avatar: p.avatar,
         score: p.score,
         rank: players.filter((x) => x.score > p.score).length + 1,
+        winStreak: p.winStreak,
       }))
   }
 
@@ -947,6 +967,7 @@ export class GameManager extends EventEmitter {
         avatar: p.avatar,
         score: p.score,
         rank: players.filter((x) => better(x.userId, p.userId)).length + 1,
+        winStreak: p.winStreak,
       }))
       .sort((a, b) => a.rank - b.rank)
   }

@@ -4,8 +4,9 @@ import { api } from '../api'
 import PageTransition from '../components/PageTransition'
 import GlassCard from '../components/GlassCard'
 import Avatar from '../components/Avatar'
+import WinStreak from '../components/WinStreak'
 
-type Opponent = { pseudo: string; avatar: string }
+type Opponent = { pseudo: string; avatar: string; winStreak: number }
 type HistoryGame = {
   code: string
   theme: string
@@ -149,8 +150,9 @@ export default function History() {
                     <span className="text-slate-600">solo</span>
                   ) : (
                     g.opponents.map((o) => (
-                      <span key={o.pseudo} title={o.pseudo}>
+                      <span key={o.pseudo} title={o.pseudo} className="inline-flex items-center gap-0.5">
                         <Avatar seed={o.avatar} size={20} />
+                        <WinStreak streak={o.winStreak} />
                       </span>
                     ))
                   )}

@@ -4,6 +4,7 @@ import GlassCard from '../components/GlassCard'
 import NeonButton from '../components/NeonButton'
 import AnimatedNumber from '../components/AnimatedNumber'
 import Avatar from '../components/Avatar'
+import WinStreak from '../components/WinStreak'
 import type { QuestionResult, VoteView } from './types'
 
 type Props = {
@@ -182,6 +183,7 @@ export default function RevealScreen({ result, votes, myUserId, isHost, onVote, 
               </span>
               <Avatar seed={r.avatar} size={20} />
               <span className="flex-1 font-medium">{r.pseudo}</span>
+              <WinStreak streak={finalEntry.winStreak} />
               <span className="font-display font-bold text-slate-200">
                 <AnimatedNumber from={prevScore} value={finalEntry.score} /> pts
               </span>
