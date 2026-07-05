@@ -345,6 +345,31 @@ describe('mode survie — score et classement final', () => {
       vi.useRealTimers()
     }
   })
+
+  it('trie le tableau de classement par rang, indépendamment de l’ordre d’arrivée des joueurs', async () => {
+    vi.useFakeTimers()
+    try {
+      const m = new GameManager(db, { generate: genFixed, now: () => Date.now() })
+      const evts: ManagerEvent[] = []
+      m.on('event', (e: ManagerEvent) => evts.push(e))
+      // alice (hôte) rejoint en premier, mais ne doit PAS gagner : ce test vérifie que le
+      // tableau est trié par rang, pas par ordre d'arrivée dans la partie.
+      const { code } = m.createGame(alice, 'x', 0, 'survival', 30_000)
+      await vi.advanceTimersByTimeAsync(0)
+      m.joinGame(bob, code)
+      m.startGame(alice.id, code) // alice et bob : 30000ms chacun
+      m.submitAnswer(bob.id, code, 'R0') // bob répond, gèle son chrono -> bob survivra
+      await vi.advanceTimersByTimeAsync(30_000) // alice n'a pas répondu -> éliminée, bob seul vivant
+      m.next(alice.id, code) // seul l'hôte peut faire avancer la partie, même éliminé
+      const finished = [...evts].reverse().find((e) => e.event === 'game:finished')!.payload as {
+        ranking: { userId: number; rank: number }[]
+      }
+      expect(finished.ranking.map((r) => r.rank)).toEqual([1, 2])
+      expect(finished.ranking[0]).toMatchObject({ userId: bob.id, rank: 1 })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('lobby', () => {

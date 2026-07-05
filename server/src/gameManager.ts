@@ -554,12 +554,14 @@ export class GameManager extends EventEmitter {
       const [ob, sb] = key(b)
       return oa > ob || (oa === ob && sa > sb)
     }
-    return players.map((p) => ({
-      userId: p.userId,
-      pseudo: p.pseudo,
-      score: p.score,
-      rank: players.filter((x) => better(x.userId, p.userId)).length + 1,
-    }))
+    return players
+      .map((p) => ({
+        userId: p.userId,
+        pseudo: p.pseudo,
+        score: p.score,
+        rank: players.filter((x) => better(x.userId, p.userId)).length + 1,
+      }))
+      .sort((a, b) => a.rank - b.rank)
   }
 
   setConnected(userId: number, code: string, connected: boolean) {
