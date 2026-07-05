@@ -80,11 +80,11 @@ describe('sockets', () => {
     expect(podium.ranking[0].pseudo).toBe('alice')
   })
 
-  it('game:create accepte mode et initialMs pour une partie survie', async () => {
+  it('game:create accepte mode et lives pour une partie survie', async () => {
     const host = await connectAs('alice')
     const player = await connectAs('bob')
 
-    const created = await emitAck(host, 'game:create', { theme: 'x', mode: 'survival', initialMs: 60_000 })
+    const created = await emitAck(host, 'game:create', { theme: 'x', mode: 'survival', lives: 3 })
     expect(created.ok).toBe(true)
     const code = created.code as string
 

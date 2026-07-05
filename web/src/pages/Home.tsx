@@ -49,7 +49,7 @@ export default function Home() {
   const [mode, setMode] = useState<'normal' | 'survival'>('normal')
   const [theme, setTheme] = useState('')
   const [numQuestions, setNumQuestions] = useState(10)
-  const [initialSec, setInitialSec] = useState(60)
+  const [lives, setLives] = useState(3)
   const [bonusesEnabled, setBonusesEnabled] = useState(true)
   const [firstLetterUses, setFirstLetterUses] = useState(3)
   const [extraTimeUses, setExtraTimeUses] = useState(2)
@@ -72,7 +72,7 @@ export default function Home() {
       const res = await emitAck<{ ok: boolean; code: string }>(
         'game:create',
         mode === 'survival'
-          ? { theme, mode: 'survival', initialMs: initialSec * 1000, jokers }
+          ? { theme, mode: 'survival', lives, jokers }
           : { theme, numQuestions, jokers }
       )
       navigate(`/game/${res.code}`)
@@ -168,20 +168,20 @@ export default function Home() {
               </label>
             ) : (
               <div className="flex flex-col gap-2">
-                <p className="text-sm text-slate-300">Chrono initial :</p>
+                <p className="text-sm text-slate-300">Vies par joueur :</p>
                 <div className="flex gap-2">
-                  {[30, 60, 120, 180].map((sec) => (
+                  {[1, 2, 3, 4, 5].map((n) => (
                     <button
-                      key={sec}
+                      key={n}
                       type="button"
-                      onClick={() => setInitialSec(sec)}
+                      onClick={() => setLives(n)}
                       className={`flex-1 rounded-lg border py-1.5 text-sm font-medium transition-colors ${
-                        initialSec === sec
+                        lives === n
                           ? 'border-neon-cyan/50 bg-neon-cyan/10 text-neon-cyan'
                           : 'border-white/10 text-slate-400 hover:text-slate-200'
                       }`}
                     >
-                      {sec}s
+                      {n} ❤️
                     </button>
                   ))}
                 </div>

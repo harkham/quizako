@@ -4,6 +4,7 @@ import GlassCard from '../components/GlassCard'
 import NeonButton from '../components/NeonButton'
 import AnimatedNumber from '../components/AnimatedNumber'
 import Avatar from '../components/Avatar'
+import Hearts from '../components/Hearts'
 import WinStreak from '../components/WinStreak'
 import type { QuestionResult, VoteView } from './types'
 
@@ -12,13 +13,15 @@ type Props = {
   votes: VoteView[]
   myUserId: number
   isHost: boolean
+  playerLives?: Record<number, number>
+  livesTotal?: number
   onVote: (authorUserId: number, accept: boolean) => void
   onNext: () => void
 }
 
 const MEDALS = ['text-gold', 'text-silver', 'text-bronze']
 
-export default function RevealScreen({ result, votes, myUserId, isHost, onVote, onNext }: Props) {
+export default function RevealScreen({ result, votes, myUserId, isHost, playerLives, livesTotal, onVote, onNext }: Props) {
   const pointsByUser = useMemo(
     () => new Map(result.results.map((r) => [r.userId, r.points])),
     [result]
@@ -183,6 +186,7 @@ export default function RevealScreen({ result, votes, myUserId, isHost, onVote, 
               </span>
               <Avatar seed={r.avatar} size={20} />
               <span className="flex-1 font-medium">{r.pseudo}</span>
+              {livesTotal !== undefined && <Hearts lives={playerLives?.[r.userId] ?? 0} total={livesTotal} />}
               <WinStreak streak={finalEntry.winStreak} />
               <span className="font-display font-bold text-slate-200">
                 <AnimatedNumber from={prevScore} value={finalEntry.score} /> pts

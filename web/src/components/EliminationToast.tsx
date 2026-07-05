@@ -45,7 +45,7 @@ export default function EliminationToast({ players }: { players: Player[] }) {
             transition={{ duration: 0.3 }}
             className="flex items-center gap-1.5 rounded-full border border-rose-400/30 bg-rose-500/10 px-4 py-1.5 text-sm text-rose-200"
           >
-            ⏱️ <Avatar seed={e.avatar} size={18} /> {e.pseudo} est éliminé
+            💔 <Avatar seed={e.avatar} size={18} /> {e.pseudo} est éliminé
           </motion.div>
         ))}
       </AnimatePresence>

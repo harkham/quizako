@@ -18,7 +18,6 @@ import RevealScreen from '../screens/RevealScreen'
 import FinishedScreen from '../screens/FinishedScreen'
 import type { Award, GameState, JokerId, Player, QuestionResult, QuestionReview, Ranking, VoteView } from '../screens/types'
 
-const QUESTION_MS = 25_000
 const FORFEIT_HIDDEN_DELAY_MS = 1500
 
 export default function Game() {
@@ -48,8 +47,7 @@ export default function Game() {
   const inputRef = useRef<HTMLInputElement>(null)
   const [muted, setMutedState] = useState(isMuted())
   const lastTickSecond = useRef(-1)
-  const [playerEndsAt, setPlayerEndsAt] = useState<Record<number, number> | null>(null)
-  const [playerRemaining, setPlayerRemaining] = useState<Record<number, number>>({})
+  const [playerLives, setPlayerLives] = useState<Record<number, number>>({})
   const [jokerHint, setJokerHint] = useState<string | null>(null)
   const [loneWolfActive, setLoneWolfActive] = useState(false)
 
@@ -70,16 +68,10 @@ export default function Game() {
       total: number
       text: string
       durationMs: number
-      playerRemainingMs?: Record<number, number>
+      playerLives?: Record<number, number>
     }) => {
-      const ownMs = q.playerRemainingMs?.[user?.id ?? -1] ?? q.durationMs
-      setQuestion({ index: q.index, total: q.total, text: q.text, endsAt: Date.now() + ownMs, totalMs: q.durationMs })
-      if (q.playerRemainingMs) {
-        const now = Date.now()
-        setPlayerEndsAt(Object.fromEntries(Object.entries(q.playerRemainingMs).map(([id, ms]) => [Number(id), now + Number(ms)])))
-      } else {
-        setPlayerEndsAt(null)
-      }
+      setQuestion({ index: q.index, total: q.total, text: q.text, endsAt: Date.now() + q.durationMs, totalMs: q.durationMs })
+      if (q.playerLives) setPlayerLives(q.playerLives)
       setAnswered(false)
       setAnswerText('')
       setAnsweredCount(0)
@@ -99,7 +91,8 @@ export default function Game() {
       if (r.results.find((x) => x.userId === user?.id)?.correct) ding()
       setResult(r)
       setVotes(r.votes)
-      setState((s) => (s ? { ...s, status: 'reveal' } : s))
+      if (r.playerLives) setPlayerLives(r.playerLives)
+      setState((s) => (s ? { ...s, status: 'reveal', ...(r.survivors && { survivors: r.survivors }) } : s))
     }
     const onVoteTally = (p: { authorUserId: number; yes: number; no: number }) =>
       setVotes((vs) => vs.map((v) => (v.authorUserId === p.authorUserId ? { ...v, yes: p.yes, no: p.no } : v)))
@@ -108,13 +101,19 @@ export default function Game() {
       accepted: boolean
       points: number
       ranking: Ranking
+      playerLives?: Record<number, number>
+      survivors?: number[]
+      isLast?: boolean
     }) => {
       setVotes((vs) => vs.filter((v) => v.authorUserId !== p.authorUserId))
+      if (p.playerLives) setPlayerLives(p.playerLives)
+      if (p.survivors) setState((s) => (s ? { ...s, survivors: p.survivors } : s))
       setResult((r) =>
         r
           ? {
               ...r,
               ranking: p.ranking,
+              ...(p.isLast !== undefined && { isLast: p.isLast }),
               results: r.results.map((x) =>
                 x.userId === p.authorUserId ? { ...x, correct: p.accepted, points: p.points } : x
               ),
@@ -175,22 +174,13 @@ export default function Game() {
       .then((res) => {
         setState(res.state)
         if (res.state.status === 'question' && res.state.question) {
-          const isSurvival = res.state.mode === 'survival'
-          const ownMs = isSurvival
-            ? (res.state.playerRemainingMs?.[user?.id ?? -1] ?? res.state.initialMs ?? QUESTION_MS)
-            : res.state.question.remainingMs
           setQuestion({
             ...res.state.question,
-            endsAt: Date.now() + ownMs,
-            totalMs: isSurvival ? (res.state.initialMs ?? QUESTION_MS) : res.state.question.totalMs,
+            endsAt: Date.now() + res.state.question.remainingMs,
+            totalMs: res.state.question.totalMs,
           })
-          if (isSurvival && res.state.playerRemainingMs) {
-            const now = Date.now()
-            setPlayerEndsAt(
-              Object.fromEntries(Object.entries(res.state.playerRemainingMs).map(([id, ms]) => [Number(id), now + Number(ms)]))
-            )
-          }
         }
+        if (res.state.playerLives) setPlayerLives(res.state.playerLives)
         if (res.state.answeredUserIds) setAnsweredIds(res.state.answeredUserIds)
         setVotes(res.state.votes ?? [])
       })
@@ -217,32 +207,17 @@ export default function Game() {
 
   useEffect(() => {
     if (!question || state?.status !== 'question') return
-    const isSurvival = state?.mode === 'survival'
     const id = setInterval(() => {
-      const now = Date.now()
-      if (!isSurvival || !answered) {
-        const ms = Math.max(0, question.endsAt - now)
-        setRemaining(ms)
-        const sec = Math.ceil(ms / 1000)
-        if (sec <= 3 && sec >= 1 && sec !== lastTickSecond.current) {
-          lastTickSecond.current = sec
-          tick()
-        }
-      }
-      if (playerEndsAt) {
-        setPlayerRemaining((prev) =>
-          Object.fromEntries(
-            Object.entries(playerEndsAt).map(([uid, endsAt]) => {
-              const uidNum = Number(uid)
-              if (answeredIds.includes(uidNum)) return [uidNum, prev[uidNum] ?? Math.max(0, endsAt - now)]
-              return [uidNum, Math.max(0, endsAt - now)]
-            })
-          )
-        )
+      const ms = Math.max(0, question.endsAt - Date.now())
+      setRemaining(ms)
+      const sec = Math.ceil(ms / 1000)
+      if (sec <= 3 && sec >= 1 && sec !== lastTickSecond.current) {
+        lastTickSecond.current = sec
+        tick()
       }
     }, 200)
     return () => clearInterval(id)
-  }, [question, state?.status, state?.mode, playerEndsAt, answered, answeredIds])
+  }, [question, state?.status])
 
   // Anti-triche : signale au serveur si l'onglet reste caché OU si la fenêtre perd
   // le focus (ex. Alt+Tab vers une autre appli sans que l'onglet soit masqué) pendant
@@ -382,7 +357,8 @@ export default function Game() {
               inputRef={inputRef}
               mode={state.mode}
               survivors={state.survivors}
-              playerRemaining={playerRemaining}
+              playerLives={playerLives}
+              livesTotal={state.livesTotal}
               isEliminated={
                 state.mode === 'survival' &&
                 state.survivors !== undefined &&
@@ -409,6 +385,8 @@ export default function Game() {
               votes={votes}
               myUserId={user.id}
               isHost={isHost}
+              playerLives={state.mode === 'survival' ? playerLives : undefined}
+              livesTotal={state.mode === 'survival' ? state.livesTotal : undefined}
               onVote={castVote}
               onNext={() => act(() => emitAck('host:next', { code }))}
             />

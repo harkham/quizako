@@ -42,7 +42,7 @@ describe('openDb', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  it('ajoute mode et initial_ms aux anciennes bases sans les perdre', () => {
+  it('ajoute mode, initial_ms et lives aux anciennes bases sans les perdre', () => {
     const dir = mkdtempSync(join(tmpdir(), 'quiz-db-'))
     const path = join(dir, 'test.db')
     const legacy = new Database(path)
@@ -61,11 +61,12 @@ describe('openDb', () => {
     legacy.close()
 
     const db = openDb(path)
-    const row = db.prepare('SELECT mode, initial_ms FROM games WHERE code = ?').get('AAAA') as {
+    const row = db.prepare('SELECT mode, initial_ms, lives FROM games WHERE code = ?').get('AAAA') as {
       mode: string
       initial_ms: number | null
+      lives: number | null
     }
-    expect(row).toEqual({ mode: 'normal', initial_ms: null })
+    expect(row).toEqual({ mode: 'normal', initial_ms: null, lives: null })
     db.close()
 
     rmSync(dir, { recursive: true, force: true })

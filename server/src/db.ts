@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS games (
   num_questions INTEGER NOT NULL,
   mode TEXT NOT NULL DEFAULT 'normal',
   initial_ms INTEGER,
+  lives INTEGER,
   jokers_config TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -76,6 +77,7 @@ export function openDb(path: string): DB {
   const gameColumns = (db.prepare('PRAGMA table_info(games)').all() as { name: string }[]).map((c) => c.name)
   if (!gameColumns.includes('mode')) db.exec("ALTER TABLE games ADD COLUMN mode TEXT NOT NULL DEFAULT 'normal'")
   if (!gameColumns.includes('initial_ms')) db.exec('ALTER TABLE games ADD COLUMN initial_ms INTEGER')
+  if (!gameColumns.includes('lives')) db.exec('ALTER TABLE games ADD COLUMN lives INTEGER')
   if (!gameColumns.includes('theme_normalized')) db.exec("ALTER TABLE games ADD COLUMN theme_normalized TEXT NOT NULL DEFAULT ''")
   if (!gameColumns.includes('jokers_config')) db.exec('ALTER TABLE games ADD COLUMN jokers_config TEXT')
   const questionColumns = (db.prepare('PRAGMA table_info(questions)').all() as { name: string }[]).map((c) => c.name)

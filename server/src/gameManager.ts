@@ -43,7 +43,8 @@ export type GameState = {
   votes?: VoteView[]
   error?: string
   survivors?: number[]
-  playerRemainingMs?: Record<number, number>
+  livesTotal?: number
+  playerLives?: Record<number, number>
   jokerUsesLeft?: Partial<Record<JokerId, number>>
 }
 
@@ -82,7 +83,7 @@ type LiveGame = {
   status: GameStatus
   mode: GameMode
   numQuestions: number
-  initialMs: number
+  livesTotal: number
   questions: { id: number; text: string; answer: string; accepted: string[] }[]
   players: Map<number, PlayerView>
   currentIndex: number
@@ -92,7 +93,7 @@ type LiveGame = {
   error?: string
   timer?: ReturnType<typeof setTimeout>
   extraTimeMs: number
-  remainingMs: Map<number, number>
+  lives: Map<number, number>
   eliminated: Map<number, { order: number; scoreAtElimination: number }>
   pendingBatch?: Promise<void>
   awardsPromise?: Promise<{ userId: number; pseudo: string; avatar: string; title: string; reason: string }[]>
@@ -108,8 +109,8 @@ type LiveGame = {
 }
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-const SURVIVAL_MIN_MS = 30_000
-const SURVIVAL_MAX_MS = 600_000
+const SURVIVAL_MIN_LIVES = 1
+const SURVIVAL_MAX_LIVES = 5
 const SURVIVAL_BATCH_SIZE = 5
 // Fenêtres anti-répétition : un fait (factKey) déjà posé est une répétition quel que soit le
 // thème, donc exclu globalement mais sur une fenêtre bornée — jamais à vie. Une réponse déjà
@@ -161,6 +162,12 @@ export class GameManager extends EventEmitter {
 
   private livingIds(game: LiveGame): number[] {
     return [...game.players.keys()].filter((id) => !game.eliminated.has(id))
+  }
+
+  // Vies restantes de chaque joueur. Avant startGame (lobby), la map est vide : tout le monde
+  // est réputé au maximum.
+  private playerLivesView(game: LiveGame): Record<number, number> {
+    return Object.fromEntries([...game.players.keys()].map((id) => [id, game.lives.get(id) ?? game.livesTotal]))
   }
 
   private livingCount(game: LiveGame): number {
@@ -280,7 +287,7 @@ export class GameManager extends EventEmitter {
     theme: string,
     numQuestions: number,
     mode: GameMode = 'normal',
-    initialMs?: number,
+    lives?: number,
     jokerConfig?: Partial<Record<JokerId, number>>
   ): { code: string } {
     const t = theme.trim()
@@ -288,12 +295,12 @@ export class GameManager extends EventEmitter {
     const displayTheme = randomTheme ? 'Culture générale' : t
     const themeNormalized = normalizeText(displayTheme)
     let n = 0
-    let survivalMs = 0
+    let survivalLives = 0
     if (mode === 'survival') {
-      if (!Number.isFinite(initialMs) || initialMs! < SURVIVAL_MIN_MS || initialMs! > SURVIVAL_MAX_MS) {
-        throw new Error('Chrono initial entre 30 et 600 secondes.')
+      if (!Number.isFinite(lives) || lives! < SURVIVAL_MIN_LIVES || lives! > SURVIVAL_MAX_LIVES) {
+        throw new Error('Nombre de vies entre 1 et 5.')
       }
-      survivalMs = Math.floor(initialMs!)
+      survivalLives = Math.floor(lives!)
     } else {
       n = Math.floor(numQuestions)
       if (!Number.isFinite(n) || n < 1 || n > 20) throw new Error('Nombre de questions entre 1 et 20.')
@@ -312,9 +319,9 @@ export class GameManager extends EventEmitter {
     const code = this.newCode()
     const res = this.db
       .prepare(
-        "INSERT INTO games (code, theme, theme_normalized, host_user_id, status, num_questions, mode, initial_ms, jokers_config) VALUES (?, ?, ?, ?, 'generating', ?, ?, ?, ?)"
+        "INSERT INTO games (code, theme, theme_normalized, host_user_id, status, num_questions, mode, lives, jokers_config) VALUES (?, ?, ?, ?, 'generating', ?, ?, ?, ?)"
       )
-      .run(code, displayTheme, themeNormalized, user.id, n, mode, survivalMs || null, JSON.stringify(config))
+      .run(code, displayTheme, themeNormalized, user.id, n, mode, survivalLives || null, JSON.stringify(config))
     const game: LiveGame = {
       id: Number(res.lastInsertRowid),
       code,
@@ -325,7 +332,7 @@ export class GameManager extends EventEmitter {
       status: 'generating',
       mode,
       numQuestions: n,
-      initialMs: survivalMs,
+      livesTotal: survivalLives,
       questions: [],
       players: new Map(),
       currentIndex: -1,
@@ -333,7 +340,7 @@ export class GameManager extends EventEmitter {
       answers: new Map(),
       forfeited: new Set(),
       extraTimeMs: 0,
-      remainingMs: new Map(),
+      lives: new Map(),
       eliminated: new Map(),
       activeVotes: new Map(),
       achievementState: new Map(),
@@ -506,7 +513,7 @@ export class GameManager extends EventEmitter {
     }
     this.updateDbStatus(game, 'playing')
     if (game.mode === 'survival') {
-      for (const p of game.players.values()) game.remainingMs.set(p.userId, game.initialMs)
+      for (const p of game.players.values()) game.lives.set(p.userId, game.livesTotal)
     }
     this.startQuestion(game, 0)
   }
@@ -529,20 +536,12 @@ export class GameManager extends EventEmitter {
       index: idx,
       total: game.questions.length,
       text: q.text,
-      durationMs: game.mode === 'survival' ? game.initialMs : this.questionMs,
-      ...(game.mode === 'survival' && {
-        playerRemainingMs: Object.fromEntries(
-          this.livingIds(game).map((id) => [id, game.remainingMs.get(id) ?? game.initialMs])
-        ),
-      }),
+      durationMs: this.questionMs,
+      ...(game.mode === 'survival' && { playerLives: this.playerLivesView(game) }),
     })
-    if (game.mode === 'survival') {
-      this.armEliminationTimer(game)
-    } else {
-      clearTimeout(game.timer)
-      game.timer = setTimeout(() => this.endQuestion(game.code), this.questionMs)
-      game.timer.unref?.()
-    }
+    clearTimeout(game.timer)
+    game.timer = setTimeout(() => this.endQuestion(game.code), this.questionMs)
+    game.timer.unref?.()
     if (game.mode === 'survival' && idx >= game.questions.length - 2) {
       this.ensureNextBatch(game).catch(() => {})
     }
@@ -554,14 +553,12 @@ export class GameManager extends EventEmitter {
     if (!game.players.has(userId)) throw new Error('Vous n’êtes pas dans cette partie.')
     if (game.answers.has(userId)) throw new Error('Vous avez déjà répondu.')
     if (game.mode === 'survival' && game.eliminated.has(userId)) throw new Error('Vous avez été éliminé.')
-    const cap = game.mode === 'survival' ? (game.remainingMs.get(userId) ?? 0) : this.questionMs + game.extraTimeMs
+    const cap = this.questionMs + game.extraTimeMs
     const responseMs = Math.min(Math.max(0, this.now() - game.questionStartedAt), cap)
     game.answers.set(userId, { text: text.trim(), responseMs, status: 'pending', points: 0 })
-    if (game.mode === 'survival') game.remainingMs.set(userId, cap - responseMs)
     this.send(code, 'answer:received', { userId, answeredCount: game.answers.size, playerCount: this.livingCount(game) })
     if (game.mode === 'survival') {
       if (this.allLivingAnswered(game)) this.endQuestion(code)
-      else this.armEliminationTimer(game)
     } else if (game.answers.size >= game.players.size) {
       this.endQuestion(code)
     }
@@ -612,64 +609,43 @@ export class GameManager extends EventEmitter {
     this.send(game.code, 'joker:used', { jokerId, hint, usesLeft: maxUses - uses[jokerId] }, userId)
   }
 
-  private armEliminationTimer(game: LiveGame) {
-    clearTimeout(game.timer)
-    const candidates = this.livingIds(game).filter((id) => !game.answers.has(id))
-    if (candidates.length === 0) return
-    const minRemaining = Math.min(...candidates.map((id) => game.remainingMs.get(id)!))
-    const deadline = game.questionStartedAt + minRemaining
-    const delay = Math.max(0, deadline - this.now())
-    game.timer = setTimeout(() => this.processEliminations(game), delay)
-    game.timer.unref?.()
-  }
-
   private eliminatePlayers(game: LiveGame, userIds: number[]) {
     const order = game.eliminated.size + 1
     for (const userId of userIds) {
       const player = game.players.get(userId)!
-      game.remainingMs.set(userId, 0)
       game.eliminated.set(userId, { order, scoreAtElimination: player.score })
     }
     this.send(game.code, 'player:eliminated', { userIds, remaining: this.livingIds(game).length })
   }
 
-  private processEliminations(game: LiveGame) {
-    if (game.status !== 'question') return
-    const elapsed = this.now() - game.questionStartedAt
-    const due = this.livingIds(game).filter(
-      (id) => !game.answers.has(id) && (game.remainingMs.get(id) ?? 0) - elapsed <= 0
-    )
-    if (due.length > 0) this.eliminatePlayers(game, due)
-    if (this.livingIds(game).length <= 1 || this.allLivingAnswered(game)) {
-      this.endQuestion(game.code)
-    } else {
-      this.armEliminationTimer(game)
-    }
+  // Retire une vie au joueur (jamais sous zéro) et renvoie le nombre de vies restantes.
+  private loseLife(game: LiveGame, userId: number): number {
+    const left = Math.max(0, (game.lives.get(userId) ?? game.livesTotal) - 1)
+    game.lives.set(userId, left)
+    return left
   }
 
   // Signalé par le client quand l'onglet/fenêtre passe en arrière-plan pendant
   // une question active et non répondue : pas de garantie contre un client modifié,
   // le but est la dissuasion et la visibilité sociale (party-game), pas l'inviolabilité.
-  // On retombe sur les pipelines existants plutôt que d'inventer une pénalité à part :
-  // forfait = réponse vide en mode normal, élimination immédiate en mode survie.
+  // On retombe sur le pipeline existant plutôt que d'inventer une pénalité à part :
+  // forfait = réponse vide, donc -200 points, et en mode survie un cœur perdu à la
+  // finalisation de la question comme pour toute réponse fausse.
   reportWindowLeft(userId: number, code: string) {
     const game = this.mustGet(code)
     if (game.status !== 'question') return
     const player = game.players.get(userId)
     if (!player) return
     if (game.answers.has(userId)) return
-    if (game.mode === 'survival') {
-      if (game.eliminated.has(userId)) return
-      game.forfeited.add(userId)
-      this.send(code, 'player:forfeited', { userId, pseudo: player.pseudo, avatar: player.avatar, penalty: 'eliminated' })
-      this.eliminatePlayers(game, [userId])
-      if (this.livingIds(game).length <= 1 || this.allLivingAnswered(game)) this.endQuestion(code)
-      else this.armEliminationTimer(game)
-    } else {
-      game.forfeited.add(userId)
-      this.send(code, 'player:forfeited', { userId, pseudo: player.pseudo, avatar: player.avatar, penalty: 'zero_points' })
-      this.submitAnswer(userId, code, '')
-    }
+    if (game.mode === 'survival' && game.eliminated.has(userId)) return
+    game.forfeited.add(userId)
+    this.send(code, 'player:forfeited', {
+      userId,
+      pseudo: player.pseudo,
+      avatar: player.avatar,
+      penalty: game.mode === 'survival' ? 'lose_heart' : 'zero_points',
+    })
+    this.submitAnswer(userId, code, '')
   }
 
   endQuestion(code: string) {
@@ -739,6 +715,11 @@ export class GameManager extends EventEmitter {
         if (a.status === 'pending')
           toVote.push({ userId, pseudo: p.pseudo, avatar: p.avatar, text: a.text, responseMs: a.responseMs })
         if (correct !== null) this.applyAchievementResult(game, userId, correct, a.responseMs)
+        // Réponse fausse : un cœur en moins. Une réponse ambiguë (correct === null) ne coûte
+        // rien ici : elle sera tranchée à la résolution du vote (resolveVote).
+        if (game.mode === 'survival' && correct === false && !game.eliminated.has(userId)) {
+          this.loseLife(game, userId)
+        }
         if (correct && (fastest === undefined || a.responseMs < fastest.responseMs)) {
           fastest = { userId, pseudo: p.pseudo, avatar: p.avatar, responseMs: a.responseMs }
         }
@@ -764,7 +745,16 @@ export class GameManager extends EventEmitter {
           responseMs: null,
         })
         this.applyAchievementResult(game, userId, false)
+        // Pas de réponse avant la fin du chrono = un cœur en moins (les joueurs déjà
+        // éliminés, sans réponse eux aussi, ne perdent évidemment plus rien).
+        if (game.mode === 'survival' && !game.eliminated.has(userId)) {
+          this.loseLife(game, userId)
+        }
       }
+    }
+    if (game.mode === 'survival') {
+      const dead = this.livingIds(game).filter((id) => (game.lives.get(id) ?? 0) <= 0)
+      if (dead.length > 0) this.eliminatePlayers(game, dead)
     }
     game.status = 'reveal'
     const votes: VoteView[] = toVote.map((v) => {
@@ -783,6 +773,10 @@ export class GameManager extends EventEmitter {
           ? this.livingIds(game).length <= 1
           : game.currentIndex === game.questions.length - 1,
       fastest,
+      ...(game.mode === 'survival' && {
+        playerLives: this.playerLivesView(game),
+        survivors: this.livingIds(game),
+      }),
     })
     // Sans vote ambigu, la question est déjà totalement résolue : on règle les paris « Cavalier
     // seul » ici. Sinon, ce sera fait à la clôture du dernier vote (resolveVote).
@@ -891,6 +885,10 @@ export class GameManager extends EventEmitter {
     const player = game.players.get(authorUserId)
     if (player) player.score += points
     this.applyAchievementResult(game, authorUserId, accepted, current.responseMs)
+    // Réponse ambiguë finalement refusée : le cœur épargné à la finalisation saute maintenant.
+    if (game.mode === 'survival' && !accepted && !game.eliminated.has(authorUserId)) {
+      if (this.loseLife(game, authorUserId) <= 0) this.eliminatePlayers(game, [authorUserId])
+    }
     this.send(game.code, 'vote:result', {
       authorUserId,
       pseudo: current.pseudo,
@@ -900,6 +898,11 @@ export class GameManager extends EventEmitter {
       no,
       points,
       ranking: this.ranking(game),
+      ...(game.mode === 'survival' && {
+        playerLives: this.playerLivesView(game),
+        survivors: this.livingIds(game),
+        isLast: this.livingIds(game).length <= 1,
+      }),
     })
     // Dernier vote de la question résolu : le compte des bonnes réponses est désormais définitif,
     // on peut régler les paris « Cavalier seul » (avant les awards pour que le podium les intègre).
@@ -1150,15 +1153,8 @@ export class GameManager extends EventEmitter {
     }
     if (game.mode === 'survival') {
       state.survivors = this.livingIds(game)
-      state.playerRemainingMs = Object.fromEntries(
-        [...game.players.keys()].map((id) => {
-          if (game.eliminated.has(id)) return [id, 0]
-          if (game.status === 'question' && !game.answers.has(id)) {
-            return [id, Math.max(0, (game.remainingMs.get(id) ?? 0) - (this.now() - game.questionStartedAt))]
-          }
-          return [id, game.remainingMs.get(id) ?? game.initialMs]
-        })
-      )
+      state.livesTotal = game.livesTotal
+      state.playerLives = this.playerLivesView(game)
     }
     if (userId !== undefined) {
       const uses = game.jokerUses.get(userId) ?? {}

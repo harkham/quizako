@@ -19,9 +19,9 @@ export type GameState = {
   numQuestions: number
   currentIndex: number
   players: Player[]
-  initialMs?: number
   survivors?: number[]
-  playerRemainingMs?: Record<number, number>
+  livesTotal?: number
+  playerLives?: Record<number, number>
   question?: { index: number; total: number; text: string; remainingMs: number; totalMs: number }
   answeredUserIds?: number[]
   votes?: VoteView[]
@@ -57,6 +57,8 @@ export type QuestionResult = {
   isLast: boolean
   provisionalRanking: boolean
   votes: VoteView[]
+  playerLives?: Record<number, number>
+  survivors?: number[]
 }
 
 export type Ranking = {

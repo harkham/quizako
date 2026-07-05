@@ -5,7 +5,7 @@ import Avatar from './Avatar'
 
 const LIFETIME_MS = 3000
 
-type Entry = { id: number; pseudo: string; avatar: string; penalty: 'zero_points' | 'eliminated' }
+type Entry = { id: number; pseudo: string; avatar: string; penalty: 'zero_points' | 'lose_heart' }
 
 export default function ForfeitToast() {
   const [entries, setEntries] = useState<Entry[]>([])
@@ -13,7 +13,7 @@ export default function ForfeitToast() {
 
   useEffect(() => {
     const timers: ReturnType<typeof setTimeout>[] = []
-    const onForfeited = (p: { userId: number; pseudo: string; avatar: string; penalty: 'zero_points' | 'eliminated' }) => {
+    const onForfeited = (p: { userId: number; pseudo: string; avatar: string; penalty: 'zero_points' | 'lose_heart' }) => {
       const entry = { id: nextId.current++, pseudo: p.pseudo, avatar: p.avatar, penalty: p.penalty }
       setEntries((es) => [...es, entry])
       timers.push(setTimeout(() => setEntries((es) => es.filter((x) => x.id !== entry.id)), LIFETIME_MS))
@@ -38,7 +38,7 @@ export default function ForfeitToast() {
             className="flex items-center gap-1.5 rounded-full border border-amber-400/30 bg-amber-500/10 px-4 py-1.5 text-sm text-amber-200"
           >
             🚪 <Avatar seed={e.avatar} size={18} /> {e.pseudo} a quitté la fenêtre —{' '}
-            {e.penalty === 'eliminated' ? 'éliminé' : '-200 points'}
+            {e.penalty === 'lose_heart' ? '−1 ❤️ et −200 points' : '-200 points'}
           </motion.div>
         ))}
       </AnimatePresence>

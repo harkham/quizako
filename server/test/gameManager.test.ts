@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { openDb, type DB } from '../src/db.js'
 import { GameManager, type ManagerEvent } from '../src/gameManager.js'
 import type { AwardsPlayerData, Award } from '../src/generation.js'
@@ -131,29 +131,30 @@ describe('anti-répétition — historique par thème', () => {
 })
 
 describe('mode survie — création', () => {
-  it('rejette un chrono hors bornes (30s-600s)', () => {
-    expect(() => manager.createGame(alice, 'x', 0, 'survival', 10_000)).toThrow(/30/)
-    expect(() => manager.createGame(alice, 'x', 0, 'survival', 700_000)).toThrow(/600/)
+  it('rejette un nombre de vies hors bornes (1-5)', () => {
+    expect(() => manager.createGame(alice, 'x', 0, 'survival', 0)).toThrow(/vies/)
+    expect(() => manager.createGame(alice, 'x', 0, 'survival', 6)).toThrow(/vies/)
+    expect(() => manager.createGame(alice, 'x', 0, 'survival')).toThrow(/vies/)
   })
-  it('accepte un chrono valide, persiste mode et initial_ms', async () => {
-    const { code } = manager.createGame(alice, 'x', 0, 'survival', 60_000)
+  it('accepte un nombre de vies valide, persiste mode et lives', async () => {
+    const { code } = manager.createGame(alice, 'x', 0, 'survival', 3)
     expect(manager.getState(code, alice.id).mode).toBe('survival')
     await tick()
-    const row = db.prepare('SELECT mode, initial_ms FROM games WHERE code = ?').get(code) as {
+    const row = db.prepare('SELECT mode, lives FROM games WHERE code = ?').get(code) as {
       mode: string
-      initial_ms: number
+      lives: number
     }
-    expect(row).toEqual({ mode: 'survival', initial_ms: 60_000 })
+    expect(row).toEqual({ mode: 'survival', lives: 3 })
   })
-  it('le mode normal reste inchangé (mode par défaut, initial_ms nul)', async () => {
+  it('le mode normal reste inchangé (mode par défaut, lives nul)', async () => {
     const { code } = manager.createGame(alice, 'la France', 2)
     expect(manager.getState(code, alice.id).mode).toBe('normal')
     await tick()
-    const row = db.prepare('SELECT mode, initial_ms FROM games WHERE code = ?').get(code) as {
+    const row = db.prepare('SELECT mode, lives FROM games WHERE code = ?').get(code) as {
       mode: string
-      initial_ms: number | null
+      lives: number | null
     }
-    expect(row).toEqual({ mode: 'normal', initial_ms: null })
+    expect(row).toEqual({ mode: 'normal', lives: null })
   })
   it('génère un premier lot de 5 questions (et non numQuestions)', async () => {
     const gen = vi.fn(async (_theme: string | null, n: number) => Array.from({ length: n }, (_, i) => ({
@@ -162,7 +163,7 @@ describe('mode survie — création', () => {
       accepted: [],
     })))
     const m = new GameManager(db, { generate: gen, now: () => clock.t })
-    const { code } = m.createGame(alice, 'x', 0, 'survival', 60_000)
+    const { code } = m.createGame(alice, 'x', 0, 'survival', 3)
     await tick()
     expect(m.getState(code, alice.id).status).toBe('lobby')
     expect(gen).toHaveBeenCalledWith('x', 5, { factKeys: [], answers: [] })
@@ -188,8 +189,8 @@ describe('mode survie — génération à la volée', () => {
     m = new GameManager(db, { generate: (theme, n) => genImpl(theme, n), now: () => clock.t })
   })
 
-  async function readySurvivalGame(initialMs = 60_000): Promise<string> {
-    const { code } = m.createGame(alice, 'x', 0, 'survival', initialMs)
+  async function readySurvivalGame(lives = 3): Promise<string> {
+    const { code } = m.createGame(alice, 'x', 0, 'survival', lives)
     await tick()
     m.joinGame(bob, code)
     return code
@@ -231,78 +232,14 @@ describe('mode survie — génération à la volée', () => {
   })
 })
 
-describe('mode survie — chrono par joueur', () => {
+describe('mode survie — vies', () => {
   const genFixed = async (_theme: string | null, n: number) =>
     Array.from({ length: n }, (_, i) => ({ text: `Q${i} ?`, answer: `R${i}`, accepted: [] }))
 
-  async function readySurvivalGame(initialMs = 60_000): Promise<{ code: string; m: GameManager }> {
+  async function readySurvivalGame(lives = 3): Promise<{ code: string; m: GameManager }> {
     const m = new GameManager(db, { generate: genFixed, now: () => clock.t })
-    const { code } = m.createGame(alice, 'x', 0, 'survival', initialMs)
+    const { code } = m.createGame(alice, 'x', 0, 'survival', lives)
     await tick()
-    m.joinGame(bob, code)
-    return { code, m }
-  }
-
-  it('refuse de démarrer à moins de 2 joueurs', async () => {
-    const m = new GameManager(db, { generate: genFixed, now: () => clock.t })
-    const { code } = m.createGame(alice, 'x', 0, 'survival', 60_000)
-    await tick()
-    expect(() => m.startGame(alice.id, code)).toThrow(/2 joueurs/)
-  })
-
-  it('initialise le chrono de chaque joueur à initialMs au démarrage', async () => {
-    const { code, m } = await readySurvivalGame(60_000)
-    m.startGame(alice.id, code)
-    const state = m.getState(code, alice.id)
-    expect(state.survivors).toEqual(expect.arrayContaining([alice.id, bob.id]))
-    expect(state.playerRemainingMs).toEqual({ [alice.id]: 60_000, [bob.id]: 60_000 })
-  })
-
-  it('gèle le chrono du joueur qui répond, que la réponse soit juste ou fausse', async () => {
-    const { code, m } = await readySurvivalGame(60_000)
-    m.startGame(alice.id, code)
-    clock.t += 10_000
-    m.submitAnswer(alice.id, code, 'faux') // faux, mais fige quand même
-    let state = m.getState(code, alice.id)
-    expect(state.playerRemainingMs![alice.id]).toBe(50_000)
-    clock.t += 5_000 // le temps passe encore, mais alice a déjà répondu : son chrono ne bouge plus
-    state = m.getState(code, alice.id)
-    expect(state.playerRemainingMs![alice.id]).toBe(50_000)
-    expect(state.playerRemainingMs![bob.id]).toBe(45_000) // bob n'a pas répondu : son chrono continue de courir
-  })
-
-  it('inclut playerRemainingMs dans le payload question:start dès la 2e question', async () => {
-    const { code, m } = await readySurvivalGame(60_000)
-    const evts: ManagerEvent[] = []
-    m.on('event', (e: ManagerEvent) => evts.push(e))
-    m.startGame(alice.id, code)
-    clock.t += 10_000
-    m.submitAnswer(alice.id, code, 'R0')
-    m.submitAnswer(bob.id, code, 'R0') // les deux répondent -> fin de question auto
-    m.next(alice.id, code) // l'hôte avance -> démarre la question 1
-    const starts = evts.filter((e) => e.event === 'question:start')
-    expect(starts).toHaveLength(2)
-    const second = starts[1].payload as { playerRemainingMs?: Record<number, number> }
-    expect(second.playerRemainingMs).toEqual({ [alice.id]: 50_000, [bob.id]: 50_000 })
-  })
-})
-
-describe('mode survie — élimination en cascade', () => {
-  const genFixed = async (_theme: string | null, n: number) =>
-    Array.from({ length: n }, (_, i) => ({ text: `Q${i} ?`, answer: `R${i}`, accepted: [] }))
-
-  beforeEach(() => {
-    vi.useFakeTimers()
-  })
-
-  afterEach(() => {
-    vi.useRealTimers()
-  })
-
-  async function readySurvivalGame(initialMs: number): Promise<{ code: string; m: GameManager }> {
-    const m = new GameManager(db, { generate: genFixed, now: () => Date.now() })
-    const { code } = m.createGame(alice, 'x', 0, 'survival', initialMs)
-    await vi.advanceTimersByTimeAsync(0) // laisse la promesse de génération se résoudre
     m.joinGame(bob, code)
     return { code, m }
   }
@@ -315,45 +252,159 @@ describe('mode survie — élimination en cascade', () => {
     return carol
   }
 
-  it('élimine automatiquement le joueur dont le chrono est épuisé, sans setInterval', async () => {
-    const { code, m } = await readySurvivalGame(30_000)
-    const evts: ManagerEvent[] = []
-    m.on('event', (e: ManagerEvent) => evts.push(e))
-    m.startGame(alice.id, code) // bob et alice : 30000ms chacun
-    m.submitAnswer(alice.id, code, 'R0') // alice répond tout de suite, gèle son chrono
-    await vi.advanceTimersByTimeAsync(30_000) // le chrono de bob (seul non-répondant) atteint zéro
-    const elim = evts.find((e) => e.event === 'player:eliminated')
-    expect(elim?.payload).toMatchObject({ userIds: [bob.id] })
-    expect(m.getState(code, alice.id).status).toBe('reveal') // plus qu'un vivant -> fin de question
+  it('refuse de démarrer à moins de 2 joueurs', async () => {
+    const m = new GameManager(db, { generate: genFixed, now: () => clock.t })
+    const { code } = m.createGame(alice, 'x', 0, 'survival', 3)
+    await tick()
+    expect(() => m.startGame(alice.id, code)).toThrow(/2 joueurs/)
   })
 
-  it('rejette la soumission d’un joueur déjà éliminé alors que la question reste ouverte', async () => {
-    const { code, m } = await readySurvivalGame(30_000)
-    const carol = addCarol(m, code)
-    m.startGame(alice.id, code) // alice, bob, carol : 30000ms chacun
-    // tous répondent à Q0 avec des temps différents, ce qui gèle des chronos différents pour Q1
-    m.submitAnswer(alice.id, code, 'R0') // gèle alice à ~30000ms restants
-    await vi.advanceTimersByTimeAsync(1_000)
-    m.submitAnswer(bob.id, code, 'R0') // gèle bob à ~29000ms restants
-    await vi.advanceTimersByTimeAsync(24_000)
-    m.submitAnswer(carol.id, code, 'R0') // gèle carol à ~5000ms restants
-    m.next(alice.id, code) // Q1 : les trois repartent avec ces chronos figés (30000/29000/5000)
-    // en Q1, personne ne répond : carol (5000ms) doit s'épuiser bien avant bob et alice
-    await vi.advanceTimersByTimeAsync(5_000)
+  it('initialise les vies de chaque joueur au démarrage et les expose dans l’état', async () => {
+    const { code, m } = await readySurvivalGame(3)
+    m.startGame(alice.id, code)
     const state = m.getState(code, alice.id)
-    expect(state.survivors).not.toContain(carol.id)
-    expect(state.status).toBe('question') // alice et bob encore vivants et non-répondants -> question ouverte
+    expect(state.survivors).toEqual(expect.arrayContaining([alice.id, bob.id]))
+    expect(state.livesTotal).toBe(3)
+    expect(state.playerLives).toEqual({ [alice.id]: 3, [bob.id]: 3 })
+  })
+
+  it('inclut playerLives dans le payload question:start', async () => {
+    const { code, m } = await readySurvivalGame(3)
+    const evts: ManagerEvent[] = []
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    m.startGame(alice.id, code)
+    const start = evts.find((e) => e.event === 'question:start')!.payload as {
+      durationMs: number
+      playerLives?: Record<number, number>
+    }
+    expect(start.durationMs).toBe(25_000)
+    expect(start.playerLives).toEqual({ [alice.id]: 3, [bob.id]: 3 })
+  })
+
+  it('une mauvaise réponse coûte une vie, une bonne réponse n’en coûte pas', async () => {
+    const { code, m } = await readySurvivalGame(3)
+    m.startGame(alice.id, code)
+    m.submitAnswer(alice.id, code, 'R0') // correct
+    m.submitAnswer(bob.id, code, '') // vide -> rejeté
+    const state = m.getState(code, alice.id)
+    expect(state.playerLives).toEqual({ [alice.id]: 3, [bob.id]: 2 })
+    expect(state.survivors).toEqual(expect.arrayContaining([alice.id, bob.id]))
+  })
+
+  it('ne pas répondre avant la fin du chrono coûte une vie', async () => {
+    const { code, m } = await readySurvivalGame(3)
+    m.startGame(alice.id, code)
+    m.submitAnswer(alice.id, code, 'R0')
+    m.endQuestion(code) // simule le timer : bob n'a pas répondu
+    expect(m.getState(code, alice.id).playerLives).toEqual({ [alice.id]: 3, [bob.id]: 2 })
+  })
+
+  it('expose playerLives et survivors dans question:result', async () => {
+    const { code, m } = await readySurvivalGame(2)
+    const evts: ManagerEvent[] = []
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    m.startGame(alice.id, code)
+    m.submitAnswer(alice.id, code, 'R0')
+    m.submitAnswer(bob.id, code, '')
+    const result = [...evts].reverse().find((e) => e.event === 'question:result')!.payload as {
+      playerLives?: Record<number, number>
+      survivors?: number[]
+      isLast: boolean
+    }
+    expect(result.playerLives).toEqual({ [alice.id]: 2, [bob.id]: 1 })
+    expect(result.survivors).toEqual(expect.arrayContaining([alice.id, bob.id]))
+    expect(result.isLast).toBe(false)
+  })
+
+  it('élimine le joueur qui perd sa dernière vie et termine la partie quand il ne reste qu’un survivant', async () => {
+    const { code, m } = await readySurvivalGame(1)
+    const evts: ManagerEvent[] = []
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    m.startGame(alice.id, code)
+    m.submitAnswer(alice.id, code, 'R0')
+    m.submitAnswer(bob.id, code, '') // vide -> rejet direct, sans vote
+    const elim = evts.find((e) => e.event === 'player:eliminated')
+    expect(elim?.payload).toMatchObject({ userIds: [bob.id], remaining: 1 })
+    const state = m.getState(code, alice.id)
+    expect(state.survivors).toEqual([alice.id])
+    expect(state.playerLives).toEqual({ [alice.id]: 1, [bob.id]: 0 })
+    const result = [...evts].reverse().find((e) => e.event === 'question:result')!.payload as { isLast: boolean }
+    expect(result.isLast).toBe(true)
+    m.next(alice.id, code) // un seul survivant -> fin de partie
+    expect([...evts].reverse().find((e) => e.event === 'game:finished')).toBeDefined()
+  })
+
+  it('rejette la soumission d’un joueur éliminé à la question suivante', async () => {
+    const { code, m } = await readySurvivalGame(1)
+    const carol = addCarol(m, code)
+    m.startGame(alice.id, code)
+    m.submitAnswer(alice.id, code, 'R0')
+    m.submitAnswer(bob.id, code, 'R0')
+    m.submitAnswer(carol.id, code, '') // carol perd sa dernière vie -> éliminée
+    expect(m.getState(code, alice.id).survivors).toEqual(expect.arrayContaining([alice.id, bob.id]))
+    m.next(alice.id, code) // alice et bob encore vivants -> question suivante
+    expect(m.getState(code, alice.id).status).toBe('question')
     expect(() => m.submitAnswer(carol.id, code, 'R1')).toThrow(/éliminé/)
   })
 
-  it('classement final : dernier survivant 1er, ordre inverse d’élimination sinon', async () => {
-    const { code, m } = await readySurvivalGame(30_000)
-    addCarol(m, code)
+  it('la question se termine dès que tous les survivants ont répondu, sans attendre les éliminés', async () => {
+    const { code, m } = await readySurvivalGame(1)
+    const carol = addCarol(m, code)
     m.startGame(alice.id, code)
-    m.submitAnswer(alice.id, code, 'R0') // alice répond, gèle son chrono ; bob et carol non
-    await vi.advanceTimersByTimeAsync(30_000) // bob et carol épuisent leur chrono ensemble -> alice seule vivante
-    const state = m.getState(code, alice.id)
-    expect(state.survivors).toEqual([alice.id])
+    m.submitAnswer(alice.id, code, 'R0')
+    m.submitAnswer(bob.id, code, 'R0')
+    m.submitAnswer(carol.id, code, '') // éliminée
+    m.next(alice.id, code)
+    m.submitAnswer(alice.id, code, 'R1')
+    m.submitAnswer(bob.id, code, 'R1') // tous les vivants ont répondu -> reveal sans carol
+    expect(m.getState(code, alice.id).status).toBe('reveal')
+  })
+
+  it('un vote rejeté coûte une vie à la résolution, un vote accepté non', async () => {
+    const { code, m } = await readySurvivalGame(3)
+    const carol = addCarol(m, code)
+    const evts: ManagerEvent[] = []
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    m.startGame(alice.id, code)
+    m.submitAnswer(alice.id, code, 'presque-R0') // ambigu -> vote
+    m.submitAnswer(bob.id, code, 'sorte-de-R0') // ambigu -> vote
+    m.submitAnswer(carol.id, code, 'R0')
+    // à la finalisation, les réponses en attente de vote n'ont encore rien coûté
+    expect(m.getState(code, alice.id).playerLives).toEqual({ [alice.id]: 3, [bob.id]: 3, [carol.id]: 3 })
+    // vote sur alice : rejeté -> -1 vie
+    m.castVote(bob.id, code, alice.id, false)
+    m.castVote(carol.id, code, alice.id, false)
+    // vote sur bob : accepté -> rien
+    m.castVote(alice.id, code, bob.id, true)
+    m.castVote(carol.id, code, bob.id, true)
+    expect(m.getState(code, alice.id).playerLives).toEqual({ [alice.id]: 2, [bob.id]: 3, [carol.id]: 3 })
+    const voteResults = evts.filter((e) => e.event === 'vote:result')
+    expect(voteResults[0].payload).toMatchObject({
+      authorUserId: alice.id,
+      accepted: false,
+      playerLives: { [alice.id]: 2, [bob.id]: 3, [carol.id]: 3 },
+      isLast: false,
+    })
+  })
+
+  it('un vote rejeté sur la dernière vie élimine le joueur et peut terminer la partie', async () => {
+    const { code, m } = await readySurvivalGame(1)
+    const evts: ManagerEvent[] = []
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    m.startGame(alice.id, code)
+    m.submitAnswer(alice.id, code, 'R0')
+    m.submitAnswer(bob.id, code, 'presque-R0') // ambigu -> vote
+    expect(m.getState(code, alice.id).survivors).toEqual(expect.arrayContaining([alice.id, bob.id]))
+    m.castVote(alice.id, code, bob.id, false) // seule votante -> rejeté
+    expect(evts.find((e) => e.event === 'player:eliminated')?.payload).toMatchObject({ userIds: [bob.id] })
+    const voteResult = [...evts].reverse().find((e) => e.event === 'vote:result')!.payload as {
+      isLast?: boolean
+      survivors?: number[]
+    }
+    expect(voteResult.survivors).toEqual([alice.id])
+    expect(voteResult.isLast).toBe(true)
+    m.next(alice.id, code)
+    expect([...evts].reverse().find((e) => e.event === 'game:finished')).toBeDefined()
   })
 })
 
@@ -365,7 +416,7 @@ describe('mode survie — score et classement final', () => {
     const m = new GameManager(db, { generate: genFixed, now: () => clock.t })
     const evts: ManagerEvent[] = []
     m.on('event', (e: ManagerEvent) => evts.push(e))
-    const { code } = m.createGame(alice, 'x', 0, 'survival', 30_000)
+    const { code } = m.createGame(alice, 'x', 0, 'survival', 3)
     await tick()
     m.joinGame(bob, code)
     m.startGame(alice.id, code)
@@ -380,61 +431,49 @@ describe('mode survie — score et classement final', () => {
     expect(result.results.find((r) => r.userId === bob.id)!.points).toBe(100)
   })
 
-  it('classement : dernier survivant 1er ; départage par score au moment de l’élimination', async () => {
-    // L'élimination par timer repose sur un vrai setTimeout : cette horloge simulée (clock.t) ne le déclenche
-    // pas, donc ce test utilise vi.useFakeTimers() + now: () => Date.now(), comme dans la suite « élimination
-    // en cascade » ci-dessus.
-    vi.useFakeTimers()
-    try {
-      const m = new GameManager(db, { generate: genFixed, now: () => Date.now() })
-      const evts: ManagerEvent[] = []
-      m.on('event', (e: ManagerEvent) => evts.push(e))
-      const { code } = m.createGame(alice, 'x', 0, 'survival', 30_000)
-      await vi.advanceTimersByTimeAsync(0)
-      m.joinGame(bob, code)
-      // carol doit exister dans `users` (foreign_keys = ON sur game_players.user_id).
-      const carolRow = db.prepare("INSERT INTO users (pseudo, password_hash) VALUES ('carol', 'h')").run()
-      const carol = { id: Number(carolRow.lastInsertRowid), pseudo: 'carol' }
-      m.joinGame(carol, code)
-      m.startGame(alice.id, code) // tous à 30000ms
-      m.submitAnswer(alice.id, code, 'R0') // alice répond tout de suite (le score le plus haut)
-      await vi.advanceTimersByTimeAsync(30_000) // bob et carol n'ont pas répondu -> éliminés ensemble
-      expect(m.getState(code, alice.id).status).toBe('reveal') // alice seule vivante -> fin de question
-      m.next(alice.id, code) // un seul survivant restant -> fin de partie
-      const finished = [...evts].reverse().find((e) => e.event === 'game:finished')!.payload as {
-        ranking: { userId: number; rank: number }[]
-      }
-      expect(finished.ranking[0]).toMatchObject({ userId: alice.id, rank: 1 })
-      // bob et carol éliminés au même tick -> vrai ex æquo, départagé seulement par le score cumulé
-      expect(finished.ranking.slice(1).map((r) => r.rank)).toEqual([2, 2])
-    } finally {
-      vi.useRealTimers()
+  it('classement : dernier survivant 1er ; éliminés à la même question ex æquo, départagés par score', async () => {
+    const m = new GameManager(db, { generate: genFixed, now: () => clock.t })
+    const evts: ManagerEvent[] = []
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    const { code } = m.createGame(alice, 'x', 0, 'survival', 1)
+    await tick()
+    m.joinGame(bob, code)
+    // carol doit exister dans `users` (foreign_keys = ON sur game_players.user_id).
+    const carolRow = db.prepare("INSERT INTO users (pseudo, password_hash) VALUES ('carol', 'h')").run()
+    const carol = { id: Number(carolRow.lastInsertRowid), pseudo: 'carol' }
+    m.joinGame(carol, code)
+    m.startGame(alice.id, code) // tous à 1 vie
+    m.submitAnswer(alice.id, code, 'R0') // alice répond juste (le score le plus haut)
+    m.submitAnswer(bob.id, code, '')
+    m.submitAnswer(carol.id, code, '') // bob et carol perdent leur unique vie ensemble
+    expect(m.getState(code, alice.id).status).toBe('reveal') // alice seule vivante -> fin de question
+    m.next(alice.id, code) // un seul survivant restant -> fin de partie
+    const finished = [...evts].reverse().find((e) => e.event === 'game:finished')!.payload as {
+      ranking: { userId: number; rank: number }[]
     }
+    expect(finished.ranking[0]).toMatchObject({ userId: alice.id, rank: 1 })
+    // bob et carol éliminés à la même question -> vrai ex æquo, départagé seulement par le score cumulé
+    expect(finished.ranking.slice(1).map((r) => r.rank)).toEqual([2, 2])
   })
 
   it('trie le tableau de classement par rang, indépendamment de l’ordre d’arrivée des joueurs', async () => {
-    vi.useFakeTimers()
-    try {
-      const m = new GameManager(db, { generate: genFixed, now: () => Date.now() })
-      const evts: ManagerEvent[] = []
-      m.on('event', (e: ManagerEvent) => evts.push(e))
-      // alice (hôte) rejoint en premier, mais ne doit PAS gagner : ce test vérifie que le
-      // tableau est trié par rang, pas par ordre d'arrivée dans la partie.
-      const { code } = m.createGame(alice, 'x', 0, 'survival', 30_000)
-      await vi.advanceTimersByTimeAsync(0)
-      m.joinGame(bob, code)
-      m.startGame(alice.id, code) // alice et bob : 30000ms chacun
-      m.submitAnswer(bob.id, code, 'R0') // bob répond, gèle son chrono -> bob survivra
-      await vi.advanceTimersByTimeAsync(30_000) // alice n'a pas répondu -> éliminée, bob seul vivant
-      m.next(alice.id, code) // seul l'hôte peut faire avancer la partie, même éliminé
-      const finished = [...evts].reverse().find((e) => e.event === 'game:finished')!.payload as {
-        ranking: { userId: number; rank: number }[]
-      }
-      expect(finished.ranking.map((r) => r.rank)).toEqual([1, 2])
-      expect(finished.ranking[0]).toMatchObject({ userId: bob.id, rank: 1 })
-    } finally {
-      vi.useRealTimers()
+    const m = new GameManager(db, { generate: genFixed, now: () => clock.t })
+    const evts: ManagerEvent[] = []
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    // alice (hôte) rejoint en premier, mais ne doit PAS gagner : ce test vérifie que le
+    // tableau est trié par rang, pas par ordre d'arrivée dans la partie.
+    const { code } = m.createGame(alice, 'x', 0, 'survival', 1)
+    await tick()
+    m.joinGame(bob, code)
+    m.startGame(alice.id, code)
+    m.submitAnswer(bob.id, code, 'R0') // bob répond juste -> bob survivra
+    m.submitAnswer(alice.id, code, '') // alice perd son unique vie -> éliminée, bob seul vivant
+    m.next(alice.id, code) // seul l'hôte peut faire avancer la partie, même éliminé
+    const finished = [...evts].reverse().find((e) => e.event === 'game:finished')!.payload as {
+      ranking: { userId: number; rank: number }[]
     }
+    expect(finished.ranking.map((r) => r.rank)).toEqual([1, 2])
+    expect(finished.ranking[0]).toMatchObject({ userId: bob.id, rank: 1 })
   })
 })
 
@@ -916,7 +955,7 @@ describe('jokers', () => {
         generate: async (_theme, n) => Array.from({ length: n }, (_, i) => ({ text: `Q${i} ?`, answer: `R${i}`, accepted: [] })),
         now: () => clock.t,
       })
-      const { code } = m.createGame(alice, 'x', 0, 'survival', 60_000)
+      const { code } = m.createGame(alice, 'x', 0, 'survival', 3)
       await tick()
       m.joinGame(bob, code)
       m.startGame(alice.id, code)
@@ -928,28 +967,20 @@ describe('jokers', () => {
     const genSurvival = async (_theme: string | null, n: number) =>
       Array.from({ length: n }, (_, i) => ({ text: `Q${i} ?`, answer: `R${i}`, accepted: [] }))
 
-    beforeEach(() => {
-      vi.useFakeTimers()
-    })
-
-    afterEach(() => {
-      vi.useRealTimers()
-    })
-
     it('le départage à l’élimination reflète la pénalité de joker, pas le score capturé avant pénalité', async () => {
-      const m = new GameManager(db, { generate: genSurvival, now: () => Date.now() })
+      const m = new GameManager(db, { generate: genSurvival, now: () => clock.t })
       const evts: ManagerEvent[] = []
       m.on('event', (e: ManagerEvent) => evts.push(e))
-      const { code } = m.createGame(alice, 'x', 0, 'survival', 30_000)
-      await vi.advanceTimersByTimeAsync(0)
+      const { code } = m.createGame(alice, 'x', 0, 'survival', 1)
+      await tick()
       m.joinGame(bob, code)
       const carolRow = db.prepare("INSERT INTO users (pseudo, password_hash) VALUES ('carol', 'h')").run()
       const carol = { id: Number(carolRow.lastInsertRowid), pseudo: 'carol' }
       m.joinGame(carol, code)
-      m.startGame(alice.id, code) // tous à 30000ms
-      m.submitAnswer(alice.id, code, 'R0') // alice répond, gèle son chrono
+      m.startGame(alice.id, code) // tous à 1 vie
+      m.submitAnswer(alice.id, code, 'R0') // alice répond juste
       m.useJoker(bob.id, code, 'first_letter') // bob utilise le joker mais ne répond pas
-      await vi.advanceTimersByTimeAsync(30_000) // bob et carol épuisent leur chrono ensemble -> éliminés au même tick
+      m.endQuestion(code) // simule le timer : bob et carol perdent leur vie ensemble
       expect(m.getState(code, alice.id).status).toBe('reveal')
       m.next(alice.id, code) // alice seule vivante -> fin de partie
       const finished = [...evts].reverse().find((e) => e.event === 'game:finished')!.payload as {
@@ -1042,7 +1073,7 @@ describe('jokers', () => {
         generate: async (_theme, n) => Array.from({ length: n }, (_, i) => ({ text: `Q${i} ?`, answer: `R${i}`, accepted: [] })),
         now: () => clock.t,
       })
-      const { code } = m.createGame(alice, 'x', 0, 'survival', 60_000)
+      const { code } = m.createGame(alice, 'x', 0, 'survival', 3)
       await tick()
       m.joinGame(bob, code)
       m.startGame(alice.id, code)
@@ -1184,44 +1215,59 @@ describe('anti-triche — sortie de fenêtre (mode survie)', () => {
   const genFixed = async (_theme: string | null, n: number) =>
     Array.from({ length: n }, (_, i) => ({ text: `Q${i} ?`, answer: `R${i}`, accepted: [] }))
 
-  beforeEach(() => {
-    vi.useFakeTimers()
-  })
-
-  afterEach(() => {
-    vi.useRealTimers()
-  })
-
-  async function readySurvivalGame(initialMs: number): Promise<{ code: string; m: GameManager }> {
-    const m = new GameManager(db, { generate: genFixed, now: () => Date.now() })
-    const { code } = m.createGame(alice, 'x', 0, 'survival', initialMs)
-    await vi.advanceTimersByTimeAsync(0)
+  async function readySurvivalGame(lives: number): Promise<{ code: string; m: GameManager }> {
+    const m = new GameManager(db, { generate: genFixed, now: () => clock.t })
+    const { code } = m.createGame(alice, 'x', 0, 'survival', lives)
+    await tick()
     m.joinGame(bob, code)
     return { code, m }
   }
 
-  it('élimine immédiatement, sans attendre l’expiration du chrono', async () => {
-    const { code, m } = await readySurvivalGame(30_000)
-    const evts: ManagerEvent[] = []
-    m.on('event', (e: ManagerEvent) => evts.push(e))
-    m.startGame(alice.id, code)
-    m.reportWindowLeft(bob.id, code) // bien avant les 30s de chrono
-    expect(evts.find((e) => e.event === 'player:forfeited')?.payload).toMatchObject({
-      userId: bob.id,
-      penalty: 'eliminated',
-    })
-    expect(evts.find((e) => e.event === 'player:eliminated')?.payload).toMatchObject({ userIds: [bob.id] })
-    expect(m.getState(code, alice.id).status).toBe('reveal') // plus qu’alice, vivante -> fin de question
-    expect(m.getState(code, alice.id).survivors).toEqual([alice.id])
-  })
-  it('ignoré si déjà éliminé', async () => {
-    const { code, m } = await readySurvivalGame(30_000)
+  it('coûte -200 points et une vie (réponse annulée), comme une réponse fausse', async () => {
+    const { code, m } = await readySurvivalGame(3)
     const evts: ManagerEvent[] = []
     m.on('event', (e: ManagerEvent) => evts.push(e))
     m.startGame(alice.id, code)
     m.reportWindowLeft(bob.id, code)
+    expect(evts.find((e) => e.event === 'player:forfeited')?.payload).toMatchObject({
+      userId: bob.id,
+      penalty: 'lose_heart',
+    })
+    m.submitAnswer(alice.id, code, 'R0') // dernier vivant à répondre -> fin de question
+    const result = [...evts].reverse().find((e) => e.event === 'question:result')!.payload as {
+      results: { userId: number; points: number; forfeited: boolean }[]
+      playerLives?: Record<number, number>
+    }
+    expect(result.results.find((r) => r.userId === bob.id)).toMatchObject({ points: -200, forfeited: true })
+    expect(result.playerLives).toEqual({ [alice.id]: 3, [bob.id]: 2 })
+    expect(() => m.submitAnswer(bob.id, code, 'R0')).toThrow()
+  })
+  it('élimine le joueur si c’était sa dernière vie', async () => {
+    const { code, m } = await readySurvivalGame(1)
+    const evts: ManagerEvent[] = []
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    m.startGame(alice.id, code)
+    m.reportWindowLeft(bob.id, code)
+    m.submitAnswer(alice.id, code, 'R0')
+    expect(evts.find((e) => e.event === 'player:eliminated')?.payload).toMatchObject({ userIds: [bob.id] })
+    expect(m.getState(code, alice.id).status).toBe('reveal') // plus qu'alice, vivante -> fin de question
+    expect(m.getState(code, alice.id).survivors).toEqual([alice.id])
+  })
+  it('ignoré si déjà éliminé', async () => {
+    // le cas « déjà éliminé, question en cours » demande 3 joueurs
+    const { code, m } = await readySurvivalGame(1)
+    const evts: ManagerEvent[] = []
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    const carolRow = db.prepare("INSERT INTO users (pseudo, password_hash) VALUES ('carol', 'h')").run()
+    const carol = { id: Number(carolRow.lastInsertRowid), pseudo: 'carol' }
+    m.joinGame(carol, code)
+    m.startGame(alice.id, code)
+    m.submitAnswer(alice.id, code, 'R0')
+    m.submitAnswer(bob.id, code, 'R0')
+    m.submitAnswer(carol.id, code, '') // carol éliminée
+    m.next(alice.id, code) // question suivante, carol spectatrice
     evts.length = 0
-    m.reportWindowLeft(bob.id, code) // déjà éliminé
+    m.reportWindowLeft(carol.id, code) // déjà éliminée
     expect(evts.find((e) => e.event === 'player:forfeited')).toBeUndefined()
   })
 })

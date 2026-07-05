@@ -4,6 +4,7 @@ import GlassCard from '../components/GlassCard'
 import NeonButton from '../components/NeonButton'
 import NeonInput from '../components/NeonInput'
 import CircularTimer from '../components/CircularTimer'
+import Hearts from '../components/Hearts'
 import PlayerChip from '../components/PlayerChip'
 import type { Player } from './types'
 
@@ -23,7 +24,8 @@ type Props = {
   inputRef: Ref<HTMLInputElement>
   mode: 'normal' | 'survival'
   survivors?: number[]
-  playerRemaining?: Record<number, number>
+  playerLives?: Record<number, number>
+  livesTotal?: number
   isEliminated?: boolean
   jokerAvailable: boolean
   jokerUsesLeft: number
@@ -54,7 +56,8 @@ export default function QuestionScreen({
   inputRef,
   mode,
   survivors,
-  playerRemaining,
+  playerLives,
+  livesTotal,
   isEliminated = false,
   jokerAvailable,
   jokerUsesLeft,
@@ -166,8 +169,8 @@ export default function QuestionScreen({
           const alive = mode !== 'survival' || survivors === undefined || survivors.includes(p.userId)
           return (
             <div key={p.userId} className="flex flex-col items-center gap-1">
-              {mode === 'survival' && alive && playerRemaining && (
-                <CircularTimer remainingMs={playerRemaining[p.userId] ?? 0} totalMs={totalMs} size="sm" />
+              {mode === 'survival' && livesTotal !== undefined && (
+                <Hearts lives={alive ? (playerLives?.[p.userId] ?? livesTotal) : 0} total={livesTotal} />
               )}
               <PlayerChip
                 pseudo={p.pseudo}
