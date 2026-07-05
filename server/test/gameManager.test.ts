@@ -528,4 +528,31 @@ describe('awards de fin de partie', () => {
     await playFullGame(manager) // manager global du beforeEach, sans generateAwards
     expect(events.some((e) => e.event === 'awards:ready' || e.event === 'awards:failed')).toBe(false)
   })
+
+  it('lance la génération dès le dernier reveal, une seule fois, et émet au podium', async () => {
+    let calls = 0
+    const { m, evts } = awardsManager(async (players) => {
+      calls++
+      return players.map((p) => ({ userId: p.userId, title: `Titre ${p.pseudo}`, reason: 'Parce que.' }))
+    })
+    const { code } = m.createGame(alice, 'la France', 2)
+    await tick()
+    m.joinGame(bob, code)
+    m.startGame(alice.id, code)
+    m.submitAnswer(alice.id, code, 'Paris')
+    m.submitAnswer(bob.id, code, '')
+    m.next(alice.id, code)
+    m.submitAnswer(alice.id, code, 'Hugo')
+    m.submitAnswer(bob.id, code, '')
+    // Dernier reveal atteint : la génération est déjà partie, mais rien n'est émis.
+    expect(calls).toBe(1)
+    expect(evts.some((e) => e.event === 'awards:ready')).toBe(false)
+    m.next(alice.id, code)
+    await tick()
+    expect(calls).toBe(1) // pas de double lancement au finishGame
+    const ready = [...evts].reverse().find((e) => e.event === 'awards:ready')!
+    expect(ready).toBeDefined()
+    const payload = ready.payload as { awards: { pseudo: string }[] }
+    expect(payload.awards.map((a) => a.pseudo)).toEqual(['bob', 'alice'])
+  })
 })

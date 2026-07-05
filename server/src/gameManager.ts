@@ -54,6 +54,7 @@ type LiveGame = {
   remainingMs: Map<number, number>
   eliminated: Map<number, { order: number; scoreAtElimination: number }>
   pendingBatch?: Promise<void>
+  awardsPromise?: Promise<{ userId: number; pseudo: string; title: string; reason: string }[]>
 }
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -440,6 +441,9 @@ export class GameManager extends EventEmitter {
           : game.currentIndex === game.questions.length - 1,
       fastest,
     })
+    if (game.mode === 'normal' && game.currentIndex === game.questions.length - 1) {
+      this.startAwards(game)
+    }
   }
 
   next(userId: number, code: string) {
@@ -458,17 +462,17 @@ export class GameManager extends EventEmitter {
     for (const r of ranking) upd.run(r.score, r.rank, game.id, r.userId)
     this.updateDbStatus(game, 'finished')
     this.send(game.code, 'game:finished', { ranking })
-    this.runAwards(game, ranking)
+    this.runAwards(game)
     this.games.delete(game.code)
   }
 
-  // Awards de fin de partie : lancés en fire-and-forget après game:finished.
-  // La partie sort de la map live juste après, donc tout ce qu'il faut est
-  // capturé ici ; les réponses sont relues depuis SQLite où finalizeQuestion
-  // les a déjà persistées. Éphémère : rien n'est stocké.
-  private runAwards(game: LiveGame, ranking: { userId: number; pseudo: string; score: number; rank: number }[]) {
+  // Lance la génération des awards (idempotent). Appelé dès le dernier reveal
+  // pour masquer la latence (~7 s) pendant que les joueurs lisent les résultats ;
+  // finishGame sert de filet si ce démarrage anticipé n'a pas eu lieu (mode survie).
+  private startAwards(game: LiveGame) {
     const generateAwards = this.opts.generateAwards
-    if (!generateAwards) return
+    if (!generateAwards || game.awardsPromise) return
+    const ranking = this.ranking(game)
     const rows = this.db
       .prepare(
         `SELECT q.idx, q.text, q.answer, a.user_id, a.text AS given, a.status, a.response_ms
@@ -501,16 +505,25 @@ export class GameManager extends EventEmitter {
           }
         }),
       }))
-    const code = game.code
     const pseudoById = new Map(players.map((p) => [p.userId, p.pseudo]))
     const orderById = new Map(players.map((p, i) => [p.userId, i]))
-    generateAwards(players)
-      .then((awards) => {
-        const sorted = [...awards].sort((a, b) => orderById.get(a.userId)! - orderById.get(b.userId)!)
-        this.send(code, 'awards:ready', {
-          awards: sorted.map((a) => ({ ...a, pseudo: pseudoById.get(a.userId)! })),
-        })
-      })
+    game.awardsPromise = generateAwards(players).then((awards) =>
+      [...awards]
+        .sort((a, b) => orderById.get(a.userId)! - orderById.get(b.userId)!)
+        .map((a) => ({ ...a, pseudo: pseudoById.get(a.userId)! }))
+    )
+    // Marque la promesse comme gérée : si la partie n'atteint jamais finishGame,
+    // un rejet ne doit pas provoquer d'unhandledRejection.
+    game.awardsPromise.catch(() => {})
+  }
+
+  // Émission à la fin de partie : awards prêts (ou en cours) → awards:ready / awards:failed.
+  private runAwards(game: LiveGame) {
+    if (!this.opts.generateAwards) return
+    this.startAwards(game)
+    const code = game.code
+    game.awardsPromise!
+      .then((awards) => this.send(code, 'awards:ready', { awards }))
       .catch(() => this.send(code, 'awards:failed', {}))
   }
 
