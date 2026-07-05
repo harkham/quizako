@@ -3,13 +3,20 @@ import { motion } from 'motion/react'
 import GlassCard from '../components/GlassCard'
 import NeonButton from '../components/NeonButton'
 import AnimatedNumber from '../components/AnimatedNumber'
-import type { QuestionResult } from './types'
+import type { QuestionResult, VoteView } from './types'
 
-type Props = { result: QuestionResult; isHost: boolean; onNext: () => void }
+type Props = {
+  result: QuestionResult
+  votes: VoteView[]
+  myUserId: number
+  isHost: boolean
+  onVote: (authorUserId: number, accept: boolean) => void
+  onNext: () => void
+}
 
 const MEDALS = ['text-gold', 'text-silver', 'text-bronze']
 
-export default function RevealScreen({ result, isHost, onNext }: Props) {
+export default function RevealScreen({ result, votes, myUserId, isHost, onVote, onNext }: Props) {
   const pointsByUser = useMemo(
     () => new Map(result.results.map((r) => [r.userId, r.points])),
     [result]
@@ -34,57 +41,109 @@ export default function RevealScreen({ result, isHost, onNext }: Props) {
   }, [result, previousOrder])
 
   return (
-    <div className="flex flex-col gap-5">
-      <GlassCard glow="cyan" className="text-center">
-        <p className="text-sm tracking-widest text-slate-400 uppercase">La réponse était</p>
-        <motion.h2
-          initial={{ opacity: 0, scale: 0.7, filter: 'blur(8px)' }}
-          animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
-          transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
-          className="mt-2 font-display text-3xl font-black text-neon-cyan"
-        >
-          {result.answer}
-        </motion.h2>
-        {result.fastest && (
-          <motion.p
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.5 }}
-            className="mt-3 text-sm text-amber-300"
+    <div className="grid gap-5 lg:grid-cols-[1fr_320px] lg:items-start">
+      <div className="flex flex-col gap-5">
+        <GlassCard glow="cyan" className="text-center">
+          <p className="text-sm tracking-widest text-slate-400 uppercase">La réponse était</p>
+          <motion.h2
+            initial={{ opacity: 0, scale: 0.7, filter: 'blur(8px)' }}
+            animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
+            transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
+            className="mt-2 font-display text-3xl font-black text-neon-cyan"
           >
-            ⚡ Le plus rapide : <span className="font-semibold">{result.fastest.pseudo}</span>{' '}
-            ({(result.fastest.responseMs / 1000).toFixed(1).replace('.', ',')} s)
-          </motion.p>
-        )}
-      </GlassCard>
-
-      <GlassCard className="flex flex-col gap-2">
-        {result.results.map((r, i) => (
-          <motion.div
-            key={r.userId}
-            initial={{ opacity: 0, x: -24 }}
-            animate={{ opacity: 1, x: 0 }}
-            transition={{ delay: 0.3 + i * 0.12 }}
-            className="flex items-center gap-3 rounded-lg px-3 py-2 odd:bg-white/[0.03]"
-          >
-            <span className="text-lg">{r.correct ? '✅' : '❌'}</span>
-            <span className="font-medium">{r.pseudo}</span>
-            <span className="min-w-0 flex-1 truncate text-sm text-slate-400">
-              {r.text ? `« ${r.text} »` : '—'}
-            </span>
-            <span
-              className={`font-display text-sm font-bold ${r.points > 0 ? 'text-neon-cyan' : 'text-slate-500'}`}
+            {result.answer}
+          </motion.h2>
+          {result.fastest && (
+            <motion.p
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.5 }}
+              className="mt-3 text-sm text-amber-300"
             >
-              +{r.points}
-            </span>
-          </motion.div>
-        ))}
-      </GlassCard>
+              ⚡ Le plus rapide : <span className="font-semibold">{result.fastest.pseudo}</span>{' '}
+              ({(result.fastest.responseMs / 1000).toFixed(1).replace('.', ',')} s)
+            </motion.p>
+          )}
+        </GlassCard>
 
-      <GlassCard className="flex flex-col gap-2">
+        <GlassCard className="flex flex-col gap-2">
+          {result.results.map((r, i) => (
+            <motion.div
+              key={r.userId}
+              initial={{ opacity: 0, x: -24 }}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ delay: 0.3 + i * 0.12 }}
+              className="flex items-center gap-3 rounded-lg px-3 py-2 odd:bg-white/[0.03]"
+            >
+              <span className="text-lg">{r.correct === null ? '⏳' : r.correct ? '✅' : '❌'}</span>
+              <span className="font-medium">{r.pseudo}</span>
+              <span className="min-w-0 flex-1 truncate text-sm text-slate-400">
+                {r.text ? `« ${r.text} »` : '—'}
+              </span>
+              <span
+                className={`font-display text-sm font-bold ${r.points > 0 ? 'text-neon-cyan' : 'text-slate-500'}`}
+              >
+                +{r.points}
+              </span>
+            </motion.div>
+          ))}
+        </GlassCard>
+
+        {votes.map((v) => {
+          const isAuthor = v.authorUserId === myUserId
+          const canVote = !isAuthor && !v.voted
+          return (
+            <GlassCard key={v.authorUserId} glow="violet" className="flex flex-col gap-3">
+              <h3 className="text-center font-display text-sm font-bold tracking-widest uppercase">
+                Cette réponse est-elle valable ?
+              </h3>
+              <p className="text-center text-sm text-slate-400">
+                <strong className="text-slate-200">{v.pseudo}</strong> a répondu : «&nbsp;{v.text}&nbsp;»
+              </p>
+              {isAuthor ? (
+                <p className="text-center text-sm text-slate-400">En attente du vote des autres joueurs sur ta réponse…</p>
+              ) : v.voted ? (
+                <p className="text-center text-sm text-slate-400">Vote enregistré, en attente des autres joueurs…</p>
+              ) : (
+                <div className="flex justify-center gap-3">
+                  <NeonButton variant="success" disabled={!canVote} onClick={() => onVote(v.authorUserId, true)}>
+                    ✓ Accepter
+                  </NeonButton>
+                  <NeonButton variant="danger" disabled={!canVote} onClick={() => onVote(v.authorUserId, false)}>
+                    ✗ Refuser
+                  </NeonButton>
+                </div>
+              )}
+              <p className="text-center text-xs text-slate-500">
+                {v.yes} pour · {v.no} contre
+              </p>
+            </GlassCard>
+          )
+        })}
+
+        {isHost && votes.length === 0 && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ delay: 1.2 }}
+            className="flex justify-center"
+          >
+            <NeonButton size="lg" onClick={onNext}>
+              {result.isLast ? '🏆 Voir le podium' : 'Question suivante →'}
+            </NeonButton>
+          </motion.div>
+        )}
+      </div>
+
+      <GlassCard className="flex flex-col gap-2 lg:sticky lg:top-4">
         <h3 className="mb-1 text-center font-display text-sm font-bold tracking-widest text-slate-300 uppercase">
-          Classement
+          Classement{result.provisionalRanking ? ' (provisoire)' : ''}
         </h3>
+        {votes.length > 0 && (
+          <p className="mb-1 text-center text-xs text-slate-500">
+            Des réponses ambiguës sont en cours de vote ci-dessus.
+          </p>
+        )}
         {order.map((r) => {
           const finalEntry = result.ranking.find((x) => x.userId === r.userId)!
           const prevScore = finalEntry.score - (pointsByUser.get(r.userId) ?? 0)
@@ -112,19 +171,6 @@ export default function RevealScreen({ result, isHost, onNext }: Props) {
           )
         })}
       </GlassCard>
-
-      {isHost && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 1.2 }}
-          className="flex justify-center"
-        >
-          <NeonButton size="lg" onClick={onNext}>
-            {result.isLast ? '🏆 Voir le podium' : 'Question suivante →'}
-          </NeonButton>
-        </motion.div>
-      )}
     </div>
   )
 }

@@ -8,8 +8,16 @@ import { normalizeText } from './generation.js'
 
 export type ManagerEvent = { code: string; event: string; payload: unknown; toUserId?: number }
 export type GameMode = 'normal' | 'survival'
-export type GameStatus = 'generating' | 'lobby' | 'question' | 'validating' | 'reveal' | 'finished' | 'failed'
+export type GameStatus = 'generating' | 'lobby' | 'question' | 'reveal' | 'finished' | 'failed'
 export type PlayerView = { userId: number; pseudo: string; score: number; connected: boolean }
+export type VoteView = {
+  authorUserId: number
+  pseudo: string
+  text: string
+  yes: number
+  no: number
+  voted: boolean
+}
 export type GameState = {
   code: string
   theme: string
@@ -21,8 +29,7 @@ export type GameState = {
   players: PlayerView[]
   question?: { index: number; total: number; text: string; remainingMs: number }
   answeredUserIds?: number[]
-  pendingValidation?: { userId: number; pseudo: string; text: string }[]
-  canonicalAnswer?: string
+  votes?: VoteView[]
   error?: string
   survivors?: number[]
   playerRemainingMs?: Record<number, number>
@@ -31,8 +38,19 @@ export type GameState = {
 type LiveAnswer = {
   text: string
   responseMs: number
-  status: 'pending' | 'auto_validated' | 'host_validated' | 'rejected'
+  status: 'pending' | 'auto_validated' | 'vote_validated' | 'rejected'
   points: number
+}
+
+type ActiveVote = {
+  questionId: number
+  authorUserId: number
+  pseudo: string
+  text: string
+  responseMs: number
+  totalMs: number
+  ballots: Map<number, boolean>
+  timer: ReturnType<typeof setTimeout>
 }
 
 export type QuestionReview = {
@@ -64,6 +82,7 @@ type LiveGame = {
   eliminated: Map<number, { order: number; scoreAtElimination: number }>
   pendingBatch?: Promise<void>
   awardsPromise?: Promise<{ userId: number; pseudo: string; title: string; reason: string }[]>
+  activeVotes: Map<number, ActiveVote>
 }
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -75,17 +94,20 @@ export type ManagerOptions = {
   generate: (theme: string | null, n: number, exclude: ExcludeHistory) => Promise<GeneratedQuestion[]>
   generateAwards?: (players: AwardsPlayerData[]) => Promise<Award[]>
   questionMs?: number
+  voteMs?: number
   now?: () => number
 }
 
 export class GameManager extends EventEmitter {
   private games = new Map<string, LiveGame>()
   private questionMs: number
+  private voteMs: number
   private now: () => number
 
   constructor(private db: DB, private opts: ManagerOptions) {
     super()
     this.questionMs = opts.questionMs ?? 25_000
+    this.voteMs = opts.voteMs ?? 15_000
     this.now = opts.now ?? Date.now
   }
 
@@ -184,6 +206,7 @@ export class GameManager extends EventEmitter {
       answers: new Map(),
       remainingMs: new Map(),
       eliminated: new Map(),
+      activeVotes: new Map(),
     }
     this.games.set(code, game)
     this.addPlayer(game, user)
@@ -441,37 +464,7 @@ export class GameManager extends EventEmitter {
       if (!a.text) a.status = 'rejected'
       else if (isMatch(a.text, q.answer, q.accepted)) a.status = 'auto_validated'
     }
-    const pending = [...game.answers.entries()].filter(([, a]) => a.status === 'pending')
-    if (pending.length > 0) {
-      game.status = 'validating'
-      this.send(code, 'game:state', this.stateOf(game))
-      this.send(
-        code,
-        'validation:pending',
-        {
-          canonical: q.answer,
-          answers: pending.map(([userId, a]) => ({
-            userId,
-            pseudo: game.players.get(userId)!.pseudo,
-            text: a.text,
-          })),
-        },
-        game.hostUserId
-      )
-    } else {
-      this.finalizeQuestion(game)
-    }
-  }
-
-  hostValidate(userId: number, code: string, targetUserId: number, accepted: boolean) {
-    const game = this.mustGet(code)
-    this.mustBeHost(game, userId)
-    if (game.status !== 'validating') throw new Error('Aucune validation en cours.')
-    const answer = game.answers.get(targetUserId)
-    if (!answer || answer.status !== 'pending') throw new Error('Réponse déjà traitée.')
-    answer.status = accepted ? 'host_validated' : 'rejected'
-    const stillPending = [...game.answers.values()].some((a) => a.status === 'pending')
-    if (!stillPending) this.finalizeQuestion(game)
+    this.finalizeQuestion(game)
   }
 
   private finalizeQuestion(game: LiveGame) {
@@ -479,17 +472,19 @@ export class GameManager extends EventEmitter {
     const insert = this.db.prepare(
       'INSERT INTO answers (question_id, user_id, text, status, response_ms, points) VALUES (?, ?, ?, ?, ?, ?)'
     )
-    const results: { userId: number; pseudo: string; text: string; correct: boolean; points: number }[] = []
+    const results: { userId: number; pseudo: string; text: string; correct: boolean | null; points: number }[] = []
     let fastest: { userId: number; pseudo: string; responseMs: number } | undefined
     const totalMs = game.mode === 'survival' ? game.initialMs : this.questionMs
+    const toVote: { userId: number; pseudo: string; text: string; responseMs: number }[] = []
     for (const [userId, p] of game.players) {
       const a = game.answers.get(userId)
       if (a) {
-        const correct = a.status === 'auto_validated' || a.status === 'host_validated'
+        const correct = a.status === 'pending' ? null : a.status === 'auto_validated'
         a.points = correct ? computePoints(a.responseMs, totalMs) : 0
         p.score += a.points
         insert.run(q.id, userId, a.text, a.status, a.responseMs, a.points)
         results.push({ userId, pseudo: p.pseudo, text: a.text, correct, points: a.points })
+        if (a.status === 'pending') toVote.push({ userId, pseudo: p.pseudo, text: a.text, responseMs: a.responseMs })
         if (correct && (fastest === undefined || a.responseMs < fastest.responseMs)) {
           fastest = { userId, pseudo: p.pseudo, responseMs: a.responseMs }
         }
@@ -498,18 +493,99 @@ export class GameManager extends EventEmitter {
       }
     }
     game.status = 'reveal'
+    const votes: VoteView[] = toVote.map((v) => {
+      this.openVote(game, q.id, v.userId, v.pseudo, v.text, v.responseMs, totalMs)
+      return { authorUserId: v.userId, pseudo: v.pseudo, text: v.text, yes: 0, no: 0, voted: false }
+    })
     this.send(game.code, 'question:result', {
       index: game.currentIndex,
       answer: q.answer,
       results,
       ranking: this.ranking(game),
+      provisionalRanking: votes.length > 0,
+      votes,
       isLast:
         game.mode === 'survival'
           ? this.livingIds(game).length <= 1
           : game.currentIndex === game.questions.length - 1,
       fastest,
     })
-    if (game.mode === 'normal' && game.currentIndex === game.questions.length - 1) {
+    if (game.mode === 'normal' && game.currentIndex === game.questions.length - 1 && game.activeVotes.size === 0) {
+      this.startAwards(game)
+    }
+  }
+
+  // Réponse ambiguë : vote de tous les joueurs (hors l'auteur), en parallèle des
+  // éventuels autres votes de la même question. Majorité des votes exprimés ;
+  // égalité (y compris 0 vote) = réponse refusée. Bloque le passage à la question
+  // suivante tant qu'il reste un vote actif (voir next()).
+  private openVote(
+    game: LiveGame,
+    questionId: number,
+    authorUserId: number,
+    pseudo: string,
+    text: string,
+    responseMs: number,
+    totalMs: number
+  ) {
+    const timer = setTimeout(() => this.resolveVote(game, authorUserId), this.voteMs)
+    timer.unref?.()
+    game.activeVotes.set(authorUserId, {
+      questionId,
+      authorUserId,
+      pseudo,
+      text,
+      responseMs,
+      totalMs,
+      ballots: new Map(),
+      timer,
+    })
+  }
+
+  castVote(userId: number, code: string, authorUserId: number, accept: boolean) {
+    const game = this.mustGet(code)
+    const current = game.activeVotes.get(authorUserId)
+    if (!current) throw new Error('Aucun vote en cours.')
+    if (!game.players.has(userId)) throw new Error('Vous ne participez pas à cette partie.')
+    if (userId === authorUserId) throw new Error('Vous ne pouvez pas voter sur votre propre réponse.')
+    if (current.ballots.has(userId)) throw new Error('Vous avez déjà voté.')
+    current.ballots.set(userId, accept)
+    const yes = [...current.ballots.values()].filter(Boolean).length
+    const no = current.ballots.size - yes
+    this.send(code, 'vote:tally', { authorUserId, yes, no })
+    const eligible = [...game.players.keys()].filter((id) => id !== authorUserId)
+    if (eligible.every((id) => current.ballots.has(id))) this.resolveVote(game, authorUserId)
+  }
+
+  private resolveVote(game: LiveGame, authorUserId: number) {
+    const current = game.activeVotes.get(authorUserId)
+    if (!current) return
+    clearTimeout(current.timer)
+    game.activeVotes.delete(authorUserId)
+    const yes = [...current.ballots.values()].filter(Boolean).length
+    const no = current.ballots.size - yes
+    const accepted = yes > no
+    const points = accepted ? computePoints(current.responseMs, current.totalMs) : 0
+    this.db
+      .prepare('UPDATE answers SET status = ?, points = ? WHERE question_id = ? AND user_id = ?')
+      .run(accepted ? 'vote_validated' : 'rejected', points, current.questionId, authorUserId)
+    const player = game.players.get(authorUserId)
+    if (player) player.score += points
+    this.send(game.code, 'vote:result', {
+      authorUserId,
+      pseudo: current.pseudo,
+      accepted,
+      yes,
+      no,
+      points,
+      ranking: this.ranking(game),
+    })
+    if (
+      game.mode === 'normal' &&
+      game.status === 'reveal' &&
+      game.currentIndex === game.questions.length - 1 &&
+      game.activeVotes.size === 0
+    ) {
       this.startAwards(game)
     }
   }
@@ -518,6 +594,7 @@ export class GameManager extends EventEmitter {
     const game = this.mustGet(code)
     this.mustBeHost(game, userId)
     if (game.status !== 'reveal') throw new Error('La question n’est pas terminée.')
+    if (game.activeVotes.size > 0) throw new Error('Des votes sont encore en cours sur cette question.')
     const isOver = game.mode === 'survival' ? this.livingIds(game).length <= 1 : game.currentIndex >= game.questions.length - 1
     if (isOver) this.finishGame(game)
     else this.startQuestion(game, game.currentIndex + 1)
@@ -554,7 +631,7 @@ export class GameManager extends EventEmitter {
           userId: p.userId,
           pseudo: p.pseudo,
           text: row?.given ?? '',
-          correct: row?.status === 'auto_validated' || row?.status === 'host_validated',
+          correct: row?.status === 'auto_validated' || row?.status === 'vote_validated',
           points: row?.points ?? 0,
         }
       }),
@@ -609,7 +686,7 @@ export class GameManager extends EventEmitter {
             question: q.text,
             canonical: q.answer,
             given: row?.given ?? '',
-            correct: row?.status === 'auto_validated' || row?.status === 'host_validated',
+            correct: row?.status === 'auto_validated' || row?.status === 'vote_validated',
             responseMs: row?.response_ms ?? null,
           }
         }),
@@ -706,12 +783,19 @@ export class GameManager extends EventEmitter {
       }
       state.answeredUserIds = [...game.answers.keys()]
     }
-    if (game.status === 'validating' && userId === game.hostUserId) {
-      const q = game.questions[game.currentIndex]
-      state.canonicalAnswer = q.answer
-      state.pendingValidation = [...game.answers.entries()]
-        .filter(([, a]) => a.status === 'pending')
-        .map(([uid, a]) => ({ userId: uid, pseudo: game.players.get(uid)!.pseudo, text: a.text }))
+    if (game.status === 'reveal' && game.activeVotes.size > 0) {
+      state.votes = [...game.activeVotes.values()].map((v) => {
+        const yes = [...v.ballots.values()].filter(Boolean).length
+        const no = v.ballots.size - yes
+        return {
+          authorUserId: v.authorUserId,
+          pseudo: v.pseudo,
+          text: v.text,
+          yes,
+          no,
+          voted: userId !== undefined && v.ballots.has(userId),
+        }
+      })
     }
     if (game.mode === 'survival') {
       state.survivors = this.livingIds(game)

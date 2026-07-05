@@ -3,7 +3,7 @@ export type Player = { userId: number; pseudo: string; score: number; connected:
 export type GameState = {
   code: string
   theme: string
-  status: 'generating' | 'lobby' | 'question' | 'validating' | 'reveal' | 'finished' | 'failed'
+  status: 'generating' | 'lobby' | 'question' | 'reveal' | 'finished' | 'failed'
   hostUserId: number
   mode: 'normal' | 'survival'
   numQuestions: number
@@ -14,20 +14,28 @@ export type GameState = {
   playerRemainingMs?: Record<number, number>
   question?: { index: number; total: number; text: string; remainingMs: number }
   answeredUserIds?: number[]
-  pendingValidation?: PendingAnswer[]
-  canonicalAnswer?: string
+  votes?: VoteView[]
   error?: string
 }
 
-export type PendingAnswer = { userId: number; pseudo: string; text: string }
+export type VoteView = {
+  authorUserId: number
+  pseudo: string
+  text: string
+  yes: number
+  no: number
+  voted: boolean
+}
 
 export type QuestionResult = {
   index: number
   answer: string
-  results: { userId: number; pseudo: string; text: string; correct: boolean; points: number }[]
+  results: { userId: number; pseudo: string; text: string; correct: boolean | null; points: number }[]
   ranking: { userId: number; pseudo: string; score: number; rank: number }[]
   fastest?: { userId: number; pseudo: string; responseMs: number }
   isLast: boolean
+  provisionalRanking: boolean
+  votes: VoteView[]
 }
 
 export type Ranking = { userId: number; pseudo: string; score: number; rank: number }[]

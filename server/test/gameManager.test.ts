@@ -446,16 +446,15 @@ describe('déroulement d’une question', () => {
     manager.submitAnswer(alice.id, code, 'paris')
     clock.t += 5_000
     manager.submitAnswer(bob.id, code, 'Lyon') // faux mais soumis → endQuestion (tous ont répondu)
-    // pas de pending à valider : "Lyon" ne matche pas mais n'est pas vide → si, pending !
-    expect(manager.getState(code, alice.id).status).toBe('validating')
-    manager.hostValidate(alice.id, code, bob.id, false)
+    // "Lyon" ne matche pas le canonique : la réponse reste en attente de vote, mais ne bloque plus la partie.
+    expect(manager.getState(code, alice.id).status).toBe('reveal')
     const result = last('question:result')!.payload as {
-      results: { userId: number; correct: boolean; points: number }[]
+      results: { userId: number; correct: boolean | null; points: number }[]
     }
     const aliceRes = result.results.find((r) => r.userId === alice.id)!
     const bobRes = result.results.find((r) => r.userId === bob.id)!
     expect(aliceRes).toMatchObject({ correct: true, points: 900 }) // 500 + 500*20000/25000
-    expect(bobRes).toMatchObject({ correct: false, points: 0 })
+    expect(bobRes).toMatchObject({ correct: null, points: 0 })
   })
   it('fin du timer : les non-répondants ont 0, réponse hors délai refusée', async () => {
     const code = await readyGame()
@@ -500,26 +499,179 @@ describe('déroulement d’une question', () => {
   })
 })
 
-describe('validation par l’hôte', () => {
-  it('accepte une réponse approximative → points avec bonus basé sur l’heure de soumission', async () => {
+describe('vote sur réponse ambiguë', () => {
+  function addCarol(m: GameManager, code: string) {
+    const r = db.prepare("INSERT INTO users (pseudo, password_hash) VALUES ('carol', 'h')").run()
+    const carol = { id: Number(r.lastInsertRowid), pseudo: 'carol' }
+    m.joinGame(carol, code)
+    return carol
+  }
+
+  it('une réponse ambiguë ouvre un vote sur l’écran de résultat et bloque le passage à la question suivante', async () => {
     const code = await readyGame()
+    manager.startGame(alice.id, code)
+    manager.submitAnswer(alice.id, code, 'Paris')
+    manager.submitAnswer(bob.id, code, 'Lyon') // ambigu
+    const state = manager.getState(code, alice.id)
+    expect(state.status).toBe('reveal')
+    expect(state.votes).toMatchObject([{ authorUserId: bob.id, pseudo: 'bob', text: 'Lyon', yes: 0, no: 0, voted: false }])
+    const result = last('question:result')!.payload as { provisionalRanking: boolean; votes: unknown[] }
+    expect(result.provisionalRanking).toBe(true)
+    expect(result.votes).toHaveLength(1)
+    expect(() => manager.next(alice.id, code)).toThrow(/votes sont encore en cours/)
+  })
+
+  it('sans réponse ambiguë, aucun vote ne s’ouvre et le passage est immédiat', async () => {
+    const code = await readyGame()
+    manager.startGame(alice.id, code)
+    manager.submitAnswer(alice.id, code, 'Paris')
+    manager.submitAnswer(bob.id, code, 'Paris')
+    expect(manager.getState(code, alice.id).votes).toBeUndefined()
+    manager.next(alice.id, code)
+    expect(manager.getState(code, alice.id).status).toBe('question')
+  })
+
+  it('une fois le vote résolu, le passage à la question suivante redevient possible', async () => {
+    const code = await readyGame()
+    const carol = addCarol(manager, code)
+    manager.startGame(alice.id, code)
+    manager.submitAnswer(bob.id, code, 'pariss') // ambigu
+    manager.submitAnswer(alice.id, code, 'Paris')
+    manager.submitAnswer(carol.id, code, 'Paris')
+    manager.castVote(alice.id, code, bob.id, true)
+    manager.castVote(carol.id, code, bob.id, true) // tous les votants ont voté → résolution immédiate
+    expect(manager.getState(code, alice.id).votes).toBeUndefined()
+    manager.next(alice.id, code)
+    expect(manager.getState(code, alice.id).status).toBe('question')
+  })
+
+  it('deux réponses ambiguës sur la même question sont votées en parallèle et se résolvent indépendamment', async () => {
+    const code = await readyGame()
+    const carol = addCarol(manager, code)
+    manager.startGame(alice.id, code)
+    manager.submitAnswer(bob.id, code, 'pariss') // ambigu
+    manager.submitAnswer(carol.id, code, 'paname') // ambigu aussi
+    manager.submitAnswer(alice.id, code, 'Paris')
+    expect(manager.getState(code, alice.id).votes).toHaveLength(2)
+    manager.castVote(alice.id, code, bob.id, true)
+    manager.castVote(carol.id, code, bob.id, true) // résout uniquement le vote sur la réponse de bob
+    const remaining = manager.getState(code, alice.id).votes
+    expect(remaining).toMatchObject([{ authorUserId: carol.id }])
+    expect(() => manager.next(alice.id, code)).toThrow(/votes sont encore en cours/)
+    manager.castVote(alice.id, code, carol.id, true)
+    manager.castVote(bob.id, code, carol.id, true)
+    expect(manager.getState(code, alice.id).votes).toBeUndefined()
+    manager.next(alice.id, code) // les deux votes sont résolus → passage possible
+    expect(manager.getState(code, alice.id).status).toBe('question')
+  })
+
+  it('majorité pour → réponse validée, points calculés sur le temps de réponse initial', async () => {
+    const code = await readyGame()
+    const carol = addCarol(manager, code)
     manager.startGame(alice.id, code)
     clock.t += 10_000
-    manager.submitAnswer(bob.id, code, 'pariss') // typo → pending
-    manager.endQuestion(code)
-    expect(manager.getState(code, alice.id).status).toBe('validating')
-    const pending = last('validation:pending')!
-    expect(pending.toUserId).toBe(alice.id)
-    manager.hostValidate(alice.id, code, bob.id, true)
-    const result = last('question:result')!.payload as { results: { userId: number; points: number }[] }
-    expect(result.results.find((r) => r.userId === bob.id)!.points).toBe(800) // 500 + 500*15000/25000
+    manager.submitAnswer(bob.id, code, 'pariss') // ambigu, répond à 10s
+    manager.submitAnswer(alice.id, code, 'Paris')
+    manager.submitAnswer(carol.id, code, 'Paris')
+    manager.castVote(alice.id, code, bob.id, true)
+    manager.castVote(carol.id, code, bob.id, true) // 2 pour, 0 contre → résolution immédiate
+    const result = last('vote:result')!.payload as {
+      authorUserId: number
+      accepted: boolean
+      yes: number
+      no: number
+      points: number
+    }
+    expect(result).toMatchObject({ authorUserId: bob.id, accepted: true, yes: 2, no: 0 })
+    expect(result.points).toBe(800) // 500 + 500*15000/25000
   })
-  it('seul l’hôte valide', async () => {
+
+  it('majorité contre → réponse rejetée, 0 point', async () => {
     const code = await readyGame()
+    const carol = addCarol(manager, code)
     manager.startGame(alice.id, code)
     manager.submitAnswer(bob.id, code, 'pariss')
-    manager.endQuestion(code)
-    expect(() => manager.hostValidate(bob.id, code, bob.id, true)).toThrow()
+    manager.submitAnswer(alice.id, code, 'Paris')
+    manager.submitAnswer(carol.id, code, 'Paris')
+    manager.castVote(alice.id, code, bob.id, false)
+    manager.castVote(carol.id, code, bob.id, false)
+    const result = last('vote:result')!.payload as { accepted: boolean; points: number }
+    expect(result).toMatchObject({ accepted: false, points: 0 })
+  })
+
+  it('égalité des voix → réponse considérée comme fausse', async () => {
+    const code = await readyGame()
+    const carol = addCarol(manager, code)
+    manager.startGame(alice.id, code)
+    manager.submitAnswer(bob.id, code, 'pariss')
+    manager.submitAnswer(alice.id, code, 'Paris')
+    manager.submitAnswer(carol.id, code, 'Paris')
+    manager.castVote(alice.id, code, bob.id, true)
+    manager.castVote(carol.id, code, bob.id, false) // 1 pour, 1 contre
+    const result = last('vote:result')!.payload as { accepted: boolean; yes: number; no: number; points: number }
+    expect(result).toMatchObject({ accepted: false, yes: 1, no: 1, points: 0 })
+  })
+
+  it('délai de vote expiré : seuls les votes exprimés comptent, les abstentions sont ignorées', async () => {
+    const code = await readyGame()
+    const carol = addCarol(manager, code)
+    vi.useFakeTimers()
+    try {
+      manager.startGame(alice.id, code)
+      manager.submitAnswer(bob.id, code, 'pariss')
+      manager.submitAnswer(alice.id, code, 'Paris')
+      manager.submitAnswer(carol.id, code, 'Paris')
+      manager.castVote(alice.id, code, bob.id, true) // carol s'abstient
+      await vi.advanceTimersByTimeAsync(15_000) // le vote expire malgré son abstention
+      const result = last('vote:result')!.payload as { accepted: boolean; yes: number; no: number }
+      expect(result).toMatchObject({ accepted: true, yes: 1, no: 0 })
+      expect(manager.getState(code, alice.id).votes).toBeUndefined()
+      manager.next(alice.id, code) // n'est plus bloqué
+      expect(manager.getState(code, alice.id).status).toBe('question')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('l’auteur ne peut pas voter sur sa propre réponse', async () => {
+    const code = await readyGame()
+    const carol = addCarol(manager, code)
+    manager.startGame(alice.id, code)
+    manager.submitAnswer(bob.id, code, 'pariss')
+    manager.submitAnswer(alice.id, code, 'Paris')
+    manager.submitAnswer(carol.id, code, 'Paris')
+    expect(() => manager.castVote(bob.id, code, bob.id, true)).toThrow(/propre réponse/)
+  })
+
+  it('un joueur ne peut pas voter deux fois sur la même réponse', async () => {
+    const code = await readyGame()
+    const carol = addCarol(manager, code)
+    manager.startGame(alice.id, code)
+    manager.submitAnswer(bob.id, code, 'pariss')
+    manager.submitAnswer(alice.id, code, 'Paris')
+    manager.submitAnswer(carol.id, code, 'Paris')
+    manager.castVote(alice.id, code, bob.id, true)
+    expect(() => manager.castVote(alice.id, code, bob.id, false)).toThrow(/déjà voté/)
+  })
+
+  it('à la dernière question, la partie ne se termine qu’une fois le vote résolu', async () => {
+    const code = await readyGame()
+    const carol = addCarol(manager, code)
+    manager.startGame(alice.id, code)
+    manager.submitAnswer(alice.id, code, 'Paris')
+    manager.submitAnswer(bob.id, code, 'Paris')
+    manager.submitAnswer(carol.id, code, 'Paris')
+    manager.next(alice.id, code)
+    manager.submitAnswer(bob.id, code, 'victor hugot') // ambigu, dernière question
+    manager.submitAnswer(alice.id, code, 'Hugo')
+    manager.submitAnswer(carol.id, code, 'Hugo')
+    expect(() => manager.next(alice.id, code)).toThrow(/votes sont encore en cours/)
+    expect(last('game:finished')).toBeUndefined()
+    manager.castVote(alice.id, code, bob.id, true)
+    manager.castVote(carol.id, code, bob.id, true)
+    expect(last('game:finished')).toBeUndefined() // résolu, mais l'hôte doit encore valider
+    manager.next(alice.id, code)
+    expect(last('game:finished')).toBeDefined()
   })
 })
 

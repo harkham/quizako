@@ -13,10 +13,9 @@ import GeneratingScreen from '../screens/GeneratingScreen'
 import FailedScreen from '../screens/FailedScreen'
 import LobbyScreen from '../screens/LobbyScreen'
 import QuestionScreen from '../screens/QuestionScreen'
-import ValidatingScreen from '../screens/ValidatingScreen'
 import RevealScreen from '../screens/RevealScreen'
 import FinishedScreen from '../screens/FinishedScreen'
-import type { Award, GameState, PendingAnswer, Player, QuestionResult, QuestionReview, Ranking } from '../screens/types'
+import type { Award, GameState, Player, QuestionResult, QuestionReview, Ranking, VoteView } from '../screens/types'
 
 const QUESTION_MS = 25_000
 const FORFEIT_HIDDEN_DELAY_MS = 1500
@@ -39,8 +38,7 @@ export default function Game() {
   const [answered, setAnswered] = useState(false)
   const [answeredCount, setAnsweredCount] = useState(0)
   const [answeredIds, setAnsweredIds] = useState<number[]>([])
-  const [pending, setPending] = useState<PendingAnswer[]>([])
-  const [canonical, setCanonical] = useState('')
+  const [votes, setVotes] = useState<VoteView[]>([])
   const [result, setResult] = useState<QuestionResult | null>(null)
   const [podium, setPodium] = useState<Ranking | null>(null)
   const [review, setReview] = useState<QuestionReview[] | null>(null)
@@ -59,8 +57,7 @@ export default function Game() {
     // si ça change un jour, penser à synchroniser answeredIds ici aussi.
     const onState = (s: GameState) => {
       setState(s)
-      if (s.pendingValidation) setPending(s.pendingValidation)
-      if (s.canonicalAnswer) setCanonical(s.canonicalAnswer)
+      setVotes(s.votes ?? [])
     }
     const onGeneration = (p: { status: string; error?: string }) =>
       setState((s) => (s ? { ...s, status: p.status === 'failed' ? 'failed' : 'generating', error: p.error } : s))
@@ -85,7 +82,6 @@ export default function Game() {
       setAnsweredCount(0)
       setAnsweredIds([])
       lastTickSecond.current = -1
-      setPending([])
       setResult(null)
       setState((s) => (s ? { ...s, status: 'question' } : s))
       setTimeout(() => inputRef.current?.focus(), 400)
@@ -94,15 +90,32 @@ export default function Game() {
       setAnsweredCount(p.answeredCount)
       setAnsweredIds((ids) => (ids.includes(p.userId) ? ids : [...ids, p.userId]))
     }
-    const onValidation = (p: { canonical: string; answers: PendingAnswer[] }) => {
-      setCanonical(p.canonical)
-      setPending(p.answers)
-    }
     const onResult = (r: QuestionResult) => {
       if (r.results.find((x) => x.userId === user?.id)?.correct) ding()
       setResult(r)
-      setPending([])
+      setVotes(r.votes)
       setState((s) => (s ? { ...s, status: 'reveal' } : s))
+    }
+    const onVoteTally = (p: { authorUserId: number; yes: number; no: number }) =>
+      setVotes((vs) => vs.map((v) => (v.authorUserId === p.authorUserId ? { ...v, yes: p.yes, no: p.no } : v)))
+    const onVoteResult = (p: {
+      authorUserId: number
+      accepted: boolean
+      points: number
+      ranking: Ranking
+    }) => {
+      setVotes((vs) => vs.filter((v) => v.authorUserId !== p.authorUserId))
+      setResult((r) =>
+        r
+          ? {
+              ...r,
+              ranking: p.ranking,
+              results: r.results.map((x) =>
+                x.userId === p.authorUserId ? { ...x, correct: p.accepted, points: p.points } : x
+              ),
+            }
+          : r
+      )
     }
     const onFinished = (p: { ranking: Ranking; review: QuestionReview[] }) => {
       fanfare()
@@ -120,8 +133,9 @@ export default function Game() {
     socket.on('lobby:update', onLobby)
     socket.on('question:start', onQuestionStart)
     socket.on('answer:received', onAnswerReceived)
-    socket.on('validation:pending', onValidation)
     socket.on('question:result', onResult)
+    socket.on('vote:tally', onVoteTally)
+    socket.on('vote:result', onVoteResult)
     socket.on('game:finished', onFinished)
     socket.on('awards:ready', onAwards)
     socket.on('awards:failed', onAwardsFailed)
@@ -149,8 +163,7 @@ export default function Game() {
           }
         }
         if (res.state.answeredUserIds) setAnsweredIds(res.state.answeredUserIds)
-        if (res.state.pendingValidation) setPending(res.state.pendingValidation)
-        if (res.state.canonicalAnswer) setCanonical(res.state.canonicalAnswer)
+        setVotes(res.state.votes ?? [])
       })
       .catch((err) => setError(err instanceof Error ? err.message : 'Erreur.'))
 
@@ -160,8 +173,9 @@ export default function Game() {
       socket.off('lobby:update', onLobby)
       socket.off('question:start', onQuestionStart)
       socket.off('answer:received', onAnswerReceived)
-      socket.off('validation:pending', onValidation)
       socket.off('question:result', onResult)
+      socket.off('vote:tally', onVoteTally)
+      socket.off('vote:result', onVoteResult)
       socket.off('game:finished', onFinished)
       socket.off('awards:ready', onAwards)
       socket.off('awards:failed', onAwardsFailed)
@@ -224,10 +238,10 @@ export default function Game() {
     fn().catch((err) => setError(err instanceof Error ? err.message : 'Erreur.'))
   }
 
-  const validate = (targetUserId: number, accepted: boolean) =>
+  const castVote = (authorUserId: number, accept: boolean) =>
     act(() =>
-      emitAck('host:validate', { code, targetUserId, accepted }).then(() =>
-        setPending((ps) => ps.filter((x) => x.userId !== targetUserId))
+      emitAck('vote:cast', { code, authorUserId, accept }).then(() =>
+        setVotes((vs) => vs.map((v) => (v.authorUserId === authorUserId ? { ...v, voted: true } : v)))
       )
     )
 
@@ -327,14 +341,13 @@ export default function Game() {
             />
           )}
 
-          {state.status === 'validating' && (
-            <ValidatingScreen isHost={isHost} pending={pending} canonical={canonical} onValidate={validate} />
-          )}
-
-          {state.status === 'reveal' && result && (
+          {state.status === 'reveal' && result && user !== null && (
             <RevealScreen
               result={result}
+              votes={votes}
+              myUserId={user.id}
               isHost={isHost}
+              onVote={castVote}
               onNext={() => act(() => emitAck('host:next', { code }))}
             />
           )}

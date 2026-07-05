@@ -86,8 +86,10 @@ export function attachSockets(app: FastifyInstance, db: DB, manager: GameManager
     socket.on('answer:submit', ({ code, text }: { code: string; text: string }, ack?: Ack) =>
       safe(() => manager.submitAnswer(user.id, code, String(text ?? '')))(ack)
     )
-    socket.on('host:validate', ({ code, targetUserId, accepted }: { code: string; targetUserId: number; accepted: boolean }, ack?: Ack) =>
-      safe(() => manager.hostValidate(user.id, code, Number(targetUserId), Boolean(accepted)))(ack)
+    socket.on(
+      'vote:cast',
+      ({ code, authorUserId, accept }: { code: string; authorUserId: number; accept: boolean }, ack?: Ack) =>
+        safe(() => manager.castVote(user.id, code, Number(authorUserId), Boolean(accept)))(ack)
     )
     socket.on('answer:forfeit', ({ code }: { code: string }, ack?: Ack) =>
       safe(() => manager.reportWindowLeft(user.id, code))(ack)
