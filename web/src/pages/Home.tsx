@@ -50,6 +50,8 @@ export default function Home() {
   const [theme, setTheme] = useState('')
   const [numQuestions, setNumQuestions] = useState(10)
   const [initialSec, setInitialSec] = useState(60)
+  const [bonusesEnabled, setBonusesEnabled] = useState(true)
+  const [firstLetterUses, setFirstLetterUses] = useState(3)
   const [joinCode, setJoinCode] = useState('')
   const [error, setError] = useState('')
   const [creating, setCreating] = useState(false)
@@ -59,9 +61,12 @@ export default function Home() {
     setError('')
     setCreating(true)
     try {
+      const jokers = bonusesEnabled ? { first_letter: firstLetterUses } : {}
       const res = await emitAck<{ ok: boolean; code: string }>(
         'game:create',
-        mode === 'survival' ? { theme, mode: 'survival', initialMs: initialSec * 1000 } : { theme, numQuestions }
+        mode === 'survival'
+          ? { theme, mode: 'survival', initialMs: initialSec * 1000, jokers }
+          : { theme, numQuestions, jokers }
       )
       navigate(`/game/${res.code}`)
     } catch (err) {
@@ -174,6 +179,39 @@ export default function Home() {
                   ))}
                 </div>
               </div>
+            )}
+            <div className="flex gap-2 rounded-lg border border-white/10 bg-white/5 p-1 text-sm font-medium">
+              <button
+                type="button"
+                onClick={() => setBonusesEnabled(true)}
+                className={`flex-1 rounded-md py-1.5 transition-colors ${
+                  bonusesEnabled ? 'bg-neon-violet/20 text-violet-200' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Bonus activés
+              </button>
+              <button
+                type="button"
+                onClick={() => setBonusesEnabled(false)}
+                className={`flex-1 rounded-md py-1.5 transition-colors ${
+                  !bonusesEnabled ? 'bg-neon-violet/20 text-violet-200' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Bonus désactivés
+              </button>
+            </div>
+            {bonusesEnabled && (
+              <label className="flex items-center gap-3 text-sm text-slate-300">
+                Bonus première lettre :
+                <NeonInput
+                  type="number"
+                  min={0}
+                  max={10}
+                  className="w-24"
+                  value={firstLetterUses}
+                  onChange={(e) => setFirstLetterUses(Number(e.target.value))}
+                />
+              </label>
             )}
             <div className="flex-1" />
             <NeonButton type="submit" size="lg" disabled={creating}>

@@ -366,6 +366,7 @@ export default function Game() {
                 user !== null &&
                 !state.survivors.includes(user.id)
               }
+              jokerAvailable={state.jokerUsesLeft?.first_letter !== undefined}
               jokerUsesLeft={state.jokerUsesLeft?.first_letter ?? 0}
               jokerHint={jokerHint}
               onUseJoker={useJoker}

@@ -25,6 +25,7 @@ type Props = {
   survivors?: number[]
   playerRemaining?: Record<number, number>
   isEliminated?: boolean
+  jokerAvailable: boolean
   jokerUsesLeft: number
   jokerHint: string | null
   onUseJoker: () => void
@@ -48,6 +49,7 @@ export default function QuestionScreen({
   survivors,
   playerRemaining,
   isEliminated = false,
+  jokerAvailable,
   jokerUsesLeft,
   jokerHint,
   onUseJoker,
@@ -69,7 +71,7 @@ export default function QuestionScreen({
       >
         {question.text}
       </motion.h2>
-      {!isEliminated && !answered && (
+      {jokerAvailable && !isEliminated && !answered && (
         <div className="flex flex-col items-center gap-1">
           <NeonButton
             type="button"

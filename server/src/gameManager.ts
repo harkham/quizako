@@ -91,6 +91,7 @@ type LiveGame = {
   achievementState: Map<number, { totalCorrect: number; currentStreak: number; unlocked: Set<string> }>
   pendingJokers: Map<number, JokerId>
   jokerUses: Map<number, Partial<Record<JokerId, number>>>
+  jokerConfig: Partial<Record<JokerId, number>>
 }
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -235,7 +236,8 @@ export class GameManager extends EventEmitter {
     theme: string,
     numQuestions: number,
     mode: GameMode = 'normal',
-    initialMs?: number
+    initialMs?: number,
+    jokerConfig?: Partial<Record<JokerId, number>>
   ): { code: string } {
     const t = theme.trim()
     const randomTheme = !t
@@ -252,12 +254,23 @@ export class GameManager extends EventEmitter {
       n = Math.floor(numQuestions)
       if (!Number.isFinite(n) || n < 1 || n > 30) throw new Error('Nombre de questions entre 1 et 30.')
     }
+    const jokerSource =
+      jokerConfig ?? Object.fromEntries((Object.keys(JOKERS) as JokerId[]).map((id) => [id, JOKERS[id].defaultUses]))
+    const config: Partial<Record<JokerId, number>> = {}
+    for (const [id, count] of Object.entries(jokerSource) as [JokerId, number][]) {
+      const def = JOKERS[id]
+      if (!def) throw new Error('Bonus inconnu.')
+      const c = Math.floor(count)
+      if (!Number.isFinite(c) || c < 0 || c > def.maxUses)
+        throw new Error(`Nombre de bonus « ${def.label} » entre 0 et ${def.maxUses}.`)
+      if (c > 0) config[id] = c
+    }
     const code = this.newCode()
     const res = this.db
       .prepare(
-        "INSERT INTO games (code, theme, theme_normalized, host_user_id, status, num_questions, mode, initial_ms) VALUES (?, ?, ?, ?, 'generating', ?, ?, ?)"
+        "INSERT INTO games (code, theme, theme_normalized, host_user_id, status, num_questions, mode, initial_ms, jokers_config) VALUES (?, ?, ?, ?, 'generating', ?, ?, ?, ?)"
       )
-      .run(code, displayTheme, themeNormalized, user.id, n, mode, survivalMs || null)
+      .run(code, displayTheme, themeNormalized, user.id, n, mode, survivalMs || null, JSON.stringify(config))
     const game: LiveGame = {
       id: Number(res.lastInsertRowid),
       code,
@@ -281,6 +294,7 @@ export class GameManager extends EventEmitter {
       achievementState: new Map(),
       pendingJokers: new Map(),
       jokerUses: new Map(),
+      jokerConfig: config,
     }
     this.games.set(code, game)
     this.addPlayer(game, user)
@@ -483,16 +497,18 @@ export class GameManager extends EventEmitter {
     if (game.answers.has(userId)) throw new Error('Vous avez déjà répondu.')
     const def = JOKERS[jokerId]
     if (!def) throw new Error('Joker inconnu.')
+    const maxUses = game.jokerConfig[jokerId] ?? 0
+    if (maxUses <= 0) throw new Error('Ce bonus n’est pas activé pour cette partie.')
     if (game.pendingJokers.has(userId)) throw new Error('Un joker est déjà actif sur cette question.')
     const uses = game.jokerUses.get(userId) ?? {}
     const used = uses[jokerId] ?? 0
-    if (used >= def.maxUsesPerGame) throw new Error('Plus d’utilisations disponibles pour ce joker.')
+    if (used >= maxUses) throw new Error('Plus d’utilisations disponibles pour ce joker.')
     uses[jokerId] = used + 1
     game.jokerUses.set(userId, uses)
     game.pendingJokers.set(userId, jokerId)
     const q = game.questions[game.currentIndex]
     const hint = activateJoker(jokerId, q.answer)
-    this.send(game.code, 'joker:used', { jokerId, hint, usesLeft: def.maxUsesPerGame - uses[jokerId] }, userId)
+    this.send(game.code, 'joker:used', { jokerId, hint, usesLeft: maxUses - uses[jokerId] }, userId)
   }
 
   private armEliminationTimer(game: LiveGame) {
@@ -590,6 +606,9 @@ export class GameManager extends EventEmitter {
     for (const [userId, p] of game.players) {
       const a = game.answers.get(userId)
       if (a) {
+        // Seul en partie : personne pour voter, on rejette directement plutôt que
+        // d'ouvrir un vote qui ne se résoudra qu'au bout de this.voteMs.
+        if (a.status === 'pending' && game.players.size === 1) a.status = 'rejected'
         const correct = a.status === 'pending' ? null : a.status === 'auto_validated'
         a.points = correct ? computePoints(correctOrder.indexOf(userId) + 1, correctOrder.length) : 0
         if (correct !== null) {
@@ -973,9 +992,12 @@ export class GameManager extends EventEmitter {
     }
     if (userId !== undefined) {
       const uses = game.jokerUses.get(userId) ?? {}
-      state.jokerUsesLeft = Object.fromEntries(
-        (Object.keys(JOKERS) as JokerId[]).map((id) => [id, JOKERS[id].maxUsesPerGame - (uses[id] ?? 0)])
-      ) as Record<JokerId, number>
+      const active = (Object.keys(game.jokerConfig) as JokerId[]).filter((id) => (game.jokerConfig[id] ?? 0) > 0)
+      if (active.length > 0) {
+        state.jokerUsesLeft = Object.fromEntries(
+          active.map((id) => [id, (game.jokerConfig[id] ?? 0) - (uses[id] ?? 0)])
+        ) as Record<JokerId, number>
+      }
     }
     return state
   }

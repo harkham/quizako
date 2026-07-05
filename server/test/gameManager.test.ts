@@ -530,6 +530,26 @@ describe('vote sur réponse ambiguë', () => {
     expect(manager.getState(code, alice.id).status).toBe('question')
   })
 
+  it('en solo, une réponse ambiguë est rejetée directement sans ouvrir de vote', async () => {
+    const { code } = manager.createGame(alice, 'la France', 2)
+    await tick()
+    manager.startGame(alice.id, code)
+    manager.submitAnswer(alice.id, code, 'Lyon') // ambigu, mais personne pour voter
+    const state = manager.getState(code, alice.id)
+    expect(state.status).toBe('reveal')
+    expect(state.votes).toBeUndefined()
+    const result = last('question:result')!.payload as {
+      provisionalRanking: boolean
+      votes: unknown[]
+      results: { correct: boolean | null }[]
+    }
+    expect(result.provisionalRanking).toBe(false)
+    expect(result.votes).toHaveLength(0)
+    expect(result.results[0].correct).toBe(false)
+    manager.next(alice.id, code) // pas de vote en cours -> passage immédiat
+    expect(manager.getState(code, alice.id).status).toBe('question')
+  })
+
   it('une fois le vote résolu, le passage à la question suivante redevient possible', async () => {
     const code = await readyGame()
     const carol = addCarol(manager, code)
@@ -755,6 +775,40 @@ describe('jokers', () => {
       m.next(alice.id, code)
     }
     expect(() => m.useJoker(alice.id, code, 'first_letter')).toThrow(/utilisations/)
+  })
+
+  it('respecte le nombre de bonus configuré à la création', async () => {
+    const m = new GameManager(db, { generate: genFixed, questionMs: 25_000, now: () => clock.t })
+    const evts: ManagerEvent[] = []
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    const { code } = m.createGame(alice, 'x', 3, 'normal', undefined, { first_letter: 1 })
+    await tick()
+    const state = [...evts].reverse().find((e) => e.event === 'game:state' && e.toUserId === alice.id)!
+    expect((state.payload as { jokerUsesLeft: unknown }).jokerUsesLeft).toEqual({ first_letter: 1 })
+    m.joinGame(bob, code)
+    m.startGame(alice.id, code)
+    m.useJoker(alice.id, code, 'first_letter')
+    m.submitAnswer(alice.id, code, 'Reponse0')
+    m.submitAnswer(bob.id, code, 'Reponse0')
+    m.next(alice.id, code)
+    expect(() => m.useJoker(alice.id, code, 'first_letter')).toThrow(/utilisations/)
+  })
+
+  it('refuse d’utiliser un bonus désactivé pour la partie', async () => {
+    const m = new GameManager(db, { generate: genFixed, questionMs: 25_000, now: () => clock.t })
+    const evts: ManagerEvent[] = []
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    const { code } = m.createGame(alice, 'x', 2, 'normal', undefined, {})
+    await tick()
+    const state = [...evts].reverse().find((e) => e.event === 'game:state' && e.toUserId === alice.id)!
+    expect((state.payload as { jokerUsesLeft?: unknown }).jokerUsesLeft).toBeUndefined()
+    m.startGame(alice.id, code)
+    expect(() => m.useJoker(alice.id, code, 'first_letter')).toThrow(/pas activé/)
+  })
+
+  it('rejette un nombre de bonus hors bornes à la création', () => {
+    expect(() => manager.createGame(alice, 'x', 2, 'normal', undefined, { first_letter: 11 })).toThrow(/entre 0 et 10/)
+    expect(() => manager.createGame(alice, 'x', 2, 'normal', undefined, { first_letter: -1 })).toThrow(/entre 0 et 10/)
   })
 
   it('refuse le joker si le joueur a déjà répondu', async () => {
