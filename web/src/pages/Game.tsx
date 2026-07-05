@@ -212,9 +212,10 @@ export default function Game() {
     return () => clearInterval(id)
   }, [question, state?.status, state?.mode, playerEndsAt, answered, answeredIds])
 
-  // Anti-triche : signale au serveur si l'onglet reste caché pendant une question
-  // active à laquelle on n'a pas encore répondu. Le serveur reste seul décisionnaire
-  // (pénalité + idempotence) ; on ne fait ici que reporter le signal.
+  // Anti-triche : signale au serveur si l'onglet reste caché OU si la fenêtre perd
+  // le focus (ex. Alt+Tab vers une autre appli sans que l'onglet soit masqué) pendant
+  // une question active à laquelle on n'a pas encore répondu. Le serveur reste seul
+  // décisionnaire (pénalité + idempotence) ; on ne fait ici que reporter le signal.
   const answeredRef = useRef(answered)
   answeredRef.current = answered
   const questionActiveRef = useRef(false)
@@ -225,19 +226,26 @@ export default function Game() {
 
   useEffect(() => {
     let hiddenTimer: ReturnType<typeof setTimeout> | undefined
-    const onVisibilityChange = () => {
+    const scheduleForfeit = () => {
       clearTimeout(hiddenTimer)
-      if (document.hidden) {
-        hiddenTimer = setTimeout(() => {
-          if (questionActiveRef.current && !answeredRef.current && !eliminatedRef.current) {
-            socket.emit('answer:forfeit', { code })
-          }
-        }, FORFEIT_HIDDEN_DELAY_MS)
-      }
+      hiddenTimer = setTimeout(() => {
+        if (questionActiveRef.current && !answeredRef.current && !eliminatedRef.current) {
+          socket.emit('answer:forfeit', { code })
+        }
+      }, FORFEIT_HIDDEN_DELAY_MS)
+    }
+    const cancelForfeit = () => clearTimeout(hiddenTimer)
+    const onVisibilityChange = () => {
+      if (document.hidden) scheduleForfeit()
+      else cancelForfeit()
     }
     document.addEventListener('visibilitychange', onVisibilityChange)
+    window.addEventListener('blur', scheduleForfeit)
+    window.addEventListener('focus', cancelForfeit)
     return () => {
       document.removeEventListener('visibilitychange', onVisibilityChange)
+      window.removeEventListener('blur', scheduleForfeit)
+      window.removeEventListener('focus', cancelForfeit)
       clearTimeout(hiddenTimer)
     }
   }, [code])

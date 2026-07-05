@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import { randomInt } from 'node:crypto'
 import type { DB } from './db.js'
 import { isMatch } from './matching.js'
-import { computePoints } from './scoring.js'
+import { BASE_POINTS, computePoints } from './scoring.js'
 import type { Award, AwardsPlayerData, ExcludeHistory, GeneratedQuestion } from './generation.js'
 import { normalizeText } from './generation.js'
 
@@ -47,8 +47,6 @@ type ActiveVote = {
   authorUserId: number
   pseudo: string
   text: string
-  responseMs: number
-  totalMs: number
   ballots: Map<number, boolean>
   timer: ReturnType<typeof setTimeout>
 }
@@ -474,17 +472,20 @@ export class GameManager extends EventEmitter {
     )
     const results: { userId: number; pseudo: string; text: string; correct: boolean | null; points: number }[] = []
     let fastest: { userId: number; pseudo: string; responseMs: number } | undefined
-    const totalMs = game.mode === 'survival' ? game.initialMs : this.questionMs
-    const toVote: { userId: number; pseudo: string; text: string; responseMs: number }[] = []
+    const toVote: { userId: number; pseudo: string; text: string }[] = []
+    const correctOrder = [...game.answers.entries()]
+      .filter(([, a]) => a.status === 'auto_validated')
+      .sort((a, b) => a[1].responseMs - b[1].responseMs)
+      .map(([userId]) => userId)
     for (const [userId, p] of game.players) {
       const a = game.answers.get(userId)
       if (a) {
         const correct = a.status === 'pending' ? null : a.status === 'auto_validated'
-        a.points = correct ? computePoints(a.responseMs, totalMs) : 0
+        a.points = correct ? computePoints(correctOrder.indexOf(userId) + 1, correctOrder.length) : 0
         p.score += a.points
         insert.run(q.id, userId, a.text, a.status, a.responseMs, a.points)
         results.push({ userId, pseudo: p.pseudo, text: a.text, correct, points: a.points })
-        if (a.status === 'pending') toVote.push({ userId, pseudo: p.pseudo, text: a.text, responseMs: a.responseMs })
+        if (a.status === 'pending') toVote.push({ userId, pseudo: p.pseudo, text: a.text })
         if (correct && (fastest === undefined || a.responseMs < fastest.responseMs)) {
           fastest = { userId, pseudo: p.pseudo, responseMs: a.responseMs }
         }
@@ -494,7 +495,7 @@ export class GameManager extends EventEmitter {
     }
     game.status = 'reveal'
     const votes: VoteView[] = toVote.map((v) => {
-      this.openVote(game, q.id, v.userId, v.pseudo, v.text, v.responseMs, totalMs)
+      this.openVote(game, q.id, v.userId, v.pseudo, v.text)
       return { authorUserId: v.userId, pseudo: v.pseudo, text: v.text, yes: 0, no: 0, voted: false }
     })
     this.send(game.code, 'question:result', {
@@ -519,15 +520,7 @@ export class GameManager extends EventEmitter {
   // éventuels autres votes de la même question. Majorité des votes exprimés ;
   // égalité (y compris 0 vote) = réponse refusée. Bloque le passage à la question
   // suivante tant qu'il reste un vote actif (voir next()).
-  private openVote(
-    game: LiveGame,
-    questionId: number,
-    authorUserId: number,
-    pseudo: string,
-    text: string,
-    responseMs: number,
-    totalMs: number
-  ) {
+  private openVote(game: LiveGame, questionId: number, authorUserId: number, pseudo: string, text: string) {
     const timer = setTimeout(() => this.resolveVote(game, authorUserId), this.voteMs)
     timer.unref?.()
     game.activeVotes.set(authorUserId, {
@@ -535,8 +528,6 @@ export class GameManager extends EventEmitter {
       authorUserId,
       pseudo,
       text,
-      responseMs,
-      totalMs,
       ballots: new Map(),
       timer,
     })
@@ -565,7 +556,7 @@ export class GameManager extends EventEmitter {
     const yes = [...current.ballots.values()].filter(Boolean).length
     const no = current.ballots.size - yes
     const accepted = yes > no
-    const points = accepted ? computePoints(current.responseMs, current.totalMs) : 0
+    const points = accepted ? BASE_POINTS : 0
     this.db
       .prepare('UPDATE answers SET status = ?, points = ? WHERE question_id = ? AND user_id = ?')
       .run(accepted ? 'vote_validated' : 'rejected', points, current.questionId, authorUserId)

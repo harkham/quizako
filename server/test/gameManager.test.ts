@@ -345,7 +345,7 @@ describe('mode survie — score et classement final', () => {
   const genFixed = async (_theme: string | null, n: number) =>
     Array.from({ length: n }, (_, i) => ({ text: `Q${i} ?`, answer: `R${i}`, accepted: [] }))
 
-  it('normalise les points sur le chrono initial de la partie, pas sur le budget restant', async () => {
+  it('le classement de rapidité s’applique aussi en mode survie', async () => {
     const m = new GameManager(db, { generate: genFixed, now: () => clock.t })
     const evts: ManagerEvent[] = []
     m.on('event', (e: ManagerEvent) => evts.push(e))
@@ -354,15 +354,14 @@ describe('mode survie — score et classement final', () => {
     m.joinGame(bob, code)
     m.startGame(alice.id, code)
     clock.t += 5_000
-    m.submitAnswer(alice.id, code, 'R0') // répond en 5s sur un chrono de 30s
+    m.submitAnswer(alice.id, code, 'R0') // répond la première
     m.submitAnswer(bob.id, code, 'R0')
     const result = [...evts].reverse().find((e) => e.event === 'question:result')!.payload as {
       results: { userId: number; points: number }[]
     }
-    // 500 + round(500*(30000-5000)/30000) = 917 (normalisé sur initialMs=30000, pas sur questionMs=25000 par défaut,
-    // qui donnerait 900 — cf. le test équivalent en mode normal)
-    expect(result.results.find((r) => r.userId === alice.id)!.points).toBe(917)
-    expect(result.results.find((r) => r.userId === bob.id)!.points).toBe(917)
+    // seulement 2 bonnes réponses -> pas de bonus 2e place (100 + 50 pour la première, 100 pour la seconde)
+    expect(result.results.find((r) => r.userId === alice.id)!.points).toBe(150)
+    expect(result.results.find((r) => r.userId === bob.id)!.points).toBe(100)
   })
 
   it('classement : dernier survivant 1er ; départage par score au moment de l’élimination', async () => {
@@ -453,7 +452,7 @@ describe('déroulement d’une question', () => {
     }
     const aliceRes = result.results.find((r) => r.userId === alice.id)!
     const bobRes = result.results.find((r) => r.userId === bob.id)!
-    expect(aliceRes).toMatchObject({ correct: true, points: 900 }) // 500 + 500*20000/25000
+    expect(aliceRes).toMatchObject({ correct: true, points: 150 }) // seule bonne réponse -> 100 + bonus 1re place
     expect(bobRes).toMatchObject({ correct: null, points: 0 })
   })
   it('fin du timer : les non-répondants ont 0, réponse hors délai refusée', async () => {
@@ -565,7 +564,7 @@ describe('vote sur réponse ambiguë', () => {
     expect(manager.getState(code, alice.id).status).toBe('question')
   })
 
-  it('majorité pour → réponse validée, points calculés sur le temps de réponse initial', async () => {
+  it('majorité pour → réponse validée, aux points de base uniquement (rang déjà figé à la révélation)', async () => {
     const code = await readyGame()
     const carol = addCarol(manager, code)
     manager.startGame(alice.id, code)
@@ -583,7 +582,7 @@ describe('vote sur réponse ambiguë', () => {
       points: number
     }
     expect(result).toMatchObject({ authorUserId: bob.id, accepted: true, yes: 2, no: 0 })
-    expect(result.points).toBe(800) // 500 + 500*15000/25000
+    expect(result.points).toBe(100) // pas de bonus de rang pour une validation tardive par vote
   })
 
   it('majorité contre → réponse rejetée, 0 point', async () => {
