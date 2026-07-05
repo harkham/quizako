@@ -92,6 +92,12 @@ describe('buildAwardsPrompt', () => {
     expect(p).toContain('Napoléon') // les vraies réponses sont dans le prompt
     expect(p).toContain('"awards"') // format de sortie attendu
   })
+  it('calibre le ton : moquerie pour les ratés, éloge pour les réussites', () => {
+    const p = buildAwardsPrompt(playersData)
+    expect(p).toContain('charrie sans pitié')
+    expect(p).toContain('élogieux')
+    expect(p).toMatch(/JAMAIS une bonne réponse/)
+  })
 })
 
 describe('parseAwardsOutput', () => {

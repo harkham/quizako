@@ -120,8 +120,11 @@ export function buildAwardsPrompt(players: AwardsPlayerData[]): string {
 Décerne à CHAQUE joueur un award personnalisé en français :
 - "title" : un titre court et percutant (2 à 6 mots), tous différents ;
 - "reason" : une phrase de justification drôle qui cite si possible une vraie réponse du joueur.
-Ton : moqueur sans pitié mais bon enfant — on charrie des amis, on n'humilie pas (pas d'insultes, pas d'attaques hors du jeu).
-Appuie-toi sur les faits marquants : pires réponses, hors-sujet, lenteur, rapidité inutile, sans-faute, absence de réponse…
+Ton : bon enfant, entre amis — on n'humilie pas (pas d'insultes, pas d'attaques hors du jeu).
+IMPORTANT — calibre le ton sur la performance réelle du joueur :
+- performance ratée (réponses fausses, hors-sujet, absences de réponse, défaite cuisante) → charrie sans pitié ;
+- performance réussie (bonnes réponses, victoire, sans-faute, rapidité) → titre élogieux et célébration sincère, façon commentateur sportif épaté. Ne transforme JAMAIS une bonne réponse en reproche. INTERDIT pour un joueur qui a réussi : moquer son temps de réponse, parler de suspense ou d'hésitation, minimiser ses bonnes réponses, tourner sa victoire en dérision.
+Appuie-toi sur les faits marquants : pires réponses, hors-sujet, absence de réponse, exploit, sans-faute, éclair de rapidité…
 Dans les données : "given" est la réponse écrite par le joueur ("" = pas de réponse), "canonical" la bonne réponse, "correct" indique si elle a été acceptée, "responseMs" le temps de réponse en millisecondes.
 
 DONNÉES DE LA PARTIE (un objet par joueur, avec toutes ses réponses) :
