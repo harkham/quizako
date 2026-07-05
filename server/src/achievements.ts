@@ -25,11 +25,11 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   },
   {
     key: 'fast_correct',
-    label: 'Réponse en moins d’1 seconde',
+    label: 'Réponse en moins de 3 secondes',
     emoji: '⚡',
     tier: 'bronze',
-    description: 'Donner une bonne réponse en moins d’1 seconde.',
-    condition: { type: 'fast_correct', maxMs: 1000 },
+    description: 'Donner une bonne réponse en moins de 3 secondes.',
+    condition: { type: 'fast_correct', maxMs: 3000 },
   },
   {
     key: 'streak_3',

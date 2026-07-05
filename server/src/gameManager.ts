@@ -316,7 +316,9 @@ export class GameManager extends EventEmitter {
         this.appendQuestions(game, qs)
         game.status = 'lobby'
         this.updateDbStatus(game, 'lobby')
-        this.send(game.code, 'game:state', this.stateOf(game))
+        for (const userId of game.players.keys()) {
+          this.send(game.code, 'game:state', this.stateOf(game, userId), userId)
+        }
       })
       .catch((err: unknown) => {
         game.status = 'failed'

@@ -688,6 +688,14 @@ describe('jokers', () => {
     return { code, m, evts }
   }
 
+  it('inclut jokerUsesLeft (par joueur) dans le game:state envoyé à chaque joueur après génération', async () => {
+    manager.createGame(alice, 'la France', 2)
+    await tick()
+    const state = last('game:state')!
+    expect(state.toUserId).toBe(alice.id)
+    expect((state.payload as { jokerUsesLeft: unknown }).jokerUsesLeft).toEqual({ first_letter: 3 })
+  })
+
   it('révèle la première lettre de la réponse et l’envoie uniquement au demandeur', async () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)
@@ -893,7 +901,7 @@ describe('hauts faits', () => {
     expect(unlockedInGame2).toHaveLength(0) // déjà débloqué dans code1
   })
 
-  it('émet "fast_correct" pour une bonne réponse en moins d’1 seconde', async () => {
+  it('émet "fast_correct" pour une bonne réponse en moins de 3 secondes', async () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)
     manager.submitAnswer(alice.id, code, 'Paris') // clock.t inchangé -> responseMs = 0
@@ -902,10 +910,10 @@ describe('hauts faits', () => {
     expect(unlocked).toContainEqual(expect.objectContaining({ userId: alice.id, key: 'fast_correct' }))
   })
 
-  it('ne débloque pas "fast_correct" si la réponse met 1 seconde ou plus', async () => {
+  it('ne débloque pas "fast_correct" si la réponse met 3 secondes ou plus', async () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)
-    clock.t += 2_000
+    clock.t += 3_000
     manager.submitAnswer(alice.id, code, 'Paris')
     manager.submitAnswer(bob.id, code, 'Lyon')
     const unlocked = events.filter((e) => e.event === 'achievement:unlocked').map((e) => e.payload as any)

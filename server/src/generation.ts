@@ -213,6 +213,7 @@ IMPORTANT — calibre le ton sur la performance réelle du joueur :
 - performance réussie (bonnes réponses, victoire, sans-faute, rapidité) → titre élogieux et célébration sincère, façon commentateur sportif épaté. Ne transforme JAMAIS une bonne réponse en reproche. INTERDIT pour un joueur qui a réussi : moquer son temps de réponse, parler de suspense ou d'hésitation, minimiser ses bonnes réponses, tourner sa victoire en dérision.
 Appuie-toi sur les faits marquants : pires réponses, hors-sujet, absence de réponse, exploit, sans-faute, éclair de rapidité…
 Dans les données : "given" est la réponse écrite par le joueur ("" = pas de réponse), "canonical" la bonne réponse, "correct" indique si elle a été acceptée, "responseMs" le temps de réponse en millisecondes.
+Si tu évoques un temps de réponse, reste cohérent avec sa valeur réelle : sous 2000ms c'est rapide/instantané (ne le décris pas comme une longue réflexion, une hésitation ou du temps perdu), au-delà de 8000ms c'est lent/hésitant. En cas de doute sur ce que dit le chiffre, ne le mentionne pas.
 
 DONNÉES DE LA PARTIE (un objet par joueur, avec toutes ses réponses) :
 ${JSON.stringify(players)}

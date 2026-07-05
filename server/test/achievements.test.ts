@@ -33,17 +33,17 @@ describe('checkNewlyUnlocked', () => {
     expect(unlocked).toEqual([])
   })
 
-  it('débloque "fast_correct" pour une bonne réponse en moins d’1 seconde', () => {
+  it('débloque "fast_correct" pour une bonne réponse en moins de 3 secondes', () => {
     const unlocked = checkNewlyUnlocked(
-      { totalCorrect: 1, currentStreak: 1, lastCorrectResponseMs: 800 },
+      { totalCorrect: 1, currentStreak: 1, lastCorrectResponseMs: 2500 },
       new Set(['first_correct'])
     )
     expect(unlocked.map((a) => a.key)).toEqual(['fast_correct'])
   })
 
-  it('ne débloque pas "fast_correct" si la réponse a mis 1 seconde ou plus', () => {
+  it('ne débloque pas "fast_correct" si la réponse a mis 3 secondes ou plus', () => {
     const unlocked = checkNewlyUnlocked(
-      { totalCorrect: 1, currentStreak: 1, lastCorrectResponseMs: 1000 },
+      { totalCorrect: 1, currentStreak: 1, lastCorrectResponseMs: 3000 },
       new Set(['first_correct'])
     )
     expect(unlocked.map((a) => a.key)).not.toContain('fast_correct')

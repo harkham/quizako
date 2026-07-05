@@ -5,7 +5,7 @@ import PageTransition from '../components/PageTransition'
 import GlassCard from '../components/GlassCard'
 import Avatar from '../components/Avatar'
 
-type Row = { pseudo: string; avatar: string; totalScore: number; gamesPlayed: number; wins: number }
+type Row = { pseudo: string; avatar: string; totalScore: number; gamesPlayed: number; wins: number; winRate: number }
 
 const RANK_STYLE: Record<number, string> = {
   0: 'text-gold',
@@ -37,12 +37,13 @@ export default function Leaderboard() {
         </GlassCard>
       ) : (
         <GlassCard className="flex flex-col gap-1.5">
-          <div className="mb-1 grid grid-cols-[2.5rem_1fr_6rem_4rem_4.5rem] gap-2 px-3 text-xs tracking-widest text-slate-500 uppercase">
+          <div className="mb-1 grid grid-cols-[2.5rem_1fr_6rem_4rem_4.5rem_4.5rem] gap-2 px-3 text-xs tracking-widest text-slate-500 uppercase">
             <span>#</span>
             <span>Joueur</span>
             <span className="text-right">Score</span>
             <span className="text-center">Parties</span>
             <span className="text-center">Victoires</span>
+            <span className="text-center">% Victoires</span>
           </div>
           {players.map((p, i) => (
             <motion.div
@@ -50,7 +51,7 @@ export default function Leaderboard() {
               initial={{ opacity: 0, x: -16 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ delay: 0.1 + i * 0.07 }}
-              className={`grid grid-cols-[2.5rem_1fr_6rem_4rem_4.5rem] items-center gap-2 rounded-lg px-3 py-3 text-sm ${
+              className={`grid grid-cols-[2.5rem_1fr_6rem_4rem_4.5rem_4.5rem] items-center gap-2 rounded-lg px-3 py-3 text-sm ${
                 i === 0 ? 'border border-gold/25 bg-gold/5 shadow-glow-gold' : 'bg-white/[0.03]'
               }`}
             >
@@ -66,6 +67,7 @@ export default function Leaderboard() {
               </span>
               <span className="text-center text-slate-400">{p.gamesPlayed}</span>
               <span className="text-center text-slate-300">{p.wins}</span>
+              <span className="text-center text-slate-400">{p.winRate}%</span>
             </motion.div>
           ))}
         </GlassCard>

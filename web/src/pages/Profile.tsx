@@ -7,7 +7,7 @@ import GlassCard from '../components/GlassCard'
 import Avatar from '../components/Avatar'
 import AvatarPicker from '../components/AvatarPicker'
 
-type HistoryGame = { code: string; theme: string; date: string; score: number; rank: number; playerCount: number }
+type HistoryGame = { code: string; theme: string; date: string; score: number; rank: number }
 type AchievementDto = {
   key: string
   label: string
@@ -17,7 +17,6 @@ type AchievementDto = {
   unlockedAt: string | null
 }
 
-const MEDALS: Record<number, string> = { 1: '🥇', 2: '🥈', 3: '🥉' }
 const TIER_TEXT: Record<AchievementDto['tier'], string> = { bronze: 'text-bronze', silver: 'text-silver', gold: 'text-gold' }
 
 export default function Profile() {
@@ -98,44 +97,6 @@ export default function Profile() {
               </div>
             ))}
           </div>
-        </GlassCard>
-      )}
-
-      {games.length === 0 ? (
-        <GlassCard className="py-10 text-center text-slate-400">
-          Aucune partie terminée pour l’instant. Lance ton premier quiz ! 🚀
-        </GlassCard>
-      ) : (
-        <GlassCard className="flex flex-col gap-1.5">
-          <div className="mb-1 grid grid-cols-[5.5rem_1fr_5rem_3.5rem_3.5rem] gap-2 px-3 text-xs tracking-widest text-slate-500 uppercase">
-            <span>Date</span>
-            <span>Thème</span>
-            <span className="text-right">Score</span>
-            <span className="text-center">Rang</span>
-            <span className="text-center">Joueurs</span>
-          </div>
-          {games.map((g, i) => (
-            <motion.div
-              key={g.code + g.date}
-              initial={{ opacity: 0, x: -16 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ delay: 0.15 + i * 0.06 }}
-              className={`grid grid-cols-[5.5rem_1fr_5rem_3.5rem_3.5rem] items-center gap-2 rounded-lg px-3 py-2.5 text-sm ${
-                g.rank === 1 ? 'border border-gold/20 bg-gold/5' : 'bg-white/[0.03]'
-              }`}
-            >
-              {/* SQLite renvoie "YYYY-MM-DD HH:MM:SS" (UTC) : conversion en ISO avant parsing */}
-              <span className="text-slate-400">
-                {new Date(g.date.replace(' ', 'T') + 'Z').toLocaleDateString('fr-FR')}
-              </span>
-              <span className="truncate font-medium">{g.theme}</span>
-              <span className="font-display text-right text-neon-cyan">
-                {g.score.toLocaleString('fr-FR')}
-              </span>
-              <span className="text-center">{MEDALS[g.rank] ?? g.rank}</span>
-              <span className="text-center text-slate-400">{g.playerCount}</span>
-            </motion.div>
-          ))}
         </GlassCard>
       )}
     </PageTransition>
