@@ -47,8 +47,10 @@ function TiltCard({ glow, children }: { glow: 'violet' | 'cyan'; children: React
 
 export default function Home() {
   const navigate = useNavigate()
+  const [mode, setMode] = useState<'normal' | 'survival'>('normal')
   const [theme, setTheme] = useState('')
   const [numQuestions, setNumQuestions] = useState(10)
+  const [initialSec, setInitialSec] = useState(60)
   const [joinCode, setJoinCode] = useState('')
   const [error, setError] = useState('')
   const [creating, setCreating] = useState(false)
@@ -58,7 +60,10 @@ export default function Home() {
     setError('')
     setCreating(true)
     try {
-      const res = await emitAck<{ ok: boolean; code: string }>('game:create', { theme, numQuestions })
+      const res = await emitAck<{ ok: boolean; code: string }>(
+        'game:create',
+        mode === 'survival' ? { theme, mode: 'survival', initialMs: initialSec * 1000 } : { theme, numQuestions }
+      )
       navigate(`/game/${res.code}`)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur.')
@@ -95,7 +100,7 @@ export default function Home() {
           variants={item}
           className="animate-gradient-shift bg-gradient-to-r from-neon-violet via-neon-cyan to-neon-pink bg-[length:200%_auto] bg-clip-text font-display text-6xl font-black tracking-[0.2em] text-transparent select-none sm:text-8xl"
         >
-          QUIZ
+          ComanIA
         </motion.h1>
         <motion.p variants={item} className="mt-5 text-lg text-slate-300 sm:text-xl">
           Défie tes amis en direct — crée une partie ou rejoins-en une.
@@ -110,6 +115,26 @@ export default function Home() {
             <h2 className="font-display text-lg font-bold tracking-widest text-slate-200 uppercase">
               Créer une partie
             </h2>
+            <div className="flex gap-2 rounded-lg border border-white/10 bg-white/5 p-1 text-sm font-medium">
+              <button
+                type="button"
+                onClick={() => setMode('normal')}
+                className={`flex-1 rounded-md py-1.5 transition-colors ${
+                  mode === 'normal' ? 'bg-neon-violet/20 text-violet-200' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Normal
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('survival')}
+                className={`flex-1 rounded-md py-1.5 transition-colors ${
+                  mode === 'survival' ? 'bg-neon-violet/20 text-violet-200' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Survie
+              </button>
+            </div>
             <p className="text-sm text-slate-400">
               Choisis un thème — ou laisse vide pour un quiz surprise.
             </p>
@@ -118,17 +143,39 @@ export default function Home() {
               value={theme}
               onChange={(e) => setTheme(e.target.value)}
             />
-            <label className="flex items-center gap-3 text-sm text-slate-300">
-              Questions :
-              <NeonInput
-                type="number"
-                min={1}
-                max={30}
-                className="w-24"
-                value={numQuestions}
-                onChange={(e) => setNumQuestions(Number(e.target.value))}
-              />
-            </label>
+            {mode === 'normal' ? (
+              <label className="flex items-center gap-3 text-sm text-slate-300">
+                Questions :
+                <NeonInput
+                  type="number"
+                  min={1}
+                  max={30}
+                  className="w-24"
+                  value={numQuestions}
+                  onChange={(e) => setNumQuestions(Number(e.target.value))}
+                />
+              </label>
+            ) : (
+              <div className="flex flex-col gap-2">
+                <p className="text-sm text-slate-300">Chrono initial :</p>
+                <div className="flex gap-2">
+                  {[30, 60, 120, 180].map((sec) => (
+                    <button
+                      key={sec}
+                      type="button"
+                      onClick={() => setInitialSec(sec)}
+                      className={`flex-1 rounded-lg border py-1.5 text-sm font-medium transition-colors ${
+                        initialSec === sec
+                          ? 'border-neon-cyan/50 bg-neon-cyan/10 text-neon-cyan'
+                          : 'border-white/10 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {sec}s
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="flex-1" />
             <NeonButton type="submit" size="lg" disabled={creating}>
               {creating ? 'Création…' : '🚀 Créer la partie'}
