@@ -22,7 +22,13 @@ export default function GeneratingScreen({ theme, numQuestions, players, hostUse
       </div>
       <div className="flex flex-wrap justify-center gap-2">
         {players.map((p) => (
-          <PlayerChip key={p.userId} pseudo={p.pseudo} isHost={p.userId === hostUserId} connected={p.connected} />
+          <PlayerChip
+            key={p.userId}
+            pseudo={p.pseudo}
+            avatar={p.avatar}
+            isHost={p.userId === hostUserId}
+            connected={p.connected}
+          />
         ))}
       </div>
     </GlassCard>

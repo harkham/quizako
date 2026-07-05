@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { socket } from '../socket'
 import { fanfare } from '../sound'
+import Avatar from './Avatar'
 
 const LIFETIME_MS = 3500
 
 type Tier = 'bronze' | 'silver' | 'gold'
-type Entry = { id: number; pseudo: string; label: string; emoji: string; tier: Tier }
+type Entry = { id: number; pseudo: string; avatar: string; label: string; emoji: string; tier: Tier }
 
 const TIER_STYLE: Record<Tier, string> = {
   bronze: 'border-bronze/30 bg-bronze/10 text-bronze',
@@ -20,8 +21,15 @@ export default function AchievementToast() {
 
   useEffect(() => {
     const timers: ReturnType<typeof setTimeout>[] = []
-    const onUnlocked = (p: { pseudo: string; label: string; emoji: string; tier: Tier }) => {
-      const entry = { id: nextId.current++, pseudo: p.pseudo, label: p.label, emoji: p.emoji, tier: p.tier }
+    const onUnlocked = (p: { pseudo: string; avatar: string; label: string; emoji: string; tier: Tier }) => {
+      const entry = {
+        id: nextId.current++,
+        pseudo: p.pseudo,
+        avatar: p.avatar,
+        label: p.label,
+        emoji: p.emoji,
+        tier: p.tier,
+      }
       setEntries((es) => [...es, entry])
       fanfare()
       timers.push(setTimeout(() => setEntries((es) => es.filter((x) => x.id !== entry.id)), LIFETIME_MS))
@@ -46,6 +54,7 @@ export default function AchievementToast() {
             className={`rounded-lg border px-4 py-2 text-sm ${TIER_STYLE[e.tier]}`}
           >
             <span className="mr-1.5 text-lg">{e.emoji}</span>
+            <Avatar seed={e.avatar} size={18} className="mr-1 align-middle" />
             <strong>{e.pseudo}</strong> — {e.label}
           </motion.div>
         ))}

@@ -32,4 +32,30 @@ describe('checkNewlyUnlocked', () => {
     )
     expect(unlocked).toEqual([])
   })
+
+  it('débloque "fast_correct" pour une bonne réponse en moins d’1 seconde', () => {
+    const unlocked = checkNewlyUnlocked(
+      { totalCorrect: 1, currentStreak: 1, lastCorrectResponseMs: 800 },
+      new Set(['first_correct'])
+    )
+    expect(unlocked.map((a) => a.key)).toEqual(['fast_correct'])
+  })
+
+  it('ne débloque pas "fast_correct" si la réponse a mis 1 seconde ou plus', () => {
+    const unlocked = checkNewlyUnlocked(
+      { totalCorrect: 1, currentStreak: 1, lastCorrectResponseMs: 1000 },
+      new Set(['first_correct'])
+    )
+    expect(unlocked.map((a) => a.key)).not.toContain('fast_correct')
+  })
+
+  it('débloque "first_win" quand le joueur a gagné la partie', () => {
+    const unlocked = checkNewlyUnlocked({ totalCorrect: 1, currentStreak: 1, won: true }, new Set())
+    expect(unlocked.map((a) => a.key)).toContain('first_win')
+  })
+
+  it('ne débloque pas "first_win" sans victoire', () => {
+    const unlocked = checkNewlyUnlocked({ totalCorrect: 1, currentStreak: 1, won: false }, new Set())
+    expect(unlocked.map((a) => a.key)).not.toContain('first_win')
+  })
 })

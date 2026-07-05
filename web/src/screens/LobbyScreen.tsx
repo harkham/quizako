@@ -20,7 +20,13 @@ export default function LobbyScreen({ state, isHost, onStart }: Props) {
       </div>
       <div className="flex flex-wrap justify-center gap-2">
         {state.players.map((p) => (
-          <PlayerChip key={p.userId} pseudo={p.pseudo} isHost={p.userId === state.hostUserId} connected={p.connected} />
+          <PlayerChip
+            key={p.userId}
+            pseudo={p.pseudo}
+            avatar={p.avatar}
+            isHost={p.userId === state.hostUserId}
+            connected={p.connected}
+          />
         ))}
       </div>
       {isHost ? (

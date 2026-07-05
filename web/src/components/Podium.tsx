@@ -2,8 +2,9 @@ import { useEffect } from 'react'
 import { motion } from 'motion/react'
 import confetti from 'canvas-confetti'
 import AnimatedNumber from './AnimatedNumber'
+import Avatar from './Avatar'
 
-export type RankingEntry = { userId: number; pseudo: string; score: number; rank: number }
+export type RankingEntry = { userId: number; pseudo: string; avatar: string; score: number; rank: number }
 
 const STEP = {
   1: { height: 'h-44', delay: 1.1, color: 'text-gold', glow: 'shadow-glow-gold border-gold/40', medal: '🥇' },
@@ -52,7 +53,11 @@ export default function Podium({ ranking }: { ranking: RankingEntry[] }) {
                 <div className="text-3xl">{cfg.medal}</div>
                 <div className="flex flex-wrap justify-center gap-x-2">
                   {group.map((entry) => (
-                    <span key={entry.userId} className={`max-w-full truncate font-semibold ${cfg.color}`}>
+                    <span
+                      key={entry.userId}
+                      className={`inline-flex max-w-full items-center gap-1 truncate font-semibold ${cfg.color}`}
+                    >
+                      <Avatar seed={entry.avatar} size={20} />
                       {entry.pseudo}
                     </span>
                   ))}
@@ -88,6 +93,7 @@ export default function Podium({ ranking }: { ranking: RankingEntry[] }) {
               className="flex items-center gap-3 rounded-lg border border-white/5 bg-white/5 px-4 py-2 text-sm"
             >
               <span className="font-display w-6 text-slate-400">{p.rank}</span>
+              <Avatar seed={p.avatar} size={20} />
               <span className="flex-1">{p.pseudo}</span>
               <span className="font-display text-slate-300">{p.score.toLocaleString('fr-FR')} pts</span>
             </motion.div>

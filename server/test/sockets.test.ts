@@ -102,8 +102,8 @@ describe('sockets', () => {
     await new Promise((r) => setTimeout(r, 20)) // génération (stub) → lobby
     await emitAck(player, 'game:join', { code })
 
-    const received: { pseudo: string; emoji: string }[] = []
-    player.on('reaction:new', (p: { pseudo: string; emoji: string }) => received.push(p))
+    const received: { pseudo: string; avatar: string; emoji: string }[] = []
+    player.on('reaction:new', (p: { pseudo: string; avatar: string; emoji: string }) => received.push(p))
 
     expect((await emitAck(host, 'reaction:send', { code, emoji: '🔥' })).ok).toBe(true)
     // hors palette → erreur
@@ -111,7 +111,7 @@ describe('sockets', () => {
     // throttle : une deuxième réaction immédiate est ignorée silencieusement (ack ok, pas de broadcast)
     expect((await emitAck(host, 'reaction:send', { code, emoji: '👏' })).ok).toBe(true)
     await new Promise((r) => setTimeout(r, 50))
-    expect(received).toEqual([{ userId: expect.any(Number), pseudo: 'alice', emoji: '🔥' }])
+    expect(received).toEqual([{ userId: expect.any(Number), pseudo: 'alice', avatar: 'alice', emoji: '🔥' }])
   })
 
   it('reaction:send : un payload malformé reçoit un ack d’erreur propre', async () => {

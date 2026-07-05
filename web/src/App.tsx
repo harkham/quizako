@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate, Link, NavLink } from 'react-rou
 import { AuthProvider, useAuth } from './auth'
 import Background from './components/Background'
 import Logo from './components/Logo'
+import Avatar from './components/Avatar'
 import Login from './pages/Login'
 import Register from './pages/Register'
 import Home from './pages/Home'
@@ -37,7 +38,12 @@ function Layout({ children }: { children: ReactNode }) {
         <NavItem to="/leaderboard">Classement</NavItem>
         <NavItem to="/profile">Mon profil</NavItem>
         <span className="flex-1" />
-        <span className="hidden text-sm text-slate-400 sm:inline">{user?.pseudo}</span>
+        {user && (
+          <span className="hidden items-center gap-1.5 text-sm text-slate-400 sm:flex">
+            <Avatar seed={user.avatar} size={22} />
+            {user.pseudo}
+          </span>
+        )}
         <button
           onClick={() => void logout()}
           className="ml-2 cursor-pointer rounded-lg border border-white/10 px-3 py-1.5 text-sm text-slate-300 transition-colors hover:border-rose-400/40 hover:text-rose-300"

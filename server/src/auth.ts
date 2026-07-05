@@ -5,7 +5,7 @@ import type { DB } from './db.js'
 
 const SESSION_DAYS = 30
 
-export type SessionUser = { id: number; pseudo: string }
+export type SessionUser = { id: number; pseudo: string; avatar: string }
 
 export function createSession(db: DB, userId: number): string {
   const token = randomBytes(32).toString('hex')
@@ -19,7 +19,7 @@ export function getSessionUser(db: DB, token: string | undefined): SessionUser |
   if (!token) return null
   const row = db
     .prepare(
-      `SELECT u.id, u.pseudo FROM sessions s JOIN users u ON u.id = s.user_id
+      `SELECT u.id, u.pseudo, COALESCE(u.avatar, u.pseudo) AS avatar FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token = ? AND s.expires_at > datetime('now')`
     )
     .get(token) as SessionUser | undefined
@@ -57,7 +57,7 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB) {
       const res = db.prepare('INSERT INTO users (pseudo, password_hash) VALUES (?, ?)').run(pseudo.trim(), hash)
       const id = Number(res.lastInsertRowid)
       setSessionCookie(reply, createSession(db, id))
-      return reply.code(201).send({ id, pseudo: pseudo.trim() })
+      return reply.code(201).send({ id, pseudo: pseudo.trim(), avatar: pseudo.trim() })
     } catch (e: unknown) {
       if (e instanceof Error && e.message.includes('UNIQUE')) {
         return reply.code(409).send({ error: 'Ce pseudo est déjà pris.' })
@@ -69,15 +69,15 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB) {
   app.post('/api/login', async (req, reply) => {
     const { pseudo, password } = (req.body ?? {}) as { pseudo?: string; password?: string }
     const row = typeof pseudo === 'string'
-      ? (db.prepare('SELECT id, pseudo, password_hash FROM users WHERE pseudo = ?').get(pseudo.trim()) as
-          | { id: number; pseudo: string; password_hash: string }
-          | undefined)
+      ? (db
+          .prepare('SELECT id, pseudo, password_hash, COALESCE(avatar, pseudo) AS avatar FROM users WHERE pseudo = ?')
+          .get(pseudo.trim()) as { id: number; pseudo: string; password_hash: string; avatar: string } | undefined)
       : undefined
     if (!row || typeof password !== 'string' || !(await argon2.verify(row.password_hash, password))) {
       return reply.code(401).send({ error: 'Pseudo ou mot de passe incorrect.' })
     }
     setSessionCookie(reply, createSession(db, row.id))
-    return reply.send({ id: row.id, pseudo: row.pseudo })
+    return reply.send({ id: row.id, pseudo: row.pseudo, avatar: row.avatar })
   })
 
   app.post('/api/logout', async (req, reply) => {
@@ -94,5 +94,16 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB) {
     const user = userFromRequest(db, req)
     if (!user) return reply.code(401).send({ error: 'Non connecté.' })
     return reply.send(user)
+  })
+
+  app.patch('/api/me/avatar', async (req, reply) => {
+    const user = userFromRequest(db, req)
+    if (!user) return reply.code(401).send({ error: 'Non connecté.' })
+    const { avatar } = (req.body ?? {}) as { avatar?: string }
+    if (typeof avatar !== 'string' || avatar.trim().length < 1 || avatar.trim().length > 40) {
+      return reply.code(400).send({ error: 'Avatar invalide.' })
+    }
+    db.prepare('UPDATE users SET avatar = ? WHERE id = ?').run(avatar.trim(), user.id)
+    return reply.send({ id: user.id, pseudo: user.pseudo, avatar: avatar.trim() })
   })
 }

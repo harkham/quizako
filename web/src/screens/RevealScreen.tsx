@@ -3,6 +3,7 @@ import { motion } from 'motion/react'
 import GlassCard from '../components/GlassCard'
 import NeonButton from '../components/NeonButton'
 import AnimatedNumber from '../components/AnimatedNumber'
+import Avatar from '../components/Avatar'
 import type { QuestionResult, VoteView } from './types'
 
 type Props = {
@@ -60,7 +61,9 @@ export default function RevealScreen({ result, votes, myUserId, isHost, onVote, 
               transition={{ delay: 0.5 }}
               className="mt-3 text-sm text-amber-300"
             >
-              ⚡ Le plus rapide : <span className="font-semibold">{result.fastest.pseudo}</span>{' '}
+              ⚡ Le plus rapide :{' '}
+              <Avatar seed={result.fastest.avatar} size={18} className="mx-1 align-middle" />
+              <span className="font-semibold">{result.fastest.pseudo}</span>{' '}
               ({(result.fastest.responseMs / 1000).toFixed(1).replace('.', ',')} s)
             </motion.p>
           )}
@@ -76,6 +79,7 @@ export default function RevealScreen({ result, votes, myUserId, isHost, onVote, 
               className="flex items-center gap-3 rounded-lg px-3 py-2 odd:bg-white/[0.03]"
             >
               <span className="text-lg">{r.forfeited ? '🚪' : r.correct === null ? '⏳' : r.correct ? '✅' : '❌'}</span>
+              <Avatar seed={r.avatar} size={22} />
               <span className="font-medium">{r.pseudo}</span>
               {r.forfeited ? (
                 <span className="min-w-0 flex-1 truncate text-sm font-semibold text-red-400">
@@ -87,9 +91,10 @@ export default function RevealScreen({ result, votes, myUserId, isHost, onVote, 
                 </span>
               )}
               <span
-                className={`font-display text-sm font-bold ${r.points > 0 ? 'text-neon-cyan' : 'text-slate-500'}`}
+                className={`font-display text-sm font-bold ${r.points > 0 ? 'text-neon-cyan' : r.points < 0 ? 'text-rose-400' : 'text-slate-500'}`}
               >
-                +{r.points}
+                {r.points > 0 ? '+' : ''}
+                {r.points}
               </span>
             </motion.div>
           ))}
@@ -103,7 +108,8 @@ export default function RevealScreen({ result, votes, myUserId, isHost, onVote, 
               <h3 className="text-center font-display text-sm font-bold tracking-widest uppercase">
                 Cette réponse est-elle valable ?
               </h3>
-              <p className="text-center text-sm text-slate-400">
+              <p className="flex items-center justify-center gap-1.5 text-center text-sm text-slate-400">
+                <Avatar seed={v.avatar} size={18} />
                 <strong className="text-slate-200">{v.pseudo}</strong> a répondu : «&nbsp;{v.text}&nbsp;»
               </p>
               {isAuthor ? (
@@ -169,6 +175,7 @@ export default function RevealScreen({ result, votes, myUserId, isHost, onVote, 
               >
                 {finalEntry.rank}
               </span>
+              <Avatar seed={r.avatar} size={20} />
               <span className="flex-1 font-medium">{r.pseudo}</span>
               <span className="font-display font-bold text-slate-200">
                 <AnimatedNumber from={prevScore} value={finalEntry.score} /> pts

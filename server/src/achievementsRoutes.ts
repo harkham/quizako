@@ -16,6 +16,7 @@ export function registerAchievementsRoutes(app: FastifyInstance, db: DB) {
       label: a.label,
       emoji: a.emoji,
       tier: a.tier,
+      description: a.description,
       unlockedAt: unlockedAt.get(a.key) ?? null,
     }))
     return reply.send({ achievements })

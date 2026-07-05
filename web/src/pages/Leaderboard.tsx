@@ -3,8 +3,9 @@ import { motion } from 'motion/react'
 import { api } from '../api'
 import PageTransition from '../components/PageTransition'
 import GlassCard from '../components/GlassCard'
+import Avatar from '../components/Avatar'
 
-type Row = { pseudo: string; totalScore: number; gamesPlayed: number; wins: number }
+type Row = { pseudo: string; avatar: string; totalScore: number; gamesPlayed: number; wins: number }
 
 const RANK_STYLE: Record<number, string> = {
   0: 'text-gold',
@@ -56,7 +57,10 @@ export default function Leaderboard() {
               <span className={`font-display text-lg font-black ${RANK_STYLE[i] ?? 'text-slate-400'}`}>
                 {i + 1}
               </span>
-              <span className="truncate font-medium">{p.pseudo}</span>
+              <span className="flex min-w-0 items-center gap-2 truncate font-medium">
+                <Avatar seed={p.avatar} size={22} />
+                <span className="truncate">{p.pseudo}</span>
+              </span>
               <span className="font-display text-right font-bold text-neon-cyan">
                 {p.totalScore.toLocaleString('fr-FR')}
               </span>

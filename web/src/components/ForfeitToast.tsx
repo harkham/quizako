@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { socket } from '../socket'
+import Avatar from './Avatar'
 
 const LIFETIME_MS = 3000
 
-type Entry = { id: number; pseudo: string; penalty: 'zero_points' | 'eliminated' }
+type Entry = { id: number; pseudo: string; avatar: string; penalty: 'zero_points' | 'eliminated' }
 
 export default function ForfeitToast() {
   const [entries, setEntries] = useState<Entry[]>([])
@@ -12,8 +13,8 @@ export default function ForfeitToast() {
 
   useEffect(() => {
     const timers: ReturnType<typeof setTimeout>[] = []
-    const onForfeited = (p: { userId: number; pseudo: string; penalty: 'zero_points' | 'eliminated' }) => {
-      const entry = { id: nextId.current++, pseudo: p.pseudo, penalty: p.penalty }
+    const onForfeited = (p: { userId: number; pseudo: string; avatar: string; penalty: 'zero_points' | 'eliminated' }) => {
+      const entry = { id: nextId.current++, pseudo: p.pseudo, avatar: p.avatar, penalty: p.penalty }
       setEntries((es) => [...es, entry])
       timers.push(setTimeout(() => setEntries((es) => es.filter((x) => x.id !== entry.id)), LIFETIME_MS))
     }
@@ -34,9 +35,10 @@ export default function ForfeitToast() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -8 }}
             transition={{ duration: 0.3 }}
-            className="rounded-full border border-amber-400/30 bg-amber-500/10 px-4 py-1.5 text-sm text-amber-200"
+            className="flex items-center gap-1.5 rounded-full border border-amber-400/30 bg-amber-500/10 px-4 py-1.5 text-sm text-amber-200"
           >
-            🚪 {e.pseudo} a quitté la fenêtre — {e.penalty === 'eliminated' ? 'éliminé' : '0 point'}
+            🚪 <Avatar seed={e.avatar} size={18} /> {e.pseudo} a quitté la fenêtre —{' '}
+            {e.penalty === 'eliminated' ? 'éliminé' : '0 point'}
           </motion.div>
         ))}
       </AnimatePresence>

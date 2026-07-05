@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { socket } from '../socket'
 import type { Player } from '../screens/types'
+import Avatar from './Avatar'
 
 const LIFETIME_MS = 3000
 
-type Entry = { id: number; pseudo: string }
+type Entry = { id: number; pseudo: string; avatar: string }
 
 export default function EliminationToast({ players }: { players: Player[] }) {
   const [entries, setEntries] = useState<Entry[]>([])
@@ -16,10 +17,10 @@ export default function EliminationToast({ players }: { players: Player[] }) {
   useEffect(() => {
     const timers: ReturnType<typeof setTimeout>[] = []
     const onEliminated = (p: { userIds: number[] }) => {
-      const added = p.userIds.map((userId) => ({
-        id: nextId.current++,
-        pseudo: playersRef.current.find((pl) => pl.userId === userId)?.pseudo ?? '???',
-      }))
+      const added = p.userIds.map((userId) => {
+        const player = playersRef.current.find((pl) => pl.userId === userId)
+        return { id: nextId.current++, pseudo: player?.pseudo ?? '???', avatar: player?.avatar ?? '???' }
+      })
       setEntries((es) => [...es, ...added])
       for (const e of added) {
         timers.push(setTimeout(() => setEntries((es) => es.filter((x) => x.id !== e.id)), LIFETIME_MS))
@@ -42,9 +43,9 @@ export default function EliminationToast({ players }: { players: Player[] }) {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -8 }}
             transition={{ duration: 0.3 }}
-            className="rounded-full border border-rose-400/30 bg-rose-500/10 px-4 py-1.5 text-sm text-rose-200"
+            className="flex items-center gap-1.5 rounded-full border border-rose-400/30 bg-rose-500/10 px-4 py-1.5 text-sm text-rose-200"
           >
-            ⏱️ {e.pseudo} est éliminé
+            ⏱️ <Avatar seed={e.avatar} size={18} /> {e.pseudo} est éliminé
           </motion.div>
         ))}
       </AnimatePresence>

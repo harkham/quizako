@@ -4,6 +4,7 @@ import type { FastifyInstance } from 'fastify'
 import type { DB } from './db.js'
 import { getSessionUser, type SessionUser } from './auth.js'
 import type { GameManager, ManagerEvent } from './gameManager.js'
+import type { JokerId } from './jokers.js'
 
 export const REACTION_EMOJIS = ['😂', '🔥', '😱', '👏', '🙈', '🤔']
 const REACTION_THROTTLE_MS = 500
@@ -94,6 +95,9 @@ export function attachSockets(app: FastifyInstance, db: DB, manager: GameManager
     socket.on('answer:forfeit', ({ code }: { code: string }, ack?: Ack) =>
       safe(() => manager.reportWindowLeft(user.id, code))(ack)
     )
+    socket.on('joker:use', ({ code, jokerId }: { code: string; jokerId: JokerId }, ack?: Ack) =>
+      safe(() => manager.useJoker(user.id, code, jokerId))(ack)
+    )
     socket.on('host:next', ({ code }: { code: string }, ack?: Ack) => safe(() => manager.next(user.id, code))(ack))
     socket.on('game:retry', ({ code }: { code: string }, ack?: Ack) => safe(() => manager.retryGeneration(user.id, code))(ack))
 
@@ -106,7 +110,7 @@ export function attachSockets(app: FastifyInstance, db: DB, manager: GameManager
         const now = Date.now()
         if (now - lastReactionAt < REACTION_THROTTLE_MS) return // spam : ignoré silencieusement
         lastReactionAt = now
-        io.to(`game:${c}`).emit('reaction:new', { userId: user.id, pseudo: user.pseudo, emoji })
+        io.to(`game:${c}`).emit('reaction:new', { userId: user.id, pseudo: user.pseudo, avatar: user.avatar, emoji })
       })(ack)
     )
 

@@ -1,4 +1,6 @@
-export type Player = { userId: number; pseudo: string; score: number; connected: boolean }
+export type Player = { userId: number; pseudo: string; avatar: string; score: number; connected: boolean }
+
+export type JokerId = 'first_letter'
 
 export type GameState = {
   code: string
@@ -16,11 +18,13 @@ export type GameState = {
   answeredUserIds?: number[]
   votes?: VoteView[]
   error?: string
+  jokerUsesLeft?: Record<JokerId, number>
 }
 
 export type VoteView = {
   authorUserId: number
   pseudo: string
+  avatar: string
   text: string
   yes: number
   no: number
@@ -33,25 +37,26 @@ export type QuestionResult = {
   results: {
     userId: number
     pseudo: string
+    avatar: string
     text: string
     correct: boolean | null
     points: number
     forfeited: boolean
   }[]
-  ranking: { userId: number; pseudo: string; score: number; rank: number }[]
-  fastest?: { userId: number; pseudo: string; responseMs: number }
+  ranking: { userId: number; pseudo: string; avatar: string; score: number; rank: number }[]
+  fastest?: { userId: number; pseudo: string; avatar: string; responseMs: number }
   isLast: boolean
   provisionalRanking: boolean
   votes: VoteView[]
 }
 
-export type Ranking = { userId: number; pseudo: string; score: number; rank: number }[]
+export type Ranking = { userId: number; pseudo: string; avatar: string; score: number; rank: number }[]
 
-export type Award = { userId: number; pseudo: string; title: string; reason: string }
+export type Award = { userId: number; pseudo: string; avatar: string; title: string; reason: string }
 
 export type QuestionReview = {
   index: number
   text: string
   answer: string
-  answers: { userId: number; pseudo: string; text: string; correct: boolean; points: number }[]
+  answers: { userId: number; pseudo: string; avatar: string; text: string; correct: boolean; points: number }[]
 }

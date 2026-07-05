@@ -1,8 +1,16 @@
 import { motion } from 'motion/react'
+import Avatar from './Avatar'
 
-type Props = { pseudo: string; isHost: boolean; connected: boolean; answered?: boolean; eliminated?: boolean }
+type Props = {
+  pseudo: string
+  avatar: string
+  isHost: boolean
+  connected: boolean
+  answered?: boolean
+  eliminated?: boolean
+}
 
-export default function PlayerChip({ pseudo, isHost, connected, answered = false, eliminated = false }: Props) {
+export default function PlayerChip({ pseudo, avatar, isHost, connected, answered = false, eliminated = false }: Props) {
   return (
     <motion.span
       initial={{ opacity: 0, scale: 0.4, y: 12 }}
@@ -15,6 +23,7 @@ export default function PlayerChip({ pseudo, isHost, connected, answered = false
       } ${eliminated ? 'grayscale' : ''} ${answered && !eliminated ? 'ring-2 ring-neon-cyan/60 shadow-[0_0_12px_rgba(34,211,238,0.35)]' : ''}`}
     >
       {isHost && <span aria-label="hôte">👑</span>}
+      <Avatar seed={avatar} size={20} />
       {pseudo}
       {eliminated ? (
         <span aria-label="éliminé" className="text-slate-500">💀</span>

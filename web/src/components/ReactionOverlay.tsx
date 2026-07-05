@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { socket } from '../socket'
+import Avatar from './Avatar'
 
 const MAX_VISIBLE = 15
 const LIFETIME_MS = 2000
 
-type Floating = { id: number; emoji: string; pseudo: string; x: number }
+type Floating = { id: number; emoji: string; pseudo: string; avatar: string; x: number }
 
 export default function ReactionOverlay() {
   const [reactions, setReactions] = useState<Floating[]>([])
@@ -13,10 +14,10 @@ export default function ReactionOverlay() {
 
   useEffect(() => {
     const timers: ReturnType<typeof setTimeout>[] = []
-    const onReaction = (p: { pseudo: string; emoji: string }) => {
+    const onReaction = (p: { pseudo: string; avatar: string; emoji: string }) => {
       const id = nextId.current++
       const x = 10 + Math.random() * 80 // % de la largeur, marges pour ne pas déborder
-      setReactions((rs) => [...rs, { id, emoji: p.emoji, pseudo: p.pseudo, x }].slice(-MAX_VISIBLE))
+      setReactions((rs) => [...rs, { id, emoji: p.emoji, pseudo: p.pseudo, avatar: p.avatar, x }].slice(-MAX_VISIBLE))
       timers.push(setTimeout(() => setReactions((rs) => rs.filter((r) => r.id !== id)), LIFETIME_MS))
     }
     socket.on('reaction:new', onReaction)
@@ -40,7 +41,10 @@ export default function ReactionOverlay() {
             style={{ left: `${r.x}%` }}
           >
             <span className="text-3xl">{r.emoji}</span>
-            <span className="text-xs text-slate-400">{r.pseudo}</span>
+            <span className="flex items-center gap-1 text-xs text-slate-400">
+              <Avatar seed={r.avatar} size={14} />
+              {r.pseudo}
+            </span>
           </motion.div>
         ))}
       </AnimatePresence>

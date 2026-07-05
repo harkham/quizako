@@ -16,7 +16,7 @@ import LobbyScreen from '../screens/LobbyScreen'
 import QuestionScreen from '../screens/QuestionScreen'
 import RevealScreen from '../screens/RevealScreen'
 import FinishedScreen from '../screens/FinishedScreen'
-import type { Award, GameState, Player, QuestionResult, QuestionReview, Ranking, VoteView } from '../screens/types'
+import type { Award, GameState, JokerId, Player, QuestionResult, QuestionReview, Ranking, VoteView } from '../screens/types'
 
 const QUESTION_MS = 25_000
 const FORFEIT_HIDDEN_DELAY_MS = 1500
@@ -50,6 +50,7 @@ export default function Game() {
   const lastTickSecond = useRef(-1)
   const [playerEndsAt, setPlayerEndsAt] = useState<Record<number, number> | null>(null)
   const [playerRemaining, setPlayerRemaining] = useState<Record<number, number>>({})
+  const [jokerHint, setJokerHint] = useState<string | null>(null)
 
   const isHost = state !== null && user !== null && state.hostUserId === user.id
 
@@ -84,6 +85,7 @@ export default function Game() {
       setAnsweredIds([])
       lastTickSecond.current = -1
       setResult(null)
+      setJokerHint(null)
       setState((s) => (s ? { ...s, status: 'question' } : s))
       setTimeout(() => inputRef.current?.focus(), 400)
     }
@@ -128,6 +130,10 @@ export default function Game() {
     const onAwardsFailed = () => setAwardsFailed(true)
     const onEliminated = (p: { userIds: number[]; remaining: number }) =>
       setState((s) => (s && s.survivors ? { ...s, survivors: s.survivors.filter((id) => !p.userIds.includes(id)) } : s))
+    const onJokerUsed = (p: { jokerId: JokerId; hint: string; usesLeft: number }) => {
+      setJokerHint(p.hint)
+      setState((s) => (s ? { ...s, jokerUsesLeft: { ...s.jokerUsesLeft, [p.jokerId]: p.usesLeft } } : s))
+    }
 
     socket.on('game:state', onState)
     socket.on('generation:status', onGeneration)
@@ -141,6 +147,7 @@ export default function Game() {
     socket.on('awards:ready', onAwards)
     socket.on('awards:failed', onAwardsFailed)
     socket.on('player:eliminated', onEliminated)
+    socket.on('joker:used', onJokerUsed)
 
     // (Re)join : récupère l'état courant (gère aussi le refresh de la page)
     emitAck<{ ok: boolean; state: GameState }>('game:join', { code })
@@ -181,6 +188,7 @@ export default function Game() {
       socket.off('awards:ready', onAwards)
       socket.off('awards:failed', onAwardsFailed)
       socket.off('player:eliminated', onEliminated)
+      socket.off('joker:used', onJokerUsed)
     }
   }, [code])
 
@@ -269,6 +277,8 @@ export default function Game() {
     act(() => emitAck('answer:submit', { code, text: answerText }))
   }
 
+  const useJoker = () => act(() => emitAck('joker:use', { code, jokerId: 'first_letter' }))
+
   if (error && !state) {
     return (
       <div className="flex flex-col items-center gap-4 pt-16 text-center">
@@ -356,6 +366,9 @@ export default function Game() {
                 user !== null &&
                 !state.survivors.includes(user.id)
               }
+              jokerUsesLeft={state.jokerUsesLeft?.first_letter ?? 0}
+              jokerHint={jokerHint}
+              onUseJoker={useJoker}
             />
           )}
 

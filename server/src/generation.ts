@@ -194,6 +194,7 @@ export function generateQuestions(
 export type AwardsPlayerData = {
   userId: number
   pseudo: string
+  avatar: string
   score: number
   rank: number
   answers: { question: string; canonical: string; given: string; correct: boolean; responseMs: number | null }[]

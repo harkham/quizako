@@ -3,6 +3,7 @@ import { motion } from 'motion/react'
 import GlassCard from '../components/GlassCard'
 import NeonButton from '../components/NeonButton'
 import Podium from '../components/Podium'
+import Avatar from '../components/Avatar'
 import { ding } from '../sound'
 import type { Award, QuestionReview, Ranking } from './types'
 
@@ -67,7 +68,10 @@ export default function FinishedScreen({ podium, awards, awardsFailed, review, o
               className="rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-center"
             >
               <p className="font-display text-lg font-black text-neon-cyan">{a.title}</p>
-              <p className="text-sm font-semibold text-slate-200">{a.pseudo}</p>
+              <p className="flex items-center justify-center gap-1.5 text-sm font-semibold text-slate-200">
+                <Avatar seed={a.avatar} size={18} />
+                {a.pseudo}
+              </p>
               <p className="mt-1 text-sm text-slate-400">{a.reason}</p>
             </motion.div>
           ))}
@@ -98,14 +102,16 @@ export default function FinishedScreen({ podium, awards, awardsFailed, review, o
                           className="flex items-center gap-3 rounded-lg px-3 py-1.5 odd:bg-white/[0.03]"
                         >
                           <span>{a.correct ? '✅' : '❌'}</span>
+                          <Avatar seed={a.avatar} size={20} />
                           <span className="font-medium">{a.pseudo}</span>
                           <span className="min-w-0 flex-1 truncate text-sm text-slate-400">
                             {a.text ? `« ${a.text} »` : '—'}
                           </span>
                           <span
-                            className={`font-display text-sm font-bold ${a.points > 0 ? 'text-neon-cyan' : 'text-slate-500'}`}
+                            className={`font-display text-sm font-bold ${a.points > 0 ? 'text-neon-cyan' : a.points < 0 ? 'text-rose-400' : 'text-slate-500'}`}
                           >
-                            +{a.points}
+                            {a.points > 0 ? '+' : ''}
+                            {a.points}
                           </span>
                         </div>
                       ))}

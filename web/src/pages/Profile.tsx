@@ -4,6 +4,8 @@ import { api } from '../api'
 import { useAuth } from '../auth'
 import PageTransition from '../components/PageTransition'
 import GlassCard from '../components/GlassCard'
+import Avatar from '../components/Avatar'
+import AvatarPicker from '../components/AvatarPicker'
 
 type HistoryGame = { code: string; theme: string; date: string; score: number; rank: number; playerCount: number }
 type AchievementDto = {
@@ -11,6 +13,7 @@ type AchievementDto = {
   label: string
   emoji: string
   tier: 'bronze' | 'silver' | 'gold'
+  description: string
   unlockedAt: string | null
 }
 
@@ -18,7 +21,7 @@ const MEDALS: Record<number, string> = { 1: '🥇', 2: '🥈', 3: '🥉' }
 const TIER_TEXT: Record<AchievementDto['tier'], string> = { bronze: 'text-bronze', silver: 'text-silver', gold: 'text-gold' }
 
 export default function Profile() {
-  const { user } = useAuth()
+  const { user, updateAvatar } = useAuth()
   const [games, setGames] = useState<HistoryGame[] | null>(null)
   const [error, setError] = useState('')
   const [achievements, setAchievements] = useState<AchievementDto[] | null>(null)
@@ -40,9 +43,19 @@ export default function Profile() {
 
   return (
     <PageTransition>
-      <h1 className="mb-6 text-center font-display text-2xl font-bold tracking-widest uppercase">
-        {user?.pseudo}
-      </h1>
+      <div className="mb-6 flex flex-col items-center gap-3">
+        <Avatar seed={user?.avatar ?? ''} size={72} />
+        <h1 className="text-center font-display text-2xl font-bold tracking-widest uppercase">
+          {user?.pseudo}
+        </h1>
+      </div>
+
+      {user && (
+        <GlassCard className="mb-6">
+          <h2 className="mb-3 text-center text-xs tracking-widest text-slate-500 uppercase">Choisir un avatar</h2>
+          <AvatarPicker value={user.avatar} onChange={(seed) => void updateAvatar(seed)} />
+        </GlassCard>
+      )}
 
       <div className="mb-6 grid grid-cols-3 gap-4">
         {[
@@ -73,6 +86,7 @@ export default function Profile() {
             {achievements.map((a) => (
               <div
                 key={a.key}
+                title={a.description}
                 className={`flex flex-col items-center gap-1 rounded-lg border px-3 py-3 text-center ${
                   a.unlockedAt ? 'border-white/10 bg-white/[0.03]' : 'border-white/5 bg-white/[0.01] opacity-40 grayscale'
                 }`}

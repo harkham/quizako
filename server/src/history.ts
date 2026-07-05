@@ -22,7 +22,7 @@ export function registerHistoryRoutes(app: FastifyInstance, db: DB) {
   app.get('/api/leaderboard', async (_req, reply) => {
     const players = db
       .prepare(
-        `SELECT u.pseudo,
+        `SELECT u.pseudo, COALESCE(u.avatar, u.pseudo) AS avatar,
                 SUM(gp.score) AS totalScore,
                 COUNT(*) AS gamesPlayed,
                 SUM(CASE WHEN gp.rank = 1 THEN 1 ELSE 0 END) AS wins

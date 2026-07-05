@@ -484,9 +484,9 @@ describe('déroulement d’une question', () => {
     clock.t += 2_000
     manager.submitAnswer(bob.id, code, 'paris') // correct aussi, mais plus lent
     const result = last('question:result')!.payload as {
-      fastest?: { userId: number; pseudo: string; responseMs: number }
+      fastest?: { userId: number; pseudo: string; avatar: string; responseMs: number }
     }
-    expect(result.fastest).toEqual({ userId: alice.id, pseudo: 'alice', responseMs: 10_000 })
+    expect(result.fastest).toEqual({ userId: alice.id, pseudo: 'alice', avatar: 'alice', responseMs: 10_000 })
   })
   it('fastest absent quand personne n’a bon', async () => {
     const code = await readyGame()
@@ -674,6 +674,158 @@ describe('vote sur réponse ambiguë', () => {
   })
 })
 
+describe('jokers', () => {
+  const genFixed = async (_theme: string | null, n: number) =>
+    Array.from({ length: n }, (_, i) => ({ text: `Q${i} ?`, answer: `Reponse${i}`, accepted: [] }))
+
+  async function readyJokerGame(numQuestions: number): Promise<{ code: string; m: GameManager; evts: ManagerEvent[] }> {
+    const m = new GameManager(db, { generate: genFixed, questionMs: 25_000, now: () => clock.t })
+    const evts: ManagerEvent[] = []
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    const { code } = m.createGame(alice, 'x', numQuestions)
+    await tick()
+    m.joinGame(bob, code)
+    return { code, m, evts }
+  }
+
+  it('révèle la première lettre de la réponse et l’envoie uniquement au demandeur', async () => {
+    const code = await readyGame()
+    manager.startGame(alice.id, code)
+    manager.useJoker(alice.id, code, 'first_letter')
+    const used = last('joker:used')!
+    expect(used.toUserId).toBe(alice.id)
+    expect(used.payload).toMatchObject({ jokerId: 'first_letter', hint: 'P', usesLeft: 2 })
+  })
+
+  it('aucune pénalité si la réponse est finalement correcte', async () => {
+    const { code, m, evts } = await readyJokerGame(1)
+    m.startGame(alice.id, code)
+    m.useJoker(alice.id, code, 'first_letter')
+    m.submitAnswer(alice.id, code, 'Reponse0')
+    m.submitAnswer(bob.id, code, 'faux')
+    const result = [...evts].reverse().find((e) => e.event === 'question:result')!.payload as {
+      results: { userId: number; points: number }[]
+    }
+    expect(result.results.find((r) => r.userId === alice.id)!.points).toBe(150)
+  })
+
+  it('applique la pénalité si la réponse est rejetée immédiatement', async () => {
+    const { code, m, evts } = await readyJokerGame(1)
+    m.startGame(alice.id, code)
+    m.useJoker(alice.id, code, 'first_letter')
+    m.submitAnswer(alice.id, code, '') // rejet immédiat (texte vide)
+    m.submitAnswer(bob.id, code, 'Reponse0')
+    const result = [...evts].reverse().find((e) => e.event === 'question:result')!.payload as {
+      results: { userId: number; points: number }[]
+    }
+    expect(result.results.find((r) => r.userId === alice.id)!.points).toBe(-50)
+  })
+
+  it('applique la pénalité en cas de timeout réel (aucune réponse soumise), visible dans la revue', async () => {
+    const { code, m, evts } = await readyJokerGame(1)
+    m.startGame(alice.id, code)
+    m.useJoker(alice.id, code, 'first_letter')
+    m.submitAnswer(bob.id, code, 'Reponse0') // bob répond, alice non -> ne clôt pas la question
+    m.endQuestion(code) // simule l'expiration du timer
+    const result = [...evts].reverse().find((e) => e.event === 'question:result')!.payload as {
+      results: { userId: number; points: number }[]
+    }
+    expect(result.results.find((r) => r.userId === alice.id)!.points).toBe(-50)
+    const row = db
+      .prepare('SELECT text, status, points FROM answers WHERE user_id = ?')
+      .get(alice.id) as { text: string; status: string; points: number }
+    expect(row).toMatchObject({ text: '', status: 'rejected', points: -50 })
+  })
+
+  it('plafonne les utilisations à 3 par partie', async () => {
+    const { code, m } = await readyJokerGame(4)
+    m.startGame(alice.id, code)
+    for (let i = 0; i < 3; i++) {
+      m.useJoker(alice.id, code, 'first_letter')
+      m.submitAnswer(alice.id, code, `Reponse${i}`)
+      m.submitAnswer(bob.id, code, `Reponse${i}`)
+      m.next(alice.id, code)
+    }
+    expect(() => m.useJoker(alice.id, code, 'first_letter')).toThrow(/utilisations/)
+  })
+
+  it('refuse le joker si le joueur a déjà répondu', async () => {
+    const code = await readyGame()
+    manager.startGame(alice.id, code)
+    manager.submitAnswer(alice.id, code, 'Paris')
+    expect(() => manager.useJoker(alice.id, code, 'first_letter')).toThrow(/déjà répondu/)
+  })
+
+  it('refuse un second joker sur la même question', async () => {
+    const code = await readyGame()
+    manager.startGame(alice.id, code)
+    manager.useJoker(alice.id, code, 'first_letter')
+    expect(() => manager.useJoker(alice.id, code, 'first_letter')).toThrow(/déjà actif/)
+  })
+
+  it('réponse ambiguë résolue par un vote défavorable : la pénalité s’applique', async () => {
+    const code = await readyGame()
+    manager.startGame(alice.id, code)
+    manager.useJoker(alice.id, code, 'first_letter')
+    manager.submitAnswer(alice.id, code, 'pariss') // ambigu, en attente de vote
+    manager.submitAnswer(bob.id, code, 'Paris')
+    manager.castVote(bob.id, code, alice.id, false) // seul votant -> résolution immédiate
+    const result = last('vote:result')!.payload as { accepted: boolean; points: number }
+    expect(result).toMatchObject({ accepted: false, points: -50 })
+  })
+
+  it('réponse ambiguë résolue par un vote favorable : aucune pénalité', async () => {
+    const code = await readyGame()
+    manager.startGame(alice.id, code)
+    manager.useJoker(alice.id, code, 'first_letter')
+    manager.submitAnswer(alice.id, code, 'pariss') // ambigu, en attente de vote
+    manager.submitAnswer(bob.id, code, 'Paris')
+    manager.castVote(bob.id, code, alice.id, true) // seul votant -> résolution immédiate
+    const result = last('vote:result')!.payload as { accepted: boolean; points: number }
+    expect(result).toMatchObject({ accepted: true, points: 100 })
+  })
+
+  describe('mode survie', () => {
+    const genSurvival = async (_theme: string | null, n: number) =>
+      Array.from({ length: n }, (_, i) => ({ text: `Q${i} ?`, answer: `R${i}`, accepted: [] }))
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('le départage à l’élimination reflète la pénalité de joker, pas le score capturé avant pénalité', async () => {
+      const m = new GameManager(db, { generate: genSurvival, now: () => Date.now() })
+      const evts: ManagerEvent[] = []
+      m.on('event', (e: ManagerEvent) => evts.push(e))
+      const { code } = m.createGame(alice, 'x', 0, 'survival', 30_000)
+      await vi.advanceTimersByTimeAsync(0)
+      m.joinGame(bob, code)
+      const carolRow = db.prepare("INSERT INTO users (pseudo, password_hash) VALUES ('carol', 'h')").run()
+      const carol = { id: Number(carolRow.lastInsertRowid), pseudo: 'carol' }
+      m.joinGame(carol, code)
+      m.startGame(alice.id, code) // tous à 30000ms
+      m.submitAnswer(alice.id, code, 'R0') // alice répond, gèle son chrono
+      m.useJoker(bob.id, code, 'first_letter') // bob utilise le joker mais ne répond pas
+      await vi.advanceTimersByTimeAsync(30_000) // bob et carol épuisent leur chrono ensemble -> éliminés au même tick
+      expect(m.getState(code, alice.id).status).toBe('reveal')
+      m.next(alice.id, code) // alice seule vivante -> fin de partie
+      const finished = [...evts].reverse().find((e) => e.event === 'game:finished')!.payload as {
+        ranking: { userId: number; score: number; rank: number }[]
+      }
+      const bobEntry = finished.ranking.find((r) => r.userId === bob.id)!
+      const carolEntry = finished.ranking.find((r) => r.userId === carol.id)!
+      expect(bobEntry.score).toBe(-50)
+      expect(carolEntry.score).toBe(0)
+      // même ordre d'élimination, mais carol (0) devance bob (-50) au départage par score
+      expect(carolEntry.rank).toBeLessThan(bobEntry.rank)
+    })
+  })
+})
+
 describe('hauts faits', () => {
   it('émet "first_correct" dès la première bonne réponse', async () => {
     const code = await readyGame()
@@ -739,6 +891,39 @@ describe('hauts faits', () => {
       .map((e) => e.payload as any)
       .filter((p) => p.userId === alice.id && p.key === 'first_correct')
     expect(unlockedInGame2).toHaveLength(0) // déjà débloqué dans code1
+  })
+
+  it('émet "fast_correct" pour une bonne réponse en moins d’1 seconde', async () => {
+    const code = await readyGame()
+    manager.startGame(alice.id, code)
+    manager.submitAnswer(alice.id, code, 'Paris') // clock.t inchangé -> responseMs = 0
+    manager.submitAnswer(bob.id, code, 'Lyon')
+    const unlocked = events.filter((e) => e.event === 'achievement:unlocked').map((e) => e.payload as any)
+    expect(unlocked).toContainEqual(expect.objectContaining({ userId: alice.id, key: 'fast_correct' }))
+  })
+
+  it('ne débloque pas "fast_correct" si la réponse met 1 seconde ou plus', async () => {
+    const code = await readyGame()
+    manager.startGame(alice.id, code)
+    clock.t += 2_000
+    manager.submitAnswer(alice.id, code, 'Paris')
+    manager.submitAnswer(bob.id, code, 'Lyon')
+    const unlocked = events.filter((e) => e.event === 'achievement:unlocked').map((e) => e.payload as any)
+    expect(unlocked.some((p) => p.userId === alice.id && p.key === 'fast_correct')).toBe(false)
+  })
+
+  it('émet "first_win" pour le joueur classé 1er à la fin de la partie', async () => {
+    const code = await readyGame()
+    manager.startGame(alice.id, code)
+    manager.submitAnswer(alice.id, code, 'Paris')
+    manager.submitAnswer(bob.id, code, '')
+    manager.next(alice.id, code)
+    manager.submitAnswer(alice.id, code, 'Hugo')
+    manager.submitAnswer(bob.id, code, '')
+    manager.next(alice.id, code) // dernière question -> finishGame
+    const unlocked = events.filter((e) => e.event === 'achievement:unlocked').map((e) => e.payload as any)
+    expect(unlocked).toContainEqual(expect.objectContaining({ userId: alice.id, key: 'first_win' }))
+    expect(unlocked.some((p) => p.userId === bob.id && p.key === 'first_win')).toBe(false)
   })
 })
 

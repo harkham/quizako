@@ -24,7 +24,13 @@ describe('GET /api/achievements', () => {
     const res = await app.inject({ method: 'GET', url: '/api/achievements', headers: { cookie } })
     expect(res.statusCode).toBe(200)
     const { achievements } = res.json() as { achievements: { key: string; unlockedAt: string | null }[] }
-    expect(achievements.map((a) => a.key)).toEqual(['first_correct', 'streak_3', 'total_correct_10'])
+    expect(achievements.map((a) => a.key)).toEqual([
+      'first_correct',
+      'fast_correct',
+      'streak_3',
+      'total_correct_10',
+      'first_win',
+    ])
     expect(achievements.every((a) => a.unlockedAt === null)).toBe(true)
   })
 

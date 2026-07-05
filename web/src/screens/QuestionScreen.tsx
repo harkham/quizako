@@ -25,6 +25,9 @@ type Props = {
   survivors?: number[]
   playerRemaining?: Record<number, number>
   isEliminated?: boolean
+  jokerUsesLeft: number
+  jokerHint: string | null
+  onUseJoker: () => void
 }
 
 export default function QuestionScreen({
@@ -45,6 +48,9 @@ export default function QuestionScreen({
   survivors,
   playerRemaining,
   isEliminated = false,
+  jokerUsesLeft,
+  jokerHint,
+  onUseJoker,
 }: Props) {
   return (
     <GlassCard className="flex flex-col items-center gap-6 py-8">
@@ -63,6 +69,24 @@ export default function QuestionScreen({
       >
         {question.text}
       </motion.h2>
+      {!isEliminated && !answered && (
+        <div className="flex flex-col items-center gap-1">
+          <NeonButton
+            type="button"
+            variant="ghost"
+            disabled={jokerUsesLeft <= 0 || jokerHint !== null}
+            onClick={onUseJoker}
+          >
+            💡 Première lettre {jokerUsesLeft > 0 ? `(${jokerUsesLeft} restante${jokerUsesLeft > 1 ? 's' : ''})` : ''}
+          </NeonButton>
+          {jokerHint && (
+            <p className="text-sm text-slate-400">
+              Indice : <span className="font-semibold text-neon-cyan">{jokerHint}…</span> (−50 pts si tu ne trouves
+              pas)
+            </p>
+          )}
+        </div>
+      )}
       {isEliminated ? (
         <p className="text-sm text-slate-400">💀 Tu es éliminé — spectateur</p>
       ) : answered ? (
@@ -104,6 +128,7 @@ export default function QuestionScreen({
               )}
               <PlayerChip
                 pseudo={p.pseudo}
+                avatar={p.avatar}
                 isHost={p.userId === hostUserId}
                 connected={p.connected}
                 answered={answeredIds.includes(p.userId)}
