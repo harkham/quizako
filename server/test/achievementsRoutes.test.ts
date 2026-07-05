@@ -30,6 +30,8 @@ describe('GET /api/achievements', () => {
       'streak_3',
       'total_correct_10',
       'first_win',
+      'win_streak_3',
+      'win_streak_5',
     ])
     expect(achievements.every((a) => a.unlockedAt === null)).toBe(true)
   })

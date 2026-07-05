@@ -62,7 +62,7 @@ describe('checkNewlyUnlocked', () => {
   it('débloque "win_streak_3" à partir de 3 victoires d’affilée', () => {
     const unlocked = checkNewlyUnlocked(
       { totalCorrect: 1, currentStreak: 1, won: true, winStreak: 3 },
-      new Set(['first_win'])
+      new Set(['first_correct', 'first_win'])
     )
     expect(unlocked.map((a) => a.key)).toEqual(['win_streak_3'])
   })
@@ -70,7 +70,7 @@ describe('checkNewlyUnlocked', () => {
   it('débloque "win_streak_5" à partir de 5 victoires d’affilée', () => {
     const unlocked = checkNewlyUnlocked(
       { totalCorrect: 1, currentStreak: 1, won: true, winStreak: 5 },
-      new Set(['first_win', 'win_streak_3'])
+      new Set(['first_correct', 'first_win', 'win_streak_3'])
     )
     expect(unlocked.map((a) => a.key)).toEqual(['win_streak_5'])
   })

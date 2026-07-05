@@ -1231,6 +1231,33 @@ describe('fin de partie', () => {
     manager.next(alice.id, code)
     expect(winStreakOf(alice.id)).toBe(0)
   })
+
+  it('émet "win_streak_3" après 3 victoires d’affilée, puis "win_streak_5" après 5', async () => {
+    for (let i = 0; i < 2; i++) await playGame(await readyGame(), alice, bob)
+    let unlocked = events.filter((e) => e.event === 'achievement:unlocked').map((e) => e.payload as any)
+    expect(unlocked.some((p) => p.userId === alice.id && p.key === 'win_streak_3')).toBe(false)
+
+    await playGame(await readyGame(), alice, bob) // 3e victoire d’affilée
+    unlocked = events.filter((e) => e.event === 'achievement:unlocked').map((e) => e.payload as any)
+    expect(unlocked).toContainEqual(expect.objectContaining({ userId: alice.id, key: 'win_streak_3' }))
+    expect(unlocked.some((p) => p.userId === alice.id && p.key === 'win_streak_5')).toBe(false)
+
+    for (let i = 0; i < 2; i++) await playGame(await readyGame(), alice, bob) // 4e puis 5e victoire d’affilée
+    unlocked = events.filter((e) => e.event === 'achievement:unlocked').map((e) => e.payload as any)
+    expect(unlocked).toContainEqual(expect.objectContaining({ userId: alice.id, key: 'win_streak_5' }))
+  })
+
+  it('ne débloque pas "win_streak_3" pour une partie jouée en solo', async () => {
+    const { code } = manager.createGame(alice, 'la France', 2)
+    await tick()
+    manager.startGame(alice.id, code)
+    manager.submitAnswer(alice.id, code, 'Paris')
+    manager.next(alice.id, code)
+    manager.submitAnswer(alice.id, code, 'Hugo')
+    manager.next(alice.id, code)
+    const unlocked = events.filter((e) => e.event === 'achievement:unlocked').map((e) => e.payload as any)
+    expect(unlocked.some((p) => p.key === 'win_streak_3')).toBe(false)
+  })
 })
 
 describe('awards de fin de partie', () => {
