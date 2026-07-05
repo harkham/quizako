@@ -43,7 +43,8 @@ CREATE TABLE IF NOT EXISTS questions (
   answer TEXT NOT NULL,
   accepted TEXT NOT NULL DEFAULT '[]',
   fact_key TEXT NOT NULL DEFAULT '',
-  answer_normalized TEXT NOT NULL DEFAULT ''
+  answer_normalized TEXT NOT NULL DEFAULT '',
+  domain TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS answers (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -81,6 +82,7 @@ export function openDb(path: string): DB {
   if (!questionColumns.includes('fact_key')) db.exec("ALTER TABLE questions ADD COLUMN fact_key TEXT NOT NULL DEFAULT ''")
   if (!questionColumns.includes('answer_normalized'))
     db.exec("ALTER TABLE questions ADD COLUMN answer_normalized TEXT NOT NULL DEFAULT ''")
+  if (!questionColumns.includes('domain')) db.exec("ALTER TABLE questions ADD COLUMN domain TEXT NOT NULL DEFAULT ''")
   db.exec('CREATE INDEX IF NOT EXISTS idx_games_theme_normalized ON games(theme_normalized)')
   return db
 }

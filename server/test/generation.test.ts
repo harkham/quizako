@@ -7,12 +7,13 @@ import {
   buildAwardsPrompt,
   parseAwardsOutput,
   splitIntoChunks,
+  DOMAINS,
   type AwardsPlayerData,
 } from '../src/generation.js'
 
 const questions = [
-  { text: 'Capitale de la France ?', answer: 'Paris', accepted: [], factKey: 'france|capitale|paris' },
-  { text: 'Auteur des Misérables ?', answer: 'Victor Hugo', accepted: ['Hugo'], factKey: 'miserables|auteur|victor_hugo' },
+  { text: 'Capitale de la France ?', answer: 'Paris', accepted: [], factKey: 'france|capitale|paris', domain: 'geographie' },
+  { text: 'Auteur des Misérables ?', answer: 'Victor Hugo', accepted: ['Hugo'], factKey: 'miserables|auteur|victor_hugo', domain: 'litterature' },
 ]
 const cliEnvelope = (result: string) => JSON.stringify({ type: 'result', subtype: 'success', result })
 
@@ -51,6 +52,20 @@ describe('buildPrompt', () => {
     const p = buildPrompt('le sport', 5)
     expect(p).toContain('factKey')
   })
+  it('demande un domaine issu de la taxonomie fermée', () => {
+    const p = buildPrompt('le sport', 5)
+    expect(p).toContain('"domain"')
+    for (const d of DOMAINS) expect(p).toContain(d)
+  })
+  it('mode aléatoire : signale les domaines surreprésentés à éviter', () => {
+    const p = buildPrompt(null, 5, { factKeys: [], answers: [], overusedDomains: ['histoire', 'sport'] })
+    expect(p).toContain('histoire, sport')
+    expect(p).toContain('privilégie les autres domaines')
+  })
+  it('mode thème imposé : ignore les domaines surreprésentés', () => {
+    const p = buildPrompt('cinéma', 5, { factKeys: [], answers: [], overusedDomains: ['histoire'] })
+    expect(p).not.toContain('privilégie les autres domaines')
+  })
 })
 
 describe('parseGenerationOutput', () => {
@@ -76,12 +91,23 @@ describe('parseGenerationOutput', () => {
   it('normalise accepted manquant en tableau vide', () => {
     const noAccepted = { questions: [{ text: 'Q ?', answer: 'R', factKey: 'x|y|r' }] }
     expect(parseGenerationOutput(cliEnvelope(JSON.stringify(noAccepted)), 1)).toEqual([
-      { text: 'Q ?', answer: 'R', accepted: [], factKey: 'x|y|r' },
+      { text: 'Q ?', answer: 'R', accepted: [], factKey: 'x|y|r', domain: 'autre' },
     ])
   })
   it('rejette une question sans factKey', () => {
     const bad = { questions: [{ text: 'Q ?', answer: 'R', accepted: [] }] }
     expect(() => parseGenerationOutput(cliEnvelope(JSON.stringify(bad)), 1)).toThrow(/factKey/)
+  })
+  it('normalise le domaine (accents/casse) et rabat sur "autre" un domaine hors taxonomie', () => {
+    const raw = {
+      questions: [
+        { text: 'Q1 ?', answer: 'R1', factKey: 'a|b|r1', domain: 'Géographie' },
+        { text: 'Q2 ?', answer: 'R2', factKey: 'c|d|r2', domain: 'philatélie' },
+      ],
+    }
+    const parsed = parseGenerationOutput(cliEnvelope(JSON.stringify(raw)), 2)
+    expect(parsed[0].domain).toBe('geographie')
+    expect(parsed[1].domain).toBe('autre')
   })
 })
 

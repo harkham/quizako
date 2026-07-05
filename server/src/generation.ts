@@ -1,10 +1,33 @@
 import { spawn } from 'node:child_process'
 
-export type GeneratedQuestion = { text: string; answer: string; accepted: string[]; factKey?: string }
-export type ExcludeHistory = { factKeys: string[]; answers: string[] }
+export type GeneratedQuestion = { text: string; answer: string; accepted: string[]; factKey?: string; domain?: string }
+export type ExcludeHistory = { factKeys: string[]; answers: string[]; overusedDomains?: string[] }
+
+// Taxonomie fermée des domaines : chaque question générée est tagguée avec l'un d'eux, ce qui
+// permet de fenêtrer l'anti-répétition par domaine (plutôt que par chaîne de thème) et
+// d'équilibrer la variété en mode « Culture générale ».
+export const DOMAINS = [
+  'histoire',
+  'geographie',
+  'sciences',
+  'sport',
+  'cinema',
+  'musique',
+  'litterature',
+  'arts',
+  'gastronomie',
+  'divertissement',
+  'technologie',
+  'nature',
+] as const
+export const FALLBACK_DOMAIN = 'autre'
 
 const TIMEOUT_MS = 90_000
 const OVERSAMPLE_FACTOR = 1.5
+// Planchers de candidats : pour un petit n (ex. 1 question), un sursample ×1,5 ne produit que
+// 2 candidats, trop peu face à l'historique d'exclusion — on génère toujours un minimum.
+const MIN_CANDIDATES = 6
+const MIN_RETRY_CANDIDATES = 4
 const MAX_PROMPT_EXCLUDE = 80
 // Nombre max de questions demandées en un seul appel CLI : au-delà, un gros lot (ex. 30
 // questions) prend trop de temps à produire par le modèle et risque le timeout/la troncature.
@@ -50,9 +73,13 @@ export function buildPrompt(
   n: number,
   exclude: ExcludeHistory = { factKeys: [], answers: [] }
 ): string {
+  const balanceHint =
+    theme === null && exclude.overusedDomains?.length
+      ? `\nDomaines déjà très présents dans les dernières parties : ${exclude.overusedDomains.join(', ')} — privilégie les autres domaines.`
+      : ''
   const intro =
     theme === null
-      ? `Tu génères des questions de quiz de culture générale variée en français, sans thème imposé : mélange les domaines (histoire, géographie, sciences, sport, cinéma, musique, littérature, gastronomie…) et évite d'enchaîner deux questions du même domaine.`
+      ? `Tu génères des questions de quiz de culture générale variée en français, sans thème imposé : mélange les domaines (histoire, géographie, sciences, sport, cinéma, musique, littérature, gastronomie…) et évite d'enchaîner deux questions du même domaine.${balanceHint}`
       : `Tu génères des questions de quiz en français sur le thème suivant : « ${theme} ».`
   const examplesLabel =
     theme === null
@@ -79,8 +106,9 @@ ${CALIBRATION_EXAMPLES}
 ${exclusionBlock}
 Le champ "accepted" liste les variantes courantes de la réponse (nom de famille seul, abréviation, orthographe alternative, avec/sans article) ; tableau vide si aucune.
 Le champ "factKey" est un identifiant court et stable du fait interrogé, en minuscules sans accents, sous la forme "sujet|angle|reponse" (ex. "titanic|realisateur|james_cameron") : deux questions portant sur le même fait, même reformulées différemment, doivent avoir le même factKey.
+Le champ "domain" classe la question dans exactement un de ces domaines (en minuscules sans accents) : ${DOMAINS.join(', ')} — ou "${FALLBACK_DOMAIN}" en dernier recours si aucun ne convient.
 Réponds UNIQUEMENT avec un objet JSON valide, sans aucun texte autour, au format exact :
-{"questions":[{"text":"énoncé","answer":"réponse canonique","accepted":["variante"],"factKey":"sujet|angle|reponse"}]}`
+{"questions":[{"text":"énoncé","answer":"réponse canonique","accepted":["variante"],"factKey":"sujet|angle|reponse","domain":"histoire"}]}`
 }
 
 export function parseGenerationOutput(stdout: string, n: number): GeneratedQuestion[] {
@@ -104,12 +132,15 @@ export function parseGenerationOutput(stdout: string, n: number): GeneratedQuest
     throw new Error(`Le modèle devait produire ${n} questions.`)
   }
   return data.questions.map((q, i) => {
-    const item = q as { text?: unknown; answer?: unknown; accepted?: unknown; factKey?: unknown }
+    const item = q as { text?: unknown; answer?: unknown; accepted?: unknown; factKey?: unknown; domain?: unknown }
     if (typeof item.text !== 'string' || !item.text.trim()) throw new Error(`Question ${i + 1} : énoncé manquant.`)
     if (typeof item.answer !== 'string' || !item.answer.trim()) throw new Error(`Question ${i + 1} : réponse manquante.`)
     if (typeof item.factKey !== 'string' || !item.factKey.trim()) throw new Error(`Question ${i + 1} : factKey manquant.`)
     const accepted = Array.isArray(item.accepted) ? item.accepted.filter((a): a is string => typeof a === 'string') : []
-    return { text: item.text.trim(), answer: item.answer.trim(), accepted, factKey: item.factKey.trim() }
+    // Tag tolérant : un domaine absent ou hors taxonomie ne fait pas échouer le lot.
+    const rawDomain = typeof item.domain === 'string' ? normalizeText(item.domain) : ''
+    const domain = (DOMAINS as readonly string[]).includes(rawDomain) ? rawDomain : FALLBACK_DOMAIN
+    return { text: item.text.trim(), answer: item.answer.trim(), accepted, factKey: item.factKey.trim(), domain }
   })
 }
 
@@ -202,22 +233,35 @@ async function generateChunked(theme: string | null, total: number, exclude: Exc
 }
 
 async function generateRound(theme: string | null, n: number, exclude: ExcludeHistory): Promise<GeneratedQuestion[]> {
-  const cappedExclude = { factKeys: exclude.factKeys.slice(0, MAX_PROMPT_EXCLUDE), answers: exclude.answers.slice(0, MAX_PROMPT_EXCLUDE) }
-  const m = Math.max(n, Math.ceil(n * OVERSAMPLE_FACTOR))
+  const cappedExclude = {
+    factKeys: exclude.factKeys.slice(0, MAX_PROMPT_EXCLUDE),
+    answers: exclude.answers.slice(0, MAX_PROMPT_EXCLUDE),
+    overusedDomains: exclude.overusedDomains,
+  }
+  const m = Math.max(n, Math.ceil(n * OVERSAMPLE_FACTOR), MIN_CANDIDATES)
   const candidates = await generateChunked(theme, m, cappedExclude)
   let kept = filterUnseenQuestions(candidates, exclude)
+  let allCandidates = candidates
   if (kept.length < n) {
-    const missing = n - kept.length
+    const missing = Math.max(n - kept.length, MIN_RETRY_CANDIDATES)
     const retryExclude = {
       factKeys: [...exclude.factKeys, ...kept.map((q) => q.factKey ?? '')],
       answers: [...exclude.answers, ...kept.map((q) => q.answer)],
+      overusedDomains: exclude.overusedDomains,
     }
     const cappedRetryExclude = {
       factKeys: retryExclude.factKeys.slice(0, MAX_PROMPT_EXCLUDE),
       answers: retryExclude.answers.slice(0, MAX_PROMPT_EXCLUDE),
+      overusedDomains: exclude.overusedDomains,
     }
     const retryCandidates = await generateChunked(theme, missing, cappedRetryExclude)
+    allCandidates = [...candidates, ...retryCandidates]
     kept = [...kept, ...filterUnseenQuestions(retryCandidates, retryExclude)]
+  }
+  if (kept.length < n) {
+    // Dernier recours avant l'échec : on relâche l'exclusion par réponse (une même réponse peut
+    // légitimement servir des faits différents) mais jamais celle par factKey (vraie répétition).
+    kept = filterUnseenQuestions(allCandidates, { factKeys: exclude.factKeys, answers: [] })
   }
   if (kept.length < n) {
     throw new Error(

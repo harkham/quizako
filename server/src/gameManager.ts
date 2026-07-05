@@ -107,6 +107,17 @@ const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const SURVIVAL_MIN_MS = 30_000
 const SURVIVAL_MAX_MS = 600_000
 const SURVIVAL_BATCH_SIZE = 5
+// Fenêtres anti-répétition : un fait (factKey) déjà posé est une répétition quel que soit le
+// thème, donc exclu globalement mais sur une fenêtre bornée — jamais à vie. Une réponse déjà
+// utilisée peut resservir pour un fait différent : elle n'est exclue que sur une fenêtre courte
+// (par thème, ou par domaine pour « Culture générale »), sinon le stock de réponses « grand
+// public » s'épuise et la génération échoue.
+const FACT_EXCLUDE_WINDOW = 800
+const ANSWER_THEME_WINDOW = 100
+const ANSWER_SCAN_WINDOW = 300
+const ANSWERS_PER_DOMAIN = 15
+const OVERUSED_DOMAIN_SAMPLE = 30
+const OVERUSED_DOMAIN_THRESHOLD = 6
 
 export type ManagerOptions = {
   generate: (theme: string | null, n: number, exclude: ExcludeHistory) => Promise<GeneratedQuestion[]>
@@ -332,19 +343,48 @@ export class GameManager extends EventEmitter {
     return { code }
   }
 
-  private recentExclusions(themeNormalized: string): ExcludeHistory {
+  private recentExclusions(game: { themeNormalized: string; randomTheme: boolean }): ExcludeHistory {
+    const factRows = this.db
+      .prepare(`SELECT fact_key AS factKey FROM questions WHERE fact_key != '' ORDER BY id DESC LIMIT ?`)
+      .all(FACT_EXCLUDE_WINDOW) as { factKey: string }[]
+    const factKeys = [...new Set(factRows.map((r) => r.factKey))]
+    if (!game.randomTheme) {
+      const rows = this.db
+        .prepare(
+          `SELECT q.answer_normalized AS answer
+           FROM questions q JOIN games g ON g.id = q.game_id
+           WHERE g.theme_normalized = ? AND q.answer_normalized != ''
+           ORDER BY q.id DESC LIMIT ?`
+        )
+        .all(game.themeNormalized, ANSWER_THEME_WINDOW) as { answer: string }[]
+      return { factKeys, answers: [...new Set(rows.map((r) => r.answer))] }
+    }
+    // Culture générale : fenêtre de réponses par domaine (un domaine très joué ne doit pas
+    // monopoliser le budget d'exclusion), plus détection des domaines surreprésentés pour
+    // demander au modèle d'équilibrer.
     const rows = this.db
       .prepare(
-        `SELECT q.fact_key AS factKey, q.answer_normalized AS answerNormalized
-         FROM questions q JOIN games g ON g.id = q.game_id
-         WHERE g.theme_normalized = ? AND (q.fact_key != '' OR q.answer_normalized != '')
-         ORDER BY q.id DESC LIMIT 1000`
+        `SELECT answer_normalized AS answer, domain FROM questions
+         WHERE answer_normalized != '' ORDER BY id DESC LIMIT ?`
       )
-      .all(themeNormalized) as { factKey: string; answerNormalized: string }[]
-    return {
-      factKeys: [...new Set(rows.map((r) => r.factKey).filter(Boolean))],
-      answers: [...new Set(rows.map((r) => r.answerNormalized).filter(Boolean))],
+      .all(ANSWER_SCAN_WINDOW) as { answer: string; domain: string }[]
+    const perDomain = new Map<string, string[]>()
+    for (const r of rows) {
+      const list = perDomain.get(r.domain) ?? []
+      if (list.length < ANSWERS_PER_DOMAIN) {
+        list.push(r.answer)
+        perDomain.set(r.domain, list)
+      }
     }
+    const answers = [...new Set([...perDomain.values()].flat())]
+    const domainCounts = new Map<string, number>()
+    for (const r of rows.filter((x) => x.domain).slice(0, OVERUSED_DOMAIN_SAMPLE)) {
+      domainCounts.set(r.domain, (domainCounts.get(r.domain) ?? 0) + 1)
+    }
+    const overusedDomains = [...domainCounts.entries()]
+      .filter(([, count]) => count >= OVERUSED_DOMAIN_THRESHOLD)
+      .map(([domain]) => domain)
+    return overusedDomains.length ? { factKeys, answers, overusedDomains } : { factKeys, answers }
   }
 
   private runGeneration(game: LiveGame) {
@@ -353,7 +393,7 @@ export class GameManager extends EventEmitter {
     this.updateDbStatus(game, 'generating')
     this.send(game.code, 'generation:status', { status: 'generating' })
     const n = game.mode === 'survival' ? SURVIVAL_BATCH_SIZE : game.numQuestions
-    const exclude = this.recentExclusions(game.themeNormalized)
+    const exclude = this.recentExclusions(game)
     this.opts
       .generate(game.randomTheme ? null : game.theme, n, exclude)
       .then((qs) => {
@@ -375,7 +415,7 @@ export class GameManager extends EventEmitter {
   private appendQuestions(game: LiveGame, qs: GeneratedQuestion[]) {
     if (game.mode !== 'survival') this.db.prepare('DELETE FROM questions WHERE game_id = ?').run(game.id)
     const insert = this.db.prepare(
-      'INSERT INTO questions (game_id, idx, text, answer, accepted, fact_key, answer_normalized) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO questions (game_id, idx, text, answer, accepted, fact_key, answer_normalized, domain) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
     )
     const startIdx = game.questions.length
     const added = qs.map((q, i) => {
@@ -386,7 +426,8 @@ export class GameManager extends EventEmitter {
         q.answer,
         JSON.stringify(q.accepted),
         normalizeText(q.factKey ?? ''),
-        normalizeText(q.answer)
+        normalizeText(q.answer),
+        q.domain ?? ''
       )
       return { id: Number(r.lastInsertRowid), ...q }
     })
@@ -395,7 +436,7 @@ export class GameManager extends EventEmitter {
 
   private ensureNextBatch(game: LiveGame): Promise<void> {
     if (game.pendingBatch) return game.pendingBatch
-    const exclude = this.recentExclusions(game.themeNormalized)
+    const exclude = this.recentExclusions(game)
     const promise = this.opts
       .generate(game.randomTheme ? null : game.theme, SURVIVAL_BATCH_SIZE, exclude)
       .then((qs) => {

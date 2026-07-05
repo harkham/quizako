@@ -99,7 +99,7 @@ describe('anti-répétition — historique par thème', () => {
     expect(calls[1].exclude.factKeys).toEqual(['titanic|realisateur|james_cameron'])
     expect(calls[1].exclude.answers).toEqual(['james cameron'])
   })
-  it("n'exclut rien pour un thème différent", async () => {
+  it('exclut un fait déjà posé même sur un autre thème, mais pas sa réponse', async () => {
     const calls: { exclude: { factKeys: string[]; answers: string[] } }[] = []
     const gen = vi.fn(async (_theme: string | null, _n: number, exclude: { factKeys: string[]; answers: string[] }) => {
       calls.push({ exclude })
@@ -110,7 +110,23 @@ describe('anti-répétition — historique par thème', () => {
     await tick()
     m.createGame(alice, 'sport', 1)
     await tick()
-    expect(calls[1].exclude).toEqual({ factKeys: [], answers: [] })
+    expect(calls[1].exclude).toEqual({ factKeys: ['q|r'], answers: [] })
+  })
+  it('culture générale : exclut les réponses récentes de tous les thèmes, fenêtrées par domaine', async () => {
+    const calls: { exclude: { factKeys: string[]; answers: string[] } }[] = []
+    const gen = vi.fn(async (_theme: string | null, _n: number, exclude: { factKeys: string[]; answers: string[] }) => {
+      calls.push({ exclude })
+      return [
+        { text: 'Qui a réalisé Titanic ?', answer: 'James Cameron', accepted: [], factKey: 'titanic|realisateur|james_cameron', domain: 'cinema' },
+      ]
+    })
+    const m = new GameManager(db, { generate: gen, now: () => clock.t })
+    m.createGame(alice, 'cinéma', 1)
+    await tick()
+    m.createGame(alice, '', 1) // culture générale
+    await tick()
+    expect(calls[1].exclude.factKeys).toEqual(['titanic|realisateur|james_cameron'])
+    expect(calls[1].exclude.answers).toEqual(['james cameron'])
   })
 })
 
