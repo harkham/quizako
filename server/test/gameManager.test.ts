@@ -489,6 +489,11 @@ describe('lobby', () => {
     const code = await readyGame()
     expect(() => manager.startGame(bob.id, code)).toThrow()
   })
+  it('refuse de démarrer à moins de 2 joueurs (mode normal)', async () => {
+    const { code } = manager.createGame(alice, 'la France', 2)
+    await tick()
+    expect(() => manager.startGame(alice.id, code)).toThrow(/2 joueurs/)
+  })
 })
 
 describe('déroulement d’une question', () => {

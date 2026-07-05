@@ -508,8 +508,8 @@ export class GameManager extends EventEmitter {
     const game = this.mustGet(code)
     this.mustBeHost(game, userId)
     if (game.status !== 'lobby') throw new Error('La partie ne peut pas démarrer.')
-    if (game.mode === 'survival' && game.players.size < 2) {
-      throw new Error('Il faut au moins 2 joueurs pour le mode survie.')
+    if (game.players.size < 2) {
+      throw new Error('Il faut au moins 2 joueurs pour lancer la partie.')
     }
     this.updateDbStatus(game, 'playing')
     if (game.mode === 'survival') {

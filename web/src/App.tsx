@@ -12,6 +12,7 @@ import Game from './pages/Game'
 import Profile from './pages/Profile'
 import Leaderboard from './pages/Leaderboard'
 import History from './pages/History'
+import Practice from './pages/Practice'
 
 function NavItem({ to, children }: { to: string; children: ReactNode }) {
   return (
@@ -37,6 +38,7 @@ function Layout({ children }: { children: ReactNode }) {
           <Logo />
         </Link>
         <NavItem to="/">Accueil</NavItem>
+        <NavItem to="/practice">Entraînement</NavItem>
         <NavItem to="/leaderboard">Classement</NavItem>
         <NavItem to="/history">Historique</NavItem>
         <NavItem to="/profile">Mon profil</NavItem>
@@ -81,6 +83,7 @@ export default function App() {
             <Route path="/profile" element={<Private><Profile /></Private>} />
             <Route path="/leaderboard" element={<Private><Leaderboard /></Private>} />
             <Route path="/history" element={<Private><History /></Private>} />
+            <Route path="/practice" element={<Private><Practice /></Private>} />
           </Routes>
         </div>
       </BrowserRouter>

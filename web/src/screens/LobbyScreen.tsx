@@ -32,9 +32,14 @@ export default function LobbyScreen({ state, isHost, onStart }: Props) {
         ))}
       </div>
       {isHost ? (
-        <NeonButton size="lg" onClick={onStart}>
-          ⚡ Lancer la partie
-        </NeonButton>
+        <div className="flex flex-col items-center gap-2">
+          <NeonButton size="lg" onClick={onStart} disabled={state.players.length < 2}>
+            ⚡ Lancer la partie
+          </NeonButton>
+          {state.players.length < 2 && (
+            <p className="text-sm text-slate-400">En attente d’au moins 2 joueurs…</p>
+          )}
+        </div>
       ) : (
         <p className="text-sm text-slate-400">En attente du lancement par l’hôte…</p>
       )}
