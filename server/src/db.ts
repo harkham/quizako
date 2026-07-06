@@ -79,6 +79,12 @@ CREATE TABLE IF NOT EXISTS daily_questions (
   accepted TEXT NOT NULL DEFAULT '[]',
   fact_key TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS revision_clears (
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  dedup_key TEXT NOT NULL,
+  cleared_answer_id INTEGER NOT NULL,
+  PRIMARY KEY (user_id, dedup_key)
+);
 CREATE TABLE IF NOT EXISTS daily_results (
   date TEXT NOT NULL REFERENCES daily_challenges(date),
   user_id INTEGER NOT NULL REFERENCES users(id),

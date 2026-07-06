@@ -13,7 +13,6 @@ export default function Practice() {
   const [overview, setOverview] = useState<Overview | null>(null)
   const [mode, setMode] = useState<Mode>('training')
   const [theme, setTheme] = useState('')
-  const [count, setCount] = useState(10)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
 
@@ -25,18 +24,20 @@ export default function Practice() {
   const [finished, setFinished] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  useEffect(() => {
+  const loadOverview = () => {
     api<Overview>('/api/practice/overview')
       .then(setOverview)
       .catch((err) => setError(err instanceof Error ? err.message : 'Erreur.'))
-  }, [])
+  }
+
+  useEffect(loadOverview, [])
 
   const start = async (e: FormEvent) => {
     e.preventDefault()
     setError('')
     setLoading(true)
     try {
-      const params = new URLSearchParams({ mode, count: String(count) })
+      const params = new URLSearchParams({ mode })
       if (mode === 'training' && theme) params.set('theme', theme)
       const res = await api<{ questions: PracticeQuestion[] }>(`/api/practice/questions?${params}`)
       if (res.questions.length === 0) {
@@ -61,7 +62,7 @@ export default function Practice() {
     try {
       const res = await api<CheckResult>('/api/practice/check', {
         method: 'POST',
-        body: JSON.stringify({ questionId: questions[index].id, text }),
+        body: JSON.stringify({ questionId: questions[index].id, text, mode }),
       })
       setFeedback(res)
       if (res.correct) setScore((s) => s + 1)
@@ -91,6 +92,7 @@ export default function Practice() {
     setQuestions(null)
     setFinished(false)
     setError('')
+    loadOverview()
   }
 
   if (!overview) {
@@ -230,17 +232,6 @@ export default function Practice() {
               </select>
             </label>
           )}
-          <label className="flex items-center gap-3 text-sm text-slate-300">
-            <span className="whitespace-nowrap">Questions :</span>
-            <NeonInput
-              type="number"
-              min={1}
-              max={20}
-              className="w-24"
-              value={count}
-              onChange={(e) => setCount(Number(e.target.value))}
-            />
-          </label>
           {revisionEmpty && (
             <p className="text-sm text-slate-400">
               Rien à réviser pour l’instant — toutes tes réponses étaient bonnes, ou tu n’as pas encore joué.
