@@ -138,6 +138,90 @@ describe('POST /api/admin/reset', () => {
   })
 })
 
+describe('GET /api/admin/users', () => {
+  it('exige une session', async () => {
+    expect((await app.inject({ method: 'GET', url: '/api/admin/users' })).statusCode).toBe(401)
+  })
+
+  it('liste les comptes avec leurs stats', async () => {
+    await app.inject({ method: 'POST', url: '/api/register', payload: { pseudo: 'bob', password: 'secret123' } })
+    db.prepare(
+      "INSERT INTO games (code, theme, host_user_id, status, num_questions) VALUES ('ABCD', 'Espace', 1, 'finished', 1)"
+    ).run()
+    db.prepare('INSERT INTO game_players (game_id, user_id, score) VALUES (1, 2, 10)').run()
+
+    const res = await app.inject({ method: 'GET', url: '/api/admin/users', headers: { cookie } })
+    expect(res.statusCode).toBe(200)
+    const { users } = res.json() as { users: { id: number; pseudo: string; gamesPlayed: number }[] }
+    expect(users.map((u) => u.pseudo).sort()).toEqual(['alice', 'bob'])
+    expect(users.find((u) => u.pseudo === 'bob')?.gamesPlayed).toBe(1)
+    expect(users.find((u) => u.pseudo === 'alice')?.gamesPlayed).toBe(0)
+  })
+})
+
+describe('DELETE /api/admin/users/:id', () => {
+  it('exige une session', async () => {
+    expect((await app.inject({ method: 'DELETE', url: '/api/admin/users/2' })).statusCode).toBe(401)
+  })
+
+  it('refuse de supprimer son propre compte', async () => {
+    const res = await app.inject({ method: 'DELETE', url: '/api/admin/users/1', headers: { cookie } })
+    expect(res.statusCode).toBe(400)
+  })
+
+  it('renvoie 404 pour un compte inconnu', async () => {
+    const res = await app.inject({ method: 'DELETE', url: '/api/admin/users/99', headers: { cookie } })
+    expect(res.statusCode).toBe(404)
+  })
+
+  it('supprime le compte, ses données et ses parties hébergées, sans toucher au reste', async () => {
+    // bob (id 2) participe ; carol (id 3) héberge une partie avec bob.
+    await app.inject({ method: 'POST', url: '/api/register', payload: { pseudo: 'bob', password: 'secret123' } })
+    const regCarol = await app.inject({ method: 'POST', url: '/api/register', payload: { pseudo: 'carol', password: 'secret123' } })
+    const carolCookie = String(regCarol.headers['set-cookie']).split(';')[0]
+    db.prepare(
+      `INSERT INTO games (code, theme, host_user_id, status, num_questions) VALUES
+       ('AAAA', 'Espace', 3, 'finished', 1), ('BBBB', 'Cinéma', 1, 'finished', 1)`
+    ).run()
+    db.prepare(
+      `INSERT INTO questions (game_id, idx, text, answer) VALUES
+       (1, 0, 'Planète rouge ?', 'Mars'), (2, 0, 'Réalisateur de Vertigo ?', 'Hitchcock')`
+    ).run()
+    db.prepare('INSERT INTO game_players (game_id, user_id, score) VALUES (1, 2, 10), (1, 3, 20), (2, 1, 30)').run()
+    db.prepare(
+      `INSERT INTO answers (question_id, user_id, text, status, response_ms) VALUES
+       (1, 2, 'Mars', 'correct', 1000), (1, 3, 'Vénus', 'wrong', 2000), (2, 1, 'Hitchcock', 'correct', 1500)`
+    ).run()
+    db.prepare(
+      `INSERT INTO player_achievements (user_id, achievement_key, game_id) VALUES
+       (2, 'first_win', 1), (3, 'first_win', 1)`
+    ).run()
+    db.prepare("INSERT INTO daily_challenges (date, theme, status) VALUES ('2026-07-06', 'Sciences', 'ready')").run()
+    db.prepare("INSERT INTO daily_results (date, user_id, correct_count) VALUES ('2026-07-06', 3, 5)").run()
+    db.prepare("INSERT INTO revision_clears (user_id, dedup_key, cleared_answer_id) VALUES (3, 'mars', 2)").run()
+
+    const res = await app.inject({ method: 'DELETE', url: '/api/admin/users/3', headers: { cookie } })
+    expect(res.statusCode).toBe(204)
+
+    expect(db.prepare('SELECT COUNT(*) AS n FROM users WHERE id = 3').get()).toEqual({ n: 0 })
+    // La partie hébergée par carol et tout son contenu ont disparu ; celle d'alice reste.
+    expect(db.prepare('SELECT code FROM games').all()).toEqual([{ code: 'BBBB' }])
+    expect(db.prepare('SELECT COUNT(*) AS n FROM questions').get()).toEqual({ n: 1 })
+    expect(db.prepare('SELECT COUNT(*) AS n FROM answers').get()).toEqual({ n: 1 })
+    expect(db.prepare('SELECT COUNT(*) AS n FROM game_players').get()).toEqual({ n: 1 })
+    // Le succès de bob gagné dans la partie supprimée est conservé, détaché de la partie.
+    expect(db.prepare('SELECT user_id AS userId, game_id AS gameId FROM player_achievements').all()).toEqual([
+      { userId: 2, gameId: null },
+    ])
+    expect(db.prepare('SELECT COUNT(*) AS n FROM daily_results').get()).toEqual({ n: 0 })
+    expect(db.prepare('SELECT COUNT(*) AS n FROM revision_clears').get()).toEqual({ n: 0 })
+    // La session de carol est invalidée.
+    expect(
+      (await app.inject({ method: 'GET', url: '/api/admin/questions', headers: { cookie: carolCookie } })).statusCode
+    ).toBe(401)
+  })
+})
+
 describe('GET /api/admin/duplicates', () => {
   it('exige une session', async () => {
     expect((await app.inject({ method: 'GET', url: '/api/admin/duplicates' })).statusCode).toBe(401)

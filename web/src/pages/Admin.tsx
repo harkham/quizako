@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
+import { useAuth } from '../auth'
 import PageTransition from '../components/PageTransition'
 import GlassCard from '../components/GlassCard'
 import NeonInput from '../components/NeonInput'
 import NeonButton from '../components/NeonButton'
+import Avatar from '../components/Avatar'
 
 type AdminQuestion = {
   id: number
@@ -25,6 +27,15 @@ type AdminGame = {
   questions: AdminQuestion[]
 }
 type AdminDaily = { date: string; theme: string; status: string; questions: AdminQuestion[] }
+
+type AdminUser = {
+  id: number
+  pseudo: string
+  avatar: string
+  createdAt: string
+  winStreak: number
+  gamesPlayed: number
+}
 
 type QuestionEntry = {
   id: number
@@ -145,14 +156,17 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 export default function Admin() {
+  const { user: me } = useAuth()
   const [games, setGames] = useState<AdminGame[] | null>(null)
   const [daily, setDaily] = useState<AdminDaily[]>([])
+  const [users, setUsers] = useState<AdminUser[]>([])
   const [duplicates, setDuplicates] = useState<Duplicates | null>(null)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<QuestionEntry[]>([])
   const [truncated, setTruncated] = useState(false)
   const [resetting, setResetting] = useState(false)
+  const [deletingUserId, setDeletingUserId] = useState<number | null>(null)
 
   function load() {
     api<{ games: AdminGame[]; daily: AdminDaily[] }>('/api/admin/questions')
@@ -164,9 +178,30 @@ export default function Admin() {
     api<Duplicates>('/api/admin/duplicates')
       .then(setDuplicates)
       .catch((err) => setError(err instanceof Error ? err.message : 'Erreur.'))
+    api<{ users: AdminUser[] }>('/api/admin/users')
+      .then((r) => setUsers(r.users))
+      .catch((err) => setError(err instanceof Error ? err.message : 'Erreur.'))
   }
 
   useEffect(load, [])
+
+  async function deleteUser(u: AdminUser) {
+    if (
+      !window.confirm(
+        `Supprimer le compte « ${u.pseudo} » ? Toutes ses données (réponses, scores, succès) et les parties qu'il a créées seront supprimées. Cette action est irréversible.`
+      )
+    )
+      return
+    setDeletingUserId(u.id)
+    try {
+      await api(`/api/admin/users/${u.id}`, { method: 'DELETE' })
+      load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur.')
+    } finally {
+      setDeletingUserId(null)
+    }
+  }
 
   async function resetDatabase() {
     if (
@@ -309,6 +344,39 @@ export default function Admin() {
                     )}
                   </div>
                 </details>
+              ))}
+            </GlassCard>
+          )}
+
+          <h2 className="mt-8 mb-3 font-display text-lg font-bold tracking-wider uppercase">👤 Comptes</h2>
+          {users.length === 0 ? (
+            <GlassCard className="py-8 text-center text-slate-400">Aucun compte en base.</GlassCard>
+          ) : (
+            <GlassCard className="flex flex-col gap-1">
+              {users.map((u) => (
+                <div
+                  key={u.id}
+                  className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-3 py-2 odd:bg-white/[0.03]"
+                >
+                  <Avatar seed={u.avatar} size={26} />
+                  <span className="font-medium text-slate-200">{u.pseudo}</span>
+                  {u.id === me?.id && (
+                    <span className="rounded bg-neon-cyan/15 px-1.5 py-0.5 text-xs font-medium text-neon-cyan">toi</span>
+                  )}
+                  <span className="text-xs text-slate-500">
+                    {u.gamesPlayed} partie{u.gamesPlayed > 1 ? 's' : ''} · série {u.winStreak} · inscrit le{' '}
+                    {formatDate(u.createdAt)} · id {u.id}
+                  </span>
+                  {u.id !== me?.id && (
+                    <button
+                      onClick={() => deleteUser(u)}
+                      disabled={deletingUserId !== null}
+                      className="ml-auto cursor-pointer rounded-lg bg-rose-500/15 px-2.5 py-1 text-xs font-semibold text-rose-300 transition-colors hover:bg-rose-500/30 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      {deletingUserId === u.id ? 'Suppression…' : 'Supprimer'}
+                    </button>
+                  )}
+                </div>
               ))}
             </GlassCard>
           )}

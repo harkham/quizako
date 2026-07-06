@@ -143,6 +143,51 @@ export function registerAdminRoutes(app: FastifyInstance, db: DB) {
     return reply.code(204).send()
   })
 
+  // Liste des comptes joueurs avec quelques stats, pour la page d'admin.
+  app.get('/api/admin/users', async (req, reply) => {
+    const user = userFromRequest(db, req)
+    if (!user) return reply.code(401).send({ error: 'Non connecté.' })
+    const users = db
+      .prepare(
+        `SELECT u.id, u.pseudo, COALESCE(u.avatar, u.pseudo) AS avatar, u.created_at AS createdAt,
+                u.win_streak AS winStreak,
+                (SELECT COUNT(*) FROM game_players gp WHERE gp.user_id = u.id) AS gamesPlayed
+         FROM users u ORDER BY u.created_at DESC, u.id DESC`
+      )
+      .all()
+    return reply.send({ users })
+  })
+
+  // Suppression définitive d'un compte et de toutes ses données. Les parties qu'il a hébergées
+  // sont supprimées aussi (host_user_id est NOT NULL), y compris pour les autres participants ;
+  // leurs succès gagnés dans ces parties sont conservés (game_id remis à NULL).
+  app.delete('/api/admin/users/:id', async (req, reply) => {
+    const user = userFromRequest(db, req)
+    if (!user) return reply.code(401).send({ error: 'Non connecté.' })
+    const id = Number((req.params as { id: string }).id)
+    if (!Number.isInteger(id)) return reply.code(400).send({ error: 'Identifiant invalide.' })
+    if (id === user.id) return reply.code(400).send({ error: 'Impossible de supprimer son propre compte.' })
+    if (!db.prepare('SELECT id FROM users WHERE id = ?').get(id))
+      return reply.code(404).send({ error: 'Compte introuvable.' })
+    const hostedGames = 'SELECT id FROM games WHERE host_user_id = ?'
+    db.transaction(() => {
+      // Parties hébergées par le compte : les tables filles d'abord (clés étrangères).
+      db.prepare(
+        `DELETE FROM answers WHERE question_id IN (SELECT id FROM questions WHERE game_id IN (${hostedGames}))`
+      ).run(id)
+      db.prepare(`DELETE FROM questions WHERE game_id IN (${hostedGames})`).run(id)
+      db.prepare(`DELETE FROM game_players WHERE game_id IN (${hostedGames})`).run(id)
+      db.prepare(`UPDATE player_achievements SET game_id = NULL WHERE game_id IN (${hostedGames})`).run(id)
+      db.prepare('DELETE FROM games WHERE host_user_id = ?').run(id)
+      // Données propres au compte.
+      for (const table of ['answers', 'game_players', 'player_achievements', 'revision_clears', 'daily_results', 'sessions']) {
+        db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(id)
+      }
+      db.prepare('DELETE FROM users WHERE id = ?').run(id)
+    })()
+    return reply.code(204).send()
+  })
+
   // Doublons vis-à-vis du contrat anti-répétition : même factKey (interdit globalement) ou même
   // réponse au sein d'un même thème. Les fenêtres d'exclusion étant bornées (800 factKeys, 100
   // réponses/thème), un doublon très espacé dans le temps peut être « normal » : les dates
