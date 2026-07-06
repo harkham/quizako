@@ -1,0 +1,169 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import type { FastifyInstance } from 'fastify'
+
+// On mocke uniquement la génération (qui lance la CLI claude) et on garde le reste du module intact.
+vi.mock('../src/generation.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/generation.js')>()
+  return { ...actual, generateQuestions: vi.fn() }
+})
+
+import { openDb, type DB } from '../src/db.js'
+import { buildApp } from '../src/app.js'
+import { generateQuestions } from '../src/generation.js'
+
+const genMock = vi.mocked(generateQuestions)
+
+let app: FastifyInstance
+let db: DB
+let cookie: string
+
+// Même clé que le serveur : le créneau du défi va de midi à midi (horloge reculée de 12 h).
+const today = (db: DB) => (db.prepare("SELECT date('now','localtime','-12 hours') AS d").get() as { d: string }).d
+
+function seedChallenge(db: DB, date: string, status = 'ready', theme = 'Culture générale') {
+  db.prepare('INSERT INTO daily_challenges (date, theme, status) VALUES (?, ?, ?)').run(date, theme, status)
+}
+function seedQuestion(db: DB, date: string, idx: number, text: string, answer: string, accepted: string[] = []) {
+  return Number(
+    db
+      .prepare('INSERT INTO daily_questions (date, idx, text, answer, accepted, fact_key) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(date, idx, text, answer, JSON.stringify(accepted), `${answer}_key`).lastInsertRowid
+  )
+}
+function seedResult(db: DB, date: string, userId: number, correct: number, totalMs: number) {
+  db.prepare('INSERT INTO daily_results (date, user_id, correct_count, total_ms) VALUES (?, ?, ?, ?)').run(
+    date, userId, correct, totalMs
+  )
+}
+
+beforeEach(async () => {
+  db = openDb(':memory:')
+  app = buildApp(db)
+  await app.ready()
+  const reg = await app.inject({ method: 'POST', url: '/api/register', payload: { pseudo: 'alice', password: 'secret123' } })
+  cookie = String(reg.headers['set-cookie']).split(';')[0]
+  db.prepare("INSERT INTO users (pseudo, password_hash) VALUES ('bob', 'h')").run()
+  genMock.mockReset()
+})
+
+describe('auth', () => {
+  it('exige une session', async () => {
+    expect((await app.inject({ method: 'GET', url: '/api/daily/today' })).statusCode).toBe(401)
+    expect((await app.inject({ method: 'POST', url: '/api/daily/submit' })).statusCode).toBe(401)
+    expect((await app.inject({ method: 'GET', url: '/api/daily/history' })).statusCode).toBe(401)
+  })
+})
+
+describe('GET /api/daily/today — génération paresseuse', () => {
+  it('génère le défi au premier appel, sans réponses, puis le sert depuis la base', async () => {
+    genMock.mockResolvedValue([
+      { text: 'Capitale de la France ?', answer: 'Paris', accepted: [], factKey: 'k1' },
+      { text: 'Plus long fleuve ?', answer: 'La Loire', accepted: ['Loire'], factKey: 'k2' },
+    ])
+    const res = await app.inject({ method: 'GET', url: '/api/daily/today', headers: { cookie } })
+    expect(res.statusCode).toBe(200)
+    const body = res.json() as { alreadyPlayed: boolean; questions: Record<string, unknown>[]; total: number }
+    expect(body.alreadyPlayed).toBe(false)
+    expect(body.total).toBe(2)
+    expect(body.questions).toHaveLength(2)
+    expect(body.questions[0]).not.toHaveProperty('answer')
+    expect(body.questions[0]).not.toHaveProperty('accepted')
+
+    // second appel : pas de nouvelle génération
+    await app.inject({ method: 'GET', url: '/api/daily/today', headers: { cookie } })
+    expect(genMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('ne génère qu’une fois pour deux appels concurrents (verrou par date)', async () => {
+    genMock.mockResolvedValue([{ text: 'Q ?', answer: 'A', accepted: [], factKey: 'k' }])
+    await Promise.all([
+      app.inject({ method: 'GET', url: '/api/daily/today', headers: { cookie } }),
+      app.inject({ method: 'GET', url: '/api/daily/today', headers: { cookie } }),
+    ])
+    expect(genMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('renvoie 503 et nettoie la ligne si la génération échoue (nouvelle tentative possible)', async () => {
+    genMock.mockRejectedValueOnce(new Error('boom'))
+    const fail = await app.inject({ method: 'GET', url: '/api/daily/today', headers: { cookie } })
+    expect(fail.statusCode).toBe(503)
+    expect(db.prepare('SELECT COUNT(*) AS n FROM daily_challenges').get()).toEqual({ n: 0 })
+    // retente et réussit
+    genMock.mockResolvedValue([{ text: 'Q ?', answer: 'A', accepted: [], factKey: 'k' }])
+    const ok = await app.inject({ method: 'GET', url: '/api/daily/today', headers: { cookie } })
+    expect(ok.statusCode).toBe(200)
+  })
+})
+
+describe('POST /api/daily/submit', () => {
+  let q1: number
+  let q2: number
+  beforeEach(() => {
+    const d = today(db)
+    seedChallenge(db, d)
+    q1 = seedQuestion(db, d, 0, 'Capitale de la France ?', 'Paris')
+    q2 = seedQuestion(db, d, 1, 'Plus long fleuve ?', 'La Loire', ['Loire'])
+  })
+
+  it('calcule le score côté serveur (validation par normalisation) et refuse une 2ᵉ tentative', async () => {
+    const res = await app.inject({
+      method: 'POST', url: '/api/daily/submit', headers: { cookie },
+      payload: { answers: [
+        { questionId: q1, text: 'paris', responseMs: 2000 },
+        { questionId: q2, text: 'Lyon', responseMs: 3000 },
+      ] },
+    })
+    expect(res.statusCode).toBe(200)
+    const body = res.json() as { result: { correctCount: number; totalMs: number; rank: number }; review: { correct: boolean }[] }
+    expect(body.result.correctCount).toBe(1)
+    expect(body.result.totalMs).toBe(5000)
+    expect(body.result.rank).toBe(1)
+    expect(body.review.map((r) => r.correct)).toEqual([true, false])
+
+    const again = await app.inject({
+      method: 'POST', url: '/api/daily/submit', headers: { cookie },
+      payload: { answers: [] },
+    })
+    expect(again.statusCode).toBe(409)
+  })
+
+  it('404 si le défi du jour n’est pas prêt', async () => {
+    // db neuve, aucun défi ready aujourd'hui
+    const fresh = openDb(':memory:')
+    const freshApp = buildApp(fresh)
+    await freshApp.ready()
+    const reg = await freshApp.inject({ method: 'POST', url: '/api/register', payload: { pseudo: 'zoe', password: 'secret123' } })
+    const c = String(reg.headers['set-cookie']).split(';')[0]
+    const res = await freshApp.inject({ method: 'POST', url: '/api/daily/submit', headers: { cookie: c }, payload: { answers: [] } })
+    expect(res.statusCode).toBe(404)
+  })
+})
+
+describe('classement et historique', () => {
+  it('classe par bonnes réponses puis par temps, et surligne l’utilisateur via son rang', async () => {
+    const d = today(db)
+    seedChallenge(db, d)
+    seedQuestion(db, d, 0, 'Q ?', 'A')
+    seedResult(db, d, 2, 3, 8000) // bob : 3 bonnes, 8 s
+    seedResult(db, d, 1, 3, 5000) // alice : 3 bonnes, 5 s → devant bob
+    const res = await app.inject({ method: 'GET', url: '/api/daily/today', headers: { cookie } })
+    const body = res.json() as { alreadyPlayed: boolean; result: { rank: number }; leaderboard: { pseudo: string }[] }
+    expect(body.alreadyPlayed).toBe(true)
+    expect(body.leaderboard.map((p) => p.pseudo)).toEqual(['alice', 'bob'])
+    expect(body.result.rank).toBe(1)
+  })
+
+  it('récapitule les jours passés avec le résultat et le rang du joueur', async () => {
+    seedChallenge(db, '2020-01-01')
+    seedQuestion(db, '2020-01-01', 0, 'Q ?', 'A')
+    seedResult(db, '2020-01-01', 1, 4, 6000)
+    seedResult(db, '2020-01-01', 2, 5, 9000) // bob devant
+    const res = await app.inject({ method: 'GET', url: '/api/daily/history', headers: { cookie } })
+    const { days } = res.json() as { days: { date: string; played: boolean; rank: number | null; players: number; correctCount: number | null }[] }
+    const day = days.find((x) => x.date === '2020-01-01')!
+    expect(day.played).toBe(true)
+    expect(day.rank).toBe(2)
+    expect(day.players).toBe(2)
+    expect(day.correctCount).toBe(4)
+  })
+})

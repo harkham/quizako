@@ -64,6 +64,29 @@ CREATE TABLE IF NOT EXISTS player_achievements (
   unlocked_at TEXT NOT NULL DEFAULT (datetime('now')),
   UNIQUE (user_id, achievement_key)
 );
+CREATE TABLE IF NOT EXISTS daily_challenges (
+  date TEXT PRIMARY KEY,
+  theme TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'generating',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS daily_questions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  date TEXT NOT NULL REFERENCES daily_challenges(date),
+  idx INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  answer TEXT NOT NULL,
+  accepted TEXT NOT NULL DEFAULT '[]',
+  fact_key TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS daily_results (
+  date TEXT NOT NULL REFERENCES daily_challenges(date),
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  correct_count INTEGER NOT NULL,
+  total_ms INTEGER NOT NULL DEFAULT 0,
+  played_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (date, user_id)
+);
 `
 
 export function openDb(path: string): DB {

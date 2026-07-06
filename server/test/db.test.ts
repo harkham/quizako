@@ -15,6 +15,9 @@ describe('openDb', () => {
       .sort()
     expect(tables).toEqual([
       'answers',
+      'daily_challenges',
+      'daily_questions',
+      'daily_results',
       'game_players',
       'games',
       'player_achievements',
