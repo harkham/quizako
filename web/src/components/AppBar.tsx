@@ -104,14 +104,6 @@ function AccountMenu() {
           >
             Mon profil
           </Link>
-          <Link
-            role="menuitem"
-            to="/admin"
-            onClick={() => setOpen(false)}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
-          >
-            Admin
-          </Link>
           <button
             role="menuitem"
             onClick={() => {
