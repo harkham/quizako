@@ -1,0 +1,7 @@
+{
+  "name": "quiz",
+  "private": true,
+  "scripts": {
+    "dev": "npm run dev --prefix server & npm run dev --prefix web"
+  }
+}
