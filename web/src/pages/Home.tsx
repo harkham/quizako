@@ -7,6 +7,7 @@ import NeonButton from '../components/NeonButton'
 import NeonInput from '../components/NeonInput'
 import CodeInput from '../components/CodeInput'
 import HeroParticles from '../components/HeroParticles'
+import FloatingQuizSymbols from '../components/FloatingQuizSymbols'
 
 const container: Variants = {
   hidden: {},
@@ -102,6 +103,7 @@ export default function Home() {
       animate="show"
       className="flex min-h-[calc(100dvh-11rem)] flex-col justify-center"
     >
+      <FloatingQuizSymbols />
       <section className="relative mb-12 text-center">
         <HeroParticles />
         <div
@@ -112,7 +114,7 @@ export default function Home() {
           variants={item}
           className="animate-gradient-shift bg-gradient-to-r from-neon-violet via-neon-cyan to-neon-pink bg-[length:200%_auto] bg-clip-text font-display text-6xl font-black tracking-[0.2em] text-transparent select-none sm:text-8xl"
         >
-          ComanIA
+          Quizako
         </motion.h1>
         <motion.p variants={item} className="mt-5 text-lg text-slate-300 sm:text-xl">
           Défie tes amis en direct — crée une partie ou rejoins-en une.

@@ -7,7 +7,7 @@ export default function Logo({ size = 'sm' }: Props) {
         size === 'lg' ? 'animate-neon-pulse text-5xl' : 'text-xl'
       } bg-gradient-to-r from-neon-violet via-neon-cyan to-neon-pink bg-clip-text`}
     >
-      ComanIA
+      Quizako
     </span>
   )
 }

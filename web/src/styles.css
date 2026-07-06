@@ -24,6 +24,7 @@
   --animate-gradient-shift: gradient-shift 6s ease-in-out infinite alternate;
   --animate-halo-pulse: halo-pulse 4s ease-in-out infinite;
   --animate-float-particle: float-particle 12s ease-in-out infinite;
+  --animate-float-symbol: float-symbol 14s ease-in-out infinite alternate;
   --animate-fact-fade: fact-fade 0.5s ease-out;
 
   --shadow-glow-violet: 0 0 24px 2px rgb(139 92 246 / 0.45);
@@ -93,6 +94,15 @@
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@keyframes float-symbol {
+  from {
+    transform: translate3d(0, 12px, 0) rotate(var(--sym-rot-from, -8deg));
+  }
+  to {
+    transform: translate3d(0, -14px, 0) rotate(var(--sym-rot-to, 8deg));
   }
 }
 
