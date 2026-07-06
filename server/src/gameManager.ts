@@ -324,7 +324,7 @@ export class GameManager extends EventEmitter {
     const code = this.newCode()
     const res = this.db
       .prepare(
-        "INSERT INTO games (code, theme, theme_normalized, host_user_id, status, num_questions, mode, lives, jokers_config) VALUES (?, ?, ?, ?, 'generating', ?, ?, ?, ?)"
+        "INSERT INTO games (code, theme, theme_normalized, host_user_id, status, num_questions, mode, lives, jokers_config) VALUES (?, ?, ?, ?, 'lobby', ?, ?, ?, ?)"
       )
       .run(code, displayTheme, themeNormalized, user.id, n, mode, survivalLives || null, JSON.stringify(config))
     const game: LiveGame = {
@@ -334,7 +334,7 @@ export class GameManager extends EventEmitter {
       themeNormalized,
       randomTheme,
       hostUserId: user.id,
-      status: 'generating',
+      status: 'lobby',
       mode,
       numQuestions: n,
       livesTotal: survivalLives,
@@ -356,7 +356,9 @@ export class GameManager extends EventEmitter {
     }
     this.games.set(code, game)
     this.addPlayer(game, user)
-    this.runGeneration(game)
+    // La génération n'est PAS déclenchée ici : le lobby (avec code partageable) s'affiche
+    // immédiatement, et c'est startGame — quand l'hôte lance — qui la lance, pour que
+    // l'écran d'attente soit partagé par tous les joueurs présents.
     return { code }
   }
 
@@ -415,11 +417,7 @@ export class GameManager extends EventEmitter {
       .generate(game.randomTheme ? null : game.theme, n, exclude)
       .then((qs) => {
         this.appendQuestions(game, qs)
-        game.status = 'lobby'
-        this.updateDbStatus(game, 'lobby')
-        for (const userId of game.players.keys()) {
-          this.send(game.code, 'game:state', this.stateOf(game, userId), userId)
-        }
+        this.beginQuestions(game)
       })
       .catch((err: unknown) => {
         game.status = 'failed'
@@ -427,6 +425,17 @@ export class GameManager extends EventEmitter {
         this.updateDbStatus(game, 'failed')
         this.send(game.code, 'generation:status', { status: 'failed', error: game.error })
       })
+  }
+
+  // Génération initiale terminée : passe la partie en jeu (question 0). Séparé de runGeneration
+  // pour rester le point d'entrée commun à startGame (lancement depuis le lobby) et à
+  // retryGeneration (relance directe après un échec de génération).
+  private beginQuestions(game: LiveGame) {
+    this.updateDbStatus(game, 'playing')
+    if (game.mode === 'survival') {
+      for (const p of game.players.values()) game.lives.set(p.userId, game.livesTotal)
+    }
+    this.startQuestion(game, 0)
   }
 
   private appendQuestions(game: LiveGame, qs: GeneratedQuestion[]) {
@@ -516,11 +525,9 @@ export class GameManager extends EventEmitter {
     if (game.players.size < 2) {
       throw new Error('Il faut au moins 2 joueurs pour lancer la partie.')
     }
-    this.updateDbStatus(game, 'playing')
-    if (game.mode === 'survival') {
-      for (const p of game.players.values()) game.lives.set(p.userId, game.livesTotal)
-    }
-    this.startQuestion(game, 0)
+    // Le lancement déclenche la génération : tout le monde voit l'écran d'attente, puis la
+    // partie démarre automatiquement (beginQuestions) une fois les questions prêtes.
+    this.runGeneration(game)
   }
 
   private startQuestion(game: LiveGame, idx: number) {

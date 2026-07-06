@@ -36,24 +36,39 @@ const last = (event: string) => [...events].reverse().find((e) => e.event === ev
 
 async function readyGame(): Promise<string> {
   const { code } = manager.createGame(alice, 'la France', 2)
-  await tick()
   manager.joinGame(bob, code)
   return code
 }
 
+// Crée une partie sur un thème, la lance et attend la fin de génération. La génération n'ayant
+// lieu qu'au lancement (et non à la création), il faut réellement démarrer la partie pour
+// observer les arguments passés au générateur (exclusions, thème…).
+async function playThemeGame(m: GameManager, theme: string): Promise<string> {
+  const { code } = m.createGame(alice, theme, 1)
+  m.joinGame(bob, code)
+  m.startGame(alice.id, code)
+  await tick()
+  return code
+}
+
 describe('création et génération', () => {
-  it('passe en lobby quand la génération réussit', async () => {
+  it('crée directement un lobby, puis génère au lancement', async () => {
     const { code } = manager.createGame(alice, 'la France', 2)
+    expect(manager.getState(code, alice.id).status).toBe('lobby')
+    manager.joinGame(bob, code)
+    manager.startGame(alice.id, code)
     expect(manager.getState(code, alice.id).status).toBe('generating')
     await tick()
-    expect(manager.getState(code, alice.id).status).toBe('lobby')
+    expect(manager.getState(code, alice.id).status).toBe('question')
     expect((db.prepare('SELECT COUNT(*) AS c FROM questions').get() as { c: number }).c).toBe(2)
   })
-  it('passe en failed si la génération échoue, retry possible', async () => {
+  it('passe en failed si la génération échoue au lancement, retry possible', async () => {
     const failing = new GameManager(db, { generate: async () => { throw new Error('boom') }, now: () => clock.t })
     const evts: ManagerEvent[] = []
     failing.on('event', (e: ManagerEvent) => evts.push(e))
     const { code } = failing.createGame(alice, 'x', 2)
+    failing.joinGame(bob, code)
+    failing.startGame(alice.id, code)
     await tick()
     expect(failing.getState(code, alice.id).status).toBe('failed')
     expect(() => failing.retryGeneration(bob.id, code)).toThrow() // pas l'hôte
@@ -70,10 +85,11 @@ describe('création et génération', () => {
       now: () => clock.t,
     })
     const { code } = m.createGame(alice, '   ', 2)
+    expect(m.getState(code, alice.id).theme).toBe('Culture générale')
+    expect(m.getState(code, alice.id).status).toBe('lobby')
+    m.joinGame(bob, code)
+    m.startGame(alice.id, code)
     await tick()
-    const state = m.getState(code, alice.id)
-    expect(state.theme).toBe('Culture générale')
-    expect(state.status).toBe('lobby')
     expect(themes).toEqual([null])
   })
 })
@@ -91,10 +107,8 @@ describe('anti-répétition — historique par thème', () => {
       return [{ text: 'Q ?', answer: 'R', accepted: [], factKey: 'q|r' }]
     })
     const m = new GameManager(db, { generate: gen, now: () => clock.t })
-    m.createGame(alice, 'cinéma', 1)
-    await tick()
-    m.createGame(alice, 'Cinema', 1) // même thème normalisé (accents/casse différents)
-    await tick()
+    await playThemeGame(m, 'cinéma')
+    await playThemeGame(m, 'Cinema') // même thème normalisé (accents/casse différents)
     expect(calls).toHaveLength(2)
     expect(calls[1].exclude.factKeys).toEqual(['titanic|realisateur|james_cameron'])
     expect(calls[1].exclude.answers).toEqual(['james cameron'])
@@ -106,10 +120,8 @@ describe('anti-répétition — historique par thème', () => {
       return [{ text: 'Q ?', answer: 'R', accepted: [], factKey: 'q|r' }]
     })
     const m = new GameManager(db, { generate: gen, now: () => clock.t })
-    m.createGame(alice, 'cinéma', 1)
-    await tick()
-    m.createGame(alice, 'sport', 1)
-    await tick()
+    await playThemeGame(m, 'cinéma')
+    await playThemeGame(m, 'sport')
     expect(calls[1].exclude).toEqual({ factKeys: ['q|r'], answers: [] })
   })
   it('culture générale : exclut les réponses récentes de tous les thèmes, fenêtrées par domaine', async () => {
@@ -121,10 +133,8 @@ describe('anti-répétition — historique par thème', () => {
       ]
     })
     const m = new GameManager(db, { generate: gen, now: () => clock.t })
-    m.createGame(alice, 'cinéma', 1)
-    await tick()
-    m.createGame(alice, '', 1) // culture générale
-    await tick()
+    await playThemeGame(m, 'cinéma')
+    await playThemeGame(m, '') // culture générale
     expect(calls[1].exclude.factKeys).toEqual(['titanic|realisateur|james_cameron'])
     expect(calls[1].exclude.answers).toEqual(['james cameron'])
   })
@@ -164,8 +174,10 @@ describe('mode survie — création', () => {
     })))
     const m = new GameManager(db, { generate: gen, now: () => clock.t })
     const { code } = m.createGame(alice, 'x', 0, 'survival', 3)
+    m.joinGame(bob, code)
+    m.startGame(alice.id, code)
     await tick()
-    expect(m.getState(code, alice.id).status).toBe('lobby')
+    expect(m.getState(code, alice.id).status).toBe('question')
     expect(gen).toHaveBeenCalledWith('x', 5, { factKeys: [], answers: [] })
     expect((db.prepare('SELECT COUNT(*) AS c FROM questions').get() as { c: number }).c).toBe(5)
   })
@@ -199,6 +211,7 @@ describe('mode survie — génération à la volée', () => {
   it('déclenche la génération du lot suivant en arrière-plan avant la fin du lot courant', async () => {
     const code = await readySurvivalGame()
     m.startGame(alice.id, code) // lot de 5, questions idx 0..4
+    await tick()
     // avancer jusqu'à l'avant-dernière question du lot (idx 3) : le lot suivant doit être demandé
     for (let i = 0; i < 3; i++) {
       m.submitAnswer(alice.id, code, `R${i + 1}`)
@@ -220,6 +233,7 @@ describe('mode survie — génération à la volée', () => {
     }
     const code = await readySurvivalGame()
     m.startGame(alice.id, code)
+    await tick()
     for (let i = 0; i < 5; i++) {
       m.submitAnswer(alice.id, code, `R${i}`)
       m.submitAnswer(bob.id, code, `R${i}`)
@@ -262,6 +276,7 @@ describe('mode survie — vies', () => {
   it('initialise les vies de chaque joueur au démarrage et les expose dans l’état', async () => {
     const { code, m } = await readySurvivalGame(3)
     m.startGame(alice.id, code)
+    await tick()
     const state = m.getState(code, alice.id)
     expect(state.survivors).toEqual(expect.arrayContaining([alice.id, bob.id]))
     expect(state.livesTotal).toBe(3)
@@ -273,6 +288,7 @@ describe('mode survie — vies', () => {
     const evts: ManagerEvent[] = []
     m.on('event', (e: ManagerEvent) => evts.push(e))
     m.startGame(alice.id, code)
+    await tick()
     const start = evts.find((e) => e.event === 'question:start')!.payload as {
       durationMs: number
       playerLives?: Record<number, number>
@@ -284,6 +300,7 @@ describe('mode survie — vies', () => {
   it('une mauvaise réponse coûte une vie, une bonne réponse n’en coûte pas', async () => {
     const { code, m } = await readySurvivalGame(3)
     m.startGame(alice.id, code)
+    await tick()
     m.submitAnswer(alice.id, code, 'R0') // correct
     m.submitAnswer(bob.id, code, '') // vide -> rejeté
     const state = m.getState(code, alice.id)
@@ -294,6 +311,7 @@ describe('mode survie — vies', () => {
   it('ne pas répondre avant la fin du chrono coûte une vie', async () => {
     const { code, m } = await readySurvivalGame(3)
     m.startGame(alice.id, code)
+    await tick()
     m.submitAnswer(alice.id, code, 'R0')
     m.endQuestion(code) // simule le timer : bob n'a pas répondu
     expect(m.getState(code, alice.id).playerLives).toEqual({ [alice.id]: 3, [bob.id]: 2 })
@@ -304,6 +322,7 @@ describe('mode survie — vies', () => {
     const evts: ManagerEvent[] = []
     m.on('event', (e: ManagerEvent) => evts.push(e))
     m.startGame(alice.id, code)
+    await tick()
     m.submitAnswer(alice.id, code, 'R0')
     m.submitAnswer(bob.id, code, '')
     const result = [...evts].reverse().find((e) => e.event === 'question:result')!.payload as {
@@ -321,6 +340,7 @@ describe('mode survie — vies', () => {
     const evts: ManagerEvent[] = []
     m.on('event', (e: ManagerEvent) => evts.push(e))
     m.startGame(alice.id, code)
+    await tick()
     m.submitAnswer(alice.id, code, 'R0')
     m.submitAnswer(bob.id, code, '') // vide -> rejet direct, sans vote
     const elim = evts.find((e) => e.event === 'player:eliminated')
@@ -338,6 +358,7 @@ describe('mode survie — vies', () => {
     const { code, m } = await readySurvivalGame(1)
     const carol = addCarol(m, code)
     m.startGame(alice.id, code)
+    await tick()
     m.submitAnswer(alice.id, code, 'R0')
     m.submitAnswer(bob.id, code, 'R0')
     m.submitAnswer(carol.id, code, '') // carol perd sa dernière vie -> éliminée
@@ -351,6 +372,7 @@ describe('mode survie — vies', () => {
     const { code, m } = await readySurvivalGame(1)
     const carol = addCarol(m, code)
     m.startGame(alice.id, code)
+    await tick()
     m.submitAnswer(alice.id, code, 'R0')
     m.submitAnswer(bob.id, code, 'R0')
     m.submitAnswer(carol.id, code, '') // éliminée
@@ -366,6 +388,7 @@ describe('mode survie — vies', () => {
     const evts: ManagerEvent[] = []
     m.on('event', (e: ManagerEvent) => evts.push(e))
     m.startGame(alice.id, code)
+    await tick()
     m.submitAnswer(alice.id, code, 'presque-R0') // ambigu -> vote
     m.submitAnswer(bob.id, code, 'sorte-de-R0') // ambigu -> vote
     m.submitAnswer(carol.id, code, 'R0')
@@ -392,6 +415,7 @@ describe('mode survie — vies', () => {
     const evts: ManagerEvent[] = []
     m.on('event', (e: ManagerEvent) => evts.push(e))
     m.startGame(alice.id, code)
+    await tick()
     m.submitAnswer(alice.id, code, 'R0')
     m.submitAnswer(bob.id, code, 'presque-R0') // ambigu -> vote
     expect(m.getState(code, alice.id).survivors).toEqual(expect.arrayContaining([alice.id, bob.id]))
@@ -420,6 +444,7 @@ describe('mode survie — score et classement final', () => {
     await tick()
     m.joinGame(bob, code)
     m.startGame(alice.id, code)
+    await tick()
     clock.t += 5_000
     m.submitAnswer(alice.id, code, 'R0') // répond la première
     m.submitAnswer(bob.id, code, 'R0')
@@ -443,6 +468,7 @@ describe('mode survie — score et classement final', () => {
     const carol = { id: Number(carolRow.lastInsertRowid), pseudo: 'carol' }
     m.joinGame(carol, code)
     m.startGame(alice.id, code) // tous à 1 vie
+    await tick()
     m.submitAnswer(alice.id, code, 'R0') // alice répond juste (le score le plus haut)
     m.submitAnswer(bob.id, code, '')
     m.submitAnswer(carol.id, code, '') // bob et carol perdent leur unique vie ensemble
@@ -466,6 +492,7 @@ describe('mode survie — score et classement final', () => {
     await tick()
     m.joinGame(bob, code)
     m.startGame(alice.id, code)
+    await tick()
     m.submitAnswer(bob.id, code, 'R0') // bob répond juste -> bob survivra
     m.submitAnswer(alice.id, code, '') // alice perd son unique vie -> éliminée, bob seul vivant
     m.next(alice.id, code) // seul l'hôte peut faire avancer la partie, même éliminé
@@ -482,6 +509,7 @@ describe('lobby', () => {
     const code = await readyGame()
     expect(manager.getState(code, alice.id).players.map((p) => p.pseudo).sort()).toEqual(['alice', 'bob'])
     manager.startGame(alice.id, code)
+    await tick()
     const carol = { id: 999, pseudo: 'carol' }
     expect(() => manager.joinGame(carol, code)).toThrow(/commencé/)
   })
@@ -500,6 +528,7 @@ describe('déroulement d’une question', () => {
   it('valide automatiquement les réponses exactes et score selon la rapidité', async () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)
+    await tick()
     expect(last('question:start')!.payload).toMatchObject({ index: 0, text: 'Capitale de la France ?' })
     clock.t += 5_000
     manager.submitAnswer(alice.id, code, 'paris')
@@ -518,6 +547,7 @@ describe('déroulement d’une question', () => {
   it('fin du timer : les non-répondants ont 0, réponse hors délai refusée', async () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)
+    await tick()
     manager.submitAnswer(alice.id, code, 'Paris')
     manager.endQuestion(code) // simule le timer
     expect(manager.getState(code, alice.id).status).toBe('reveal')
@@ -526,12 +556,14 @@ describe('déroulement d’une question', () => {
   it('une seule réponse par joueur', async () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)
+    await tick()
     manager.submitAnswer(alice.id, code, 'Paris')
     expect(() => manager.submitAnswer(alice.id, code, 'Paris')).toThrow(/répondu/)
   })
   it('expose answeredUserIds pendant la question (survie au refresh)', async () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)
+    await tick()
     expect(manager.getState(code, bob.id).answeredUserIds).toEqual([])
     manager.submitAnswer(alice.id, code, 'Paris')
     expect(manager.getState(code, bob.id).answeredUserIds).toEqual([alice.id])
@@ -539,6 +571,7 @@ describe('déroulement d’une question', () => {
   it('désigne le plus rapide parmi les bonnes réponses', async () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)
+    await tick()
     clock.t += 10_000
     manager.submitAnswer(alice.id, code, 'Paris')
     clock.t += 2_000
@@ -551,6 +584,7 @@ describe('déroulement d’une question', () => {
   it('fastest absent quand personne n’a bon', async () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)
+    await tick()
     manager.submitAnswer(alice.id, code, '')
     manager.submitAnswer(bob.id, code, '')
     const result = last('question:result')!.payload as { fastest?: unknown }
@@ -569,6 +603,7 @@ describe('vote sur réponse ambiguë', () => {
   it('une réponse ambiguë ouvre un vote sur l’écran de résultat et bloque le passage à la question suivante', async () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)
+    await tick()
     manager.submitAnswer(alice.id, code, 'Paris')
     manager.submitAnswer(bob.id, code, 'Lyon') // ambigu
     const state = manager.getState(code, alice.id)
@@ -583,6 +618,7 @@ describe('vote sur réponse ambiguë', () => {
   it('sans réponse ambiguë, aucun vote ne s’ouvre et le passage est immédiat', async () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)
+    await tick()
     manager.submitAnswer(alice.id, code, 'Paris')
     manager.submitAnswer(bob.id, code, 'Paris')
     expect(manager.getState(code, alice.id).votes).toBeUndefined()
@@ -594,6 +630,7 @@ describe('vote sur réponse ambiguë', () => {
     const { code } = manager.createGame(alice, 'la France', 2)
     await tick()
     manager.startGame(alice.id, code)
+    await tick()
     manager.submitAnswer(alice.id, code, 'Lyon') // ambigu, mais personne pour voter
     const state = manager.getState(code, alice.id)
     expect(state.status).toBe('reveal')
@@ -614,6 +651,7 @@ describe('vote sur réponse ambiguë', () => {
     const code = await readyGame()
     const carol = addCarol(manager, code)
     manager.startGame(alice.id, code)
+    await tick()
     manager.submitAnswer(bob.id, code, 'pariss') // ambigu
     manager.submitAnswer(alice.id, code, 'Paris')
     manager.submitAnswer(carol.id, code, 'Paris')
@@ -628,6 +666,7 @@ describe('vote sur réponse ambiguë', () => {
     const code = await readyGame()
     const carol = addCarol(manager, code)
     manager.startGame(alice.id, code)
+    await tick()
     manager.submitAnswer(bob.id, code, 'pariss') // ambigu
     manager.submitAnswer(carol.id, code, 'paname') // ambigu aussi
     manager.submitAnswer(alice.id, code, 'Paris')
@@ -648,6 +687,7 @@ describe('vote sur réponse ambiguë', () => {
     const code = await readyGame()
     const carol = addCarol(manager, code)
     manager.startGame(alice.id, code)
+    await tick()
     clock.t += 10_000
     manager.submitAnswer(bob.id, code, 'pariss') // ambigu, répond à 10s
     manager.submitAnswer(alice.id, code, 'Paris')
@@ -669,6 +709,7 @@ describe('vote sur réponse ambiguë', () => {
     const code = await readyGame()
     const carol = addCarol(manager, code)
     manager.startGame(alice.id, code)
+    await tick()
     manager.submitAnswer(bob.id, code, 'pariss')
     manager.submitAnswer(alice.id, code, 'Paris')
     manager.submitAnswer(carol.id, code, 'Paris')
@@ -682,6 +723,7 @@ describe('vote sur réponse ambiguë', () => {
     const code = await readyGame()
     const carol = addCarol(manager, code)
     manager.startGame(alice.id, code)
+    await tick()
     manager.submitAnswer(bob.id, code, 'pariss')
     manager.submitAnswer(alice.id, code, 'Paris')
     manager.submitAnswer(carol.id, code, 'Paris')
@@ -694,9 +736,10 @@ describe('vote sur réponse ambiguë', () => {
   it('délai de vote expiré : seuls les votes exprimés comptent, les abstentions sont ignorées', async () => {
     const code = await readyGame()
     const carol = addCarol(manager, code)
+    manager.startGame(alice.id, code)
+    await tick() // génération terminée avant de basculer sur les timers simulés
     vi.useFakeTimers()
     try {
-      manager.startGame(alice.id, code)
       manager.submitAnswer(bob.id, code, 'pariss')
       manager.submitAnswer(alice.id, code, 'Paris')
       manager.submitAnswer(carol.id, code, 'Paris')
@@ -716,6 +759,7 @@ describe('vote sur réponse ambiguë', () => {
     const code = await readyGame()
     const carol = addCarol(manager, code)
     manager.startGame(alice.id, code)
+    await tick()
     manager.submitAnswer(bob.id, code, 'pariss')
     manager.submitAnswer(alice.id, code, 'Paris')
     manager.submitAnswer(carol.id, code, 'Paris')
@@ -726,6 +770,7 @@ describe('vote sur réponse ambiguë', () => {
     const code = await readyGame()
     const carol = addCarol(manager, code)
     manager.startGame(alice.id, code)
+    await tick()
     manager.submitAnswer(bob.id, code, 'pariss')
     manager.submitAnswer(alice.id, code, 'Paris')
     manager.submitAnswer(carol.id, code, 'Paris')
@@ -737,6 +782,7 @@ describe('vote sur réponse ambiguë', () => {
     const code = await readyGame()
     const carol = addCarol(manager, code)
     manager.startGame(alice.id, code)
+    await tick()
     manager.submitAnswer(alice.id, code, 'Paris')
     manager.submitAnswer(bob.id, code, 'Paris')
     manager.submitAnswer(carol.id, code, 'Paris')
@@ -768,17 +814,15 @@ describe('jokers', () => {
     return { code, m, evts }
   }
 
-  it('inclut jokerUsesLeft (par joueur) dans le game:state envoyé à chaque joueur après génération', async () => {
-    manager.createGame(alice, 'la France', 2)
-    await tick()
-    const state = last('game:state')!
-    expect(state.toUserId).toBe(alice.id)
-    expect((state.payload as { jokerUsesLeft: unknown }).jokerUsesLeft).toEqual({ first_letter: 3, extra_time: 2, lone_wolf: 1 })
+  it('inclut jokerUsesLeft (par joueur) dans l’état de la partie', async () => {
+    const { code } = manager.createGame(alice, 'la France', 2)
+    expect(manager.getState(code, alice.id).jokerUsesLeft).toEqual({ first_letter: 3, extra_time: 2, lone_wolf: 1 })
   })
 
   it('révèle la première lettre de la réponse et l’envoie uniquement au demandeur', async () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)
+    await tick()
     manager.useJoker(alice.id, code, 'first_letter')
     const used = last('joker:used')!
     expect(used.toUserId).toBe(alice.id)
@@ -788,6 +832,7 @@ describe('jokers', () => {
   it('aucune pénalité si la réponse est finalement correcte', async () => {
     const { code, m, evts } = await readyJokerGame(1)
     m.startGame(alice.id, code)
+    await tick()
     m.useJoker(alice.id, code, 'first_letter')
     m.submitAnswer(alice.id, code, 'Reponse0')
     m.submitAnswer(bob.id, code, 'faux')
@@ -800,6 +845,7 @@ describe('jokers', () => {
   it('applique la pénalité si la réponse est rejetée immédiatement', async () => {
     const { code, m, evts } = await readyJokerGame(1)
     m.startGame(alice.id, code)
+    await tick()
     m.useJoker(alice.id, code, 'first_letter')
     m.submitAnswer(alice.id, code, '') // rejet immédiat (texte vide)
     m.submitAnswer(bob.id, code, 'Reponse0')
@@ -812,6 +858,7 @@ describe('jokers', () => {
   it('applique la pénalité en cas de timeout réel (aucune réponse soumise), visible dans la revue', async () => {
     const { code, m, evts } = await readyJokerGame(1)
     m.startGame(alice.id, code)
+    await tick()
     m.useJoker(alice.id, code, 'first_letter')
     m.submitAnswer(bob.id, code, 'Reponse0') // bob répond, alice non -> ne clôt pas la question
     m.endQuestion(code) // simule l'expiration du timer
@@ -828,6 +875,7 @@ describe('jokers', () => {
   it('plafonne les utilisations à 3 par partie', async () => {
     const { code, m } = await readyJokerGame(4)
     m.startGame(alice.id, code)
+    await tick()
     for (let i = 0; i < 3; i++) {
       m.useJoker(alice.id, code, 'first_letter')
       m.submitAnswer(alice.id, code, `Reponse${i}`)
@@ -842,11 +890,10 @@ describe('jokers', () => {
     const evts: ManagerEvent[] = []
     m.on('event', (e: ManagerEvent) => evts.push(e))
     const { code } = m.createGame(alice, 'x', 3, 'normal', undefined, { first_letter: 1 })
-    await tick()
-    const state = [...evts].reverse().find((e) => e.event === 'game:state' && e.toUserId === alice.id)!
-    expect((state.payload as { jokerUsesLeft: unknown }).jokerUsesLeft).toEqual({ first_letter: 1 })
+    expect(m.getState(code, alice.id).jokerUsesLeft).toEqual({ first_letter: 1 })
     m.joinGame(bob, code)
     m.startGame(alice.id, code)
+    await tick()
     m.useJoker(alice.id, code, 'first_letter')
     m.submitAnswer(alice.id, code, 'Reponse0')
     m.submitAnswer(bob.id, code, 'Reponse0')
@@ -859,10 +906,9 @@ describe('jokers', () => {
     const evts: ManagerEvent[] = []
     m.on('event', (e: ManagerEvent) => evts.push(e))
     const { code } = m.createGame(alice, 'x', 2, 'normal', undefined, {})
-    await tick()
-    const state = [...evts].reverse().find((e) => e.event === 'game:state' && e.toUserId === alice.id)!
-    expect((state.payload as { jokerUsesLeft?: unknown }).jokerUsesLeft).toBeUndefined()
+    expect(m.getState(code, alice.id).jokerUsesLeft).toBeUndefined()
     m.startGame(alice.id, code)
+    await tick()
     expect(() => m.useJoker(alice.id, code, 'first_letter')).toThrow(/pas activé/)
   })
 
@@ -874,6 +920,7 @@ describe('jokers', () => {
   it('refuse le joker si le joueur a déjà répondu', async () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)
+    await tick()
     manager.submitAnswer(alice.id, code, 'Paris')
     expect(() => manager.useJoker(alice.id, code, 'first_letter')).toThrow(/déjà répondu/)
   })
@@ -881,6 +928,7 @@ describe('jokers', () => {
   it('refuse un second joker sur la même question', async () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)
+    await tick()
     manager.useJoker(alice.id, code, 'first_letter')
     expect(() => manager.useJoker(alice.id, code, 'first_letter')).toThrow(/déjà actif/)
   })
@@ -888,6 +936,7 @@ describe('jokers', () => {
   it('réponse ambiguë résolue par un vote défavorable : la pénalité s’applique', async () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)
+    await tick()
     manager.useJoker(alice.id, code, 'first_letter')
     manager.submitAnswer(alice.id, code, 'pariss') // ambigu, en attente de vote
     manager.submitAnswer(bob.id, code, 'Paris')
@@ -899,6 +948,7 @@ describe('jokers', () => {
   it('réponse ambiguë résolue par un vote favorable : aucune pénalité', async () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)
+    await tick()
     manager.useJoker(alice.id, code, 'first_letter')
     manager.submitAnswer(alice.id, code, 'pariss') // ambigu, en attente de vote
     manager.submitAnswer(bob.id, code, 'Paris')
@@ -911,6 +961,7 @@ describe('jokers', () => {
     it('étend le timer partagé et diffuse la nouvelle durée à tous les joueurs', async () => {
       const { code, m, evts } = await readyJokerGame(1)
       m.startGame(alice.id, code)
+      await tick()
       clock.t += 10_000 // 10s écoulées sur les 25s de la question
       m.useJoker(alice.id, code, 'extra_time')
       const extended = [...evts].reverse().find((e) => e.event === 'question:time_extended')!
@@ -925,6 +976,7 @@ describe('jokers', () => {
     it('ne plafonne pas le temps de réponse à la durée initiale après extension', async () => {
       const { code, m } = await readyJokerGame(1)
       m.startGame(alice.id, code)
+      await tick()
       m.useJoker(alice.id, code, 'extra_time')
       clock.t += 30_000 // au-delà des 25s initiales, dans les 30s supplémentaires
       m.submitAnswer(alice.id, code, 'Reponse0')
@@ -938,6 +990,7 @@ describe('jokers', () => {
     it('n’applique aucune pénalité même si le joueur ne répond pas après avoir pris le bonus', async () => {
       const { code, m, evts } = await readyJokerGame(1)
       m.startGame(alice.id, code)
+      await tick()
       m.useJoker(alice.id, code, 'extra_time')
       m.submitAnswer(bob.id, code, 'Reponse0')
       m.endQuestion(code) // simule l'expiration
@@ -950,6 +1003,7 @@ describe('jokers', () => {
     it('plafonne les utilisations du bonus +30 secondes', async () => {
       const { code, m } = await readyJokerGame(1)
       m.startGame(alice.id, code)
+      await tick()
       m.useJoker(alice.id, code, 'extra_time')
       m.useJoker(alice.id, code, 'extra_time')
       expect(() => m.useJoker(alice.id, code, 'extra_time')).toThrow(/utilisations/)
@@ -964,6 +1018,7 @@ describe('jokers', () => {
       await tick()
       m.joinGame(bob, code)
       m.startGame(alice.id, code)
+      await tick()
       expect(() => m.useJoker(alice.id, code, 'extra_time')).toThrow(/mode normal/)
     })
   })
@@ -983,6 +1038,7 @@ describe('jokers', () => {
       const carol = { id: Number(carolRow.lastInsertRowid), pseudo: 'carol' }
       m.joinGame(carol, code)
       m.startGame(alice.id, code) // tous à 1 vie
+      await tick()
       m.submitAnswer(alice.id, code, 'R0') // alice répond juste
       m.useJoker(bob.id, code, 'first_letter') // bob utilise le joker mais ne répond pas
       m.endQuestion(code) // simule le timer : bob et carol perdent leur vie ensemble
@@ -1011,6 +1067,7 @@ describe('jokers', () => {
     it('seul à avoir bon : +100 de bonus', async () => {
       const { code, m, evts } = await readyJokerGame(1)
       m.startGame(alice.id, code)
+      await tick()
       m.useJoker(alice.id, code, 'lone_wolf')
       m.submitAnswer(alice.id, code, 'Reponse0') // seule bonne réponse
       m.submitAnswer(bob.id, code, '') // rejetée
@@ -1023,6 +1080,7 @@ describe('jokers', () => {
     it('à deux avoir bon : +50 de bonus', async () => {
       const { code, m, evts } = await readyJokerGame(1)
       m.startGame(alice.id, code)
+      await tick()
       m.useJoker(alice.id, code, 'lone_wolf')
       m.submitAnswer(alice.id, code, 'Reponse0')
       m.submitAnswer(bob.id, code, 'Reponse0') // 2 bonnes réponses
@@ -1034,6 +1092,7 @@ describe('jokers', () => {
       const { code, m, evts } = await readyJokerGame(1)
       const carol = addCarol(m, code)
       m.startGame(alice.id, code)
+      await tick()
       m.useJoker(alice.id, code, 'lone_wolf')
       m.submitAnswer(alice.id, code, 'Reponse0')
       m.submitAnswer(bob.id, code, 'Reponse0')
@@ -1046,6 +1105,7 @@ describe('jokers', () => {
     it('parieur qui se trompe : aucun bonus ni pénalité', async () => {
       const { code, m, evts } = await readyJokerGame(1)
       m.startGame(alice.id, code)
+      await tick()
       m.useJoker(alice.id, code, 'lone_wolf')
       m.submitAnswer(alice.id, code, '') // rejetée
       m.submitAnswer(bob.id, code, 'Reponse0')
@@ -1057,6 +1117,7 @@ describe('jokers', () => {
     it('bonus réglé seulement après résolution du vote (réponse validée par vote)', async () => {
       const { code, m, evts } = await readyJokerGame(1)
       m.startGame(alice.id, code)
+      await tick()
       m.useJoker(alice.id, code, 'lone_wolf')
       m.submitAnswer(alice.id, code, 'repons0') // ambigu -> vote (proche de Reponse0)
       m.submitAnswer(bob.id, code, '') // rejetée
@@ -1069,6 +1130,7 @@ describe('jokers', () => {
     it('cumulable avec « Première lettre » sur la même question', async () => {
       const { code, m } = await readyJokerGame(1)
       m.startGame(alice.id, code)
+      await tick()
       m.useJoker(alice.id, code, 'first_letter')
       expect(() => m.useJoker(alice.id, code, 'lone_wolf')).not.toThrow()
     })
@@ -1082,6 +1144,7 @@ describe('jokers', () => {
       await tick()
       m.joinGame(bob, code)
       m.startGame(alice.id, code)
+      await tick()
       expect(() => m.useJoker(alice.id, code, 'lone_wolf')).toThrow(/mode normal/)
     })
   })
@@ -1091,6 +1154,7 @@ describe('hauts faits', () => {
   it('émet "first_correct" dès la première bonne réponse', async () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)
+    await tick()
     manager.submitAnswer(alice.id, code, 'Paris')
     manager.submitAnswer(bob.id, code, 'Lyon')
     const unlocked = events.filter((e) => e.event === 'achievement:unlocked').map((e) => e.payload)
@@ -1111,6 +1175,7 @@ describe('hauts faits', () => {
     await tick()
     m.joinGame(bob, code)
     m.startGame(alice.id, code)
+    await tick()
     for (let i = 0; i < 3; i++) {
       m.submitAnswer(alice.id, code, `A${i}`)
       m.submitAnswer(bob.id, code, `A${i}`)
@@ -1124,6 +1189,7 @@ describe('hauts faits', () => {
   it('une réponse validée par vote compte pour le streak', async () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)
+    await tick()
     manager.submitAnswer(alice.id, code, 'pariss') // ambigu, en attente de vote
     manager.submitAnswer(bob.id, code, 'Paris')
     manager.castVote(bob.id, code, alice.id, true) // seul votant -> résolution immédiate
@@ -1134,6 +1200,7 @@ describe('hauts faits', () => {
   it('ne re-débloque pas un haut fait déjà obtenu dans une partie précédente', async () => {
     const code1 = await readyGame()
     manager.startGame(alice.id, code1)
+    await tick()
     manager.submitAnswer(alice.id, code1, 'Paris')
     manager.submitAnswer(bob.id, code1, '')
     manager.next(alice.id, code1)
@@ -1144,6 +1211,7 @@ describe('hauts faits', () => {
     const eventsBeforeGame2 = events.length
     const code2 = await readyGame()
     manager.startGame(alice.id, code2)
+    await tick()
     manager.submitAnswer(alice.id, code2, 'Paris')
     manager.submitAnswer(bob.id, code2, '')
     const unlockedInGame2 = events
@@ -1157,6 +1225,7 @@ describe('hauts faits', () => {
   it('émet "fast_correct" pour une bonne réponse en moins de 3 secondes', async () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)
+    await tick()
     manager.submitAnswer(alice.id, code, 'Paris') // clock.t inchangé -> responseMs = 0
     manager.submitAnswer(bob.id, code, 'Lyon')
     const unlocked = events.filter((e) => e.event === 'achievement:unlocked').map((e) => e.payload as any)
@@ -1166,6 +1235,7 @@ describe('hauts faits', () => {
   it('ne débloque pas "fast_correct" si la réponse met 3 secondes ou plus', async () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)
+    await tick()
     clock.t += 3_000
     manager.submitAnswer(alice.id, code, 'Paris')
     manager.submitAnswer(bob.id, code, 'Lyon')
@@ -1176,6 +1246,7 @@ describe('hauts faits', () => {
   it('émet "first_win" pour le joueur classé 1er à la fin de la partie', async () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)
+    await tick()
     manager.submitAnswer(alice.id, code, 'Paris')
     manager.submitAnswer(bob.id, code, '')
     manager.next(alice.id, code)
@@ -1192,6 +1263,7 @@ describe('anti-triche — sortie de fenêtre', () => {
   it('mode normal : forfait = -200 points, bloque toute réponse ultérieure', async () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)
+    await tick()
     manager.reportWindowLeft(bob.id, code)
     expect(last('player:forfeited')!.payload).toMatchObject({ userId: bob.id, penalty: 'zero_points' })
     manager.submitAnswer(alice.id, code, 'Paris') // dernier vivant à répondre -> endQuestion
@@ -1202,6 +1274,7 @@ describe('anti-triche — sortie de fenêtre', () => {
   it('ignoré si le joueur a déjà répondu', async () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)
+    await tick()
     manager.submitAnswer(alice.id, code, 'Paris')
     manager.reportWindowLeft(alice.id, code)
     expect(last('player:forfeited')).toBeUndefined()
@@ -1209,6 +1282,7 @@ describe('anti-triche — sortie de fenêtre', () => {
   it('ignoré hors question active', async () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)
+    await tick()
     manager.submitAnswer(alice.id, code, 'Paris')
     manager.submitAnswer(bob.id, code, 'Paris') // tous répondent -> validating/reveal
     manager.reportWindowLeft(alice.id, code)
@@ -1233,6 +1307,7 @@ describe('anti-triche — sortie de fenêtre (mode survie)', () => {
     const evts: ManagerEvent[] = []
     m.on('event', (e: ManagerEvent) => evts.push(e))
     m.startGame(alice.id, code)
+    await tick()
     m.reportWindowLeft(bob.id, code)
     expect(evts.find((e) => e.event === 'player:forfeited')?.payload).toMatchObject({
       userId: bob.id,
@@ -1252,6 +1327,7 @@ describe('anti-triche — sortie de fenêtre (mode survie)', () => {
     const evts: ManagerEvent[] = []
     m.on('event', (e: ManagerEvent) => evts.push(e))
     m.startGame(alice.id, code)
+    await tick()
     m.reportWindowLeft(bob.id, code)
     m.submitAnswer(alice.id, code, 'R0')
     expect(evts.find((e) => e.event === 'player:eliminated')?.payload).toMatchObject({ userIds: [bob.id] })
@@ -1267,6 +1343,7 @@ describe('anti-triche — sortie de fenêtre (mode survie)', () => {
     const carol = { id: Number(carolRow.lastInsertRowid), pseudo: 'carol' }
     m.joinGame(carol, code)
     m.startGame(alice.id, code)
+    await tick()
     m.submitAnswer(alice.id, code, 'R0')
     m.submitAnswer(bob.id, code, 'R0')
     m.submitAnswer(carol.id, code, '') // carol éliminée
@@ -1281,6 +1358,7 @@ describe('fin de partie', () => {
   it('persiste scores et rangs, émet le podium', async () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)
+    await tick()
     manager.submitAnswer(alice.id, code, 'Paris')
     manager.submitAnswer(bob.id, code, '')
     manager.next(alice.id, code) // question 2
@@ -1299,6 +1377,7 @@ describe('fin de partie', () => {
   it('expose xpBefore/xpAfter cumulés sur plusieurs parties', async () => {
     const code1 = await readyGame()
     manager.startGame(alice.id, code1)
+    await tick()
     manager.submitAnswer(alice.id, code1, 'Paris')
     manager.submitAnswer(bob.id, code1, '')
     manager.next(alice.id, code1)
@@ -1314,6 +1393,7 @@ describe('fin de partie', () => {
 
     const code2 = await readyGame()
     manager.startGame(alice.id, code2)
+    await tick()
     manager.submitAnswer(alice.id, code2, 'Paris')
     manager.submitAnswer(bob.id, code2, '')
     manager.next(alice.id, code2)
@@ -1331,6 +1411,7 @@ describe('fin de partie', () => {
   it('émet la revue des réponses de chaque joueur pour chaque question', async () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)
+    await tick()
     manager.submitAnswer(alice.id, code, 'Paris')
     manager.submitAnswer(bob.id, code, '')
     manager.next(alice.id, code) // question 2
@@ -1353,6 +1434,7 @@ describe('fin de partie', () => {
 
   async function playGame(code: string, winner: { id: number }, loser: { id: number }) {
     manager.startGame(alice.id, code)
+    await tick()
     manager.submitAnswer(winner.id, code, 'Paris')
     manager.submitAnswer(loser.id, code, '')
     manager.next(alice.id, code)
@@ -1378,6 +1460,7 @@ describe('fin de partie', () => {
     const { code } = manager.createGame(alice, 'la France', 2)
     await tick()
     manager.startGame(alice.id, code)
+    await tick()
     manager.submitAnswer(alice.id, code, 'Paris')
     manager.next(alice.id, code)
     manager.submitAnswer(alice.id, code, 'Hugo')
@@ -1404,6 +1487,7 @@ describe('fin de partie', () => {
     const { code } = manager.createGame(alice, 'la France', 2)
     await tick()
     manager.startGame(alice.id, code)
+    await tick()
     manager.submitAnswer(alice.id, code, 'Paris')
     manager.next(alice.id, code)
     manager.submitAnswer(alice.id, code, 'Hugo')
@@ -1427,6 +1511,7 @@ describe('awards de fin de partie', () => {
     await tick()
     m.joinGame(bob, code)
     m.startGame(alice.id, code)
+    await tick()
     m.submitAnswer(alice.id, code, 'Paris')
     m.submitAnswer(bob.id, code, '')
     m.next(alice.id, code)
@@ -1483,6 +1568,7 @@ describe('awards de fin de partie', () => {
     await tick()
     m.joinGame(bob, code)
     m.startGame(alice.id, code)
+    await tick()
     m.submitAnswer(alice.id, code, 'Paris')
     m.submitAnswer(bob.id, code, '')
     m.next(alice.id, code)
@@ -1515,6 +1601,7 @@ describe('awards de fin de partie', () => {
     await tick()
     m.joinGame(bob, code)
     m.startGame(alice.id, code)
+    await tick()
     m.submitAnswer(alice.id, code, 'Paris')
     m.submitAnswer(bob.id, code, '')
     m.next(alice.id, code)
@@ -1551,6 +1638,7 @@ describe('combo — bonus de série', () => {
     await tick()
     m.joinGame(bob, code)
     m.startGame(alice.id, code)
+    await tick()
 
     // Q0 : alice répond juste et la première (chrono avancé pour bob) -> série 1, +0, 150 pts.
     m.submitAnswer(alice.id, code, 'R0')
