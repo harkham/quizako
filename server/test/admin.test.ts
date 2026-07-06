@@ -103,6 +103,41 @@ describe('GET /api/admin/search', () => {
   })
 })
 
+describe('POST /api/admin/reset', () => {
+  it('exige une session', async () => {
+    expect((await app.inject({ method: 'POST', url: '/api/admin/reset' })).statusCode).toBe(401)
+  })
+
+  it('vide toutes les données mais conserve les comptes et remet le win_streak à zéro', async () => {
+    seedDuplicates(db)
+    db.prepare('INSERT INTO game_players (game_id, user_id, score) VALUES (1, 1, 42)').run()
+    db.prepare("INSERT INTO answers (question_id, user_id, text, status, response_ms) VALUES (1, 1, 'Mars', 'correct', 1200)").run()
+    db.prepare("INSERT INTO player_achievements (user_id, achievement_key, game_id) VALUES (1, 'win_streak_3', 1)").run()
+    db.prepare("INSERT INTO daily_results (date, user_id, correct_count) VALUES ('2026-07-06', 1, 3)").run()
+    db.prepare('UPDATE users SET win_streak = 4 WHERE id = 1').run()
+
+    const res = await app.inject({ method: 'POST', url: '/api/admin/reset', headers: { cookie } })
+    expect(res.statusCode).toBe(204)
+
+    for (const table of [
+      'games',
+      'questions',
+      'game_players',
+      'answers',
+      'player_achievements',
+      'daily_challenges',
+      'daily_questions',
+      'daily_results',
+    ]) {
+      expect(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()).toEqual({ n: 0 })
+    }
+    const user = db.prepare('SELECT pseudo, win_streak AS winStreak FROM users WHERE id = 1').get()
+    expect(user).toEqual({ pseudo: 'alice', winStreak: 0 })
+    // La session survit : l'utilisateur reste connecté après le reset.
+    expect((await app.inject({ method: 'GET', url: '/api/admin/questions', headers: { cookie } })).statusCode).toBe(200)
+  })
+})
+
 describe('GET /api/admin/duplicates', () => {
   it('exige une session', async () => {
     expect((await app.inject({ method: 'GET', url: '/api/admin/duplicates' })).statusCode).toBe(401)

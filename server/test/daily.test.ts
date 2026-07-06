@@ -83,6 +83,26 @@ describe('GET /api/daily/today — génération paresseuse', () => {
     expect(genMock).toHaveBeenCalledTimes(1)
   })
 
+  it('exclut les faits et réponses (avec variantes) des défis passés et des parties classiques', async () => {
+    seedChallenge(db, '2020-01-01')
+    seedQuestion(db, '2020-01-01', 0, 'Plus grande île de France métropolitaine ?', 'La Corse', ['Corse'])
+    const gameId = Number(
+      db.prepare("INSERT INTO games (code, theme, host_user_id, num_questions) VALUES ('ABCD', 'cinéma', 1, 1)").run()
+        .lastInsertRowid
+    )
+    db.prepare(
+      `INSERT INTO questions (game_id, idx, text, answer, accepted, fact_key, answer_normalized)
+       VALUES (?, 0, 'Qui a réalisé Titanic ?', 'James Cameron', ?, 'titanic|realisateur|james_cameron', 'james cameron')`
+    ).run(gameId, JSON.stringify(['Cameron']))
+    genMock.mockResolvedValue([{ text: 'Q ?', answer: 'A', accepted: [], factKey: 'k' }])
+    await app.inject({ method: 'GET', url: '/api/daily/today', headers: { cookie } })
+    expect(genMock).toHaveBeenCalledTimes(1)
+    const exclude = genMock.mock.calls[0][2]!
+    expect(exclude.factKeys).toContain('La Corse_key') // défi passé
+    expect(exclude.factKeys).toContain('titanic|realisateur|james_cameron') // partie classique
+    expect(exclude.answers).toEqual(expect.arrayContaining(['La Corse', 'Corse', 'James Cameron', 'Cameron']))
+  })
+
   it('renvoie 503 et nettoie la ligne si la génération échoue (nouvelle tentative possible)', async () => {
     genMock.mockRejectedValueOnce(new Error('boom'))
     const fail = await app.inject({ method: 'GET', url: '/api/daily/today', headers: { cookie } })

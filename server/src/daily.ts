@@ -7,7 +7,7 @@ import { generateQuestions, type ExcludeHistory } from './generation.js'
 const NUM_QUESTIONS = 10
 const DEFAULT_THEME = 'Culture générale'
 // Fenêtre d'anti-répétition : on interdit au défi du jour de retomber sur des faits/réponses
-// déjà servis par les défis précédents.
+// déjà servis par les défis précédents ou par les parties classiques récentes.
 const EXCLUDE_LIMIT = 200
 // Garde-fou par question sur le temps envoyé par le client (30 s = durée d'une question de partie).
 const MAX_QUESTION_MS = 30_000
@@ -26,15 +26,22 @@ function todayString(db: DB): string {
 }
 
 function recentExclude(db: DB, date: string): ExcludeHistory {
-  const rows = db
+  const dailyRows = db
     .prepare(
-      `SELECT fact_key AS factKey, answer FROM daily_questions
+      `SELECT fact_key AS factKey, answer, accepted FROM daily_questions
        WHERE date != ? ORDER BY date DESC LIMIT ?`
     )
-    .all(date, EXCLUDE_LIMIT) as { factKey: string; answer: string }[]
+    .all(date, EXCLUDE_LIMIT) as { factKey: string; answer: string; accepted: string }[]
+  // Décloisonnement : les questions des parties classiques comptent aussi comme déjà posées,
+  // sinon le défi du jour peut resservir un fait sorti la veille en multijoueur.
+  const gameRows = db
+    .prepare(`SELECT fact_key AS factKey, answer, accepted FROM questions ORDER BY id DESC LIMIT ?`)
+    .all(EXCLUDE_LIMIT) as { factKey: string; answer: string; accepted: string }[]
+  const rows = [...dailyRows, ...gameRows]
   return {
-    factKeys: rows.map((r) => r.factKey).filter(Boolean),
-    answers: rows.map((r) => r.answer),
+    factKeys: [...new Set(rows.map((r) => r.factKey).filter(Boolean))],
+    // Réponse canonique + variantes acceptées : « Corse » compte comme doublon de « La Corse ».
+    answers: [...new Set(rows.flatMap((r) => [r.answer, ...(JSON.parse(r.accepted) as string[])]))],
   }
 }
 

@@ -123,8 +123,11 @@ const SURVIVAL_BATCH_SIZE = 5
 // public » s'épuise et la génération échoue.
 const FACT_EXCLUDE_WINDOW = 800
 const ANSWER_THEME_WINDOW = 100
-const ANSWER_SCAN_WINDOW = 300
-const ANSWERS_PER_DOMAIN = 15
+const ANSWER_SCAN_WINDOW = 800
+const ANSWERS_PER_DOMAIN = 40
+// Réponses des défis quotidiens récents (10 questions/jour) exclues de toute partie : le défi
+// est de la culture générale, ses réponses chevauchent donc tous les thèmes.
+const DAILY_ANSWER_WINDOW = 100
 const OVERUSED_DOMAIN_SAMPLE = 30
 const OVERUSED_DOMAIN_THRESHOLD = 6
 
@@ -366,36 +369,52 @@ export class GameManager extends EventEmitter {
     const factRows = this.db
       .prepare(`SELECT fact_key AS factKey FROM questions WHERE fact_key != '' ORDER BY id DESC LIMIT ?`)
       .all(FACT_EXCLUDE_WINDOW) as { factKey: string }[]
-    const factKeys = [...new Set(factRows.map((r) => r.factKey))]
+    // Décloisonnement : les faits et réponses des défis quotidiens comptent aussi comme déjà
+    // posés, sinon une partie peut resservir une question du défi du jour.
+    const dailyFactRows = this.db
+      .prepare(`SELECT fact_key AS factKey FROM daily_questions WHERE fact_key != '' ORDER BY id DESC LIMIT ?`)
+      .all(FACT_EXCLUDE_WINDOW) as { factKey: string }[]
+    const factKeys = [...new Set([...factRows, ...dailyFactRows].map((r) => r.factKey))]
+    const dailyAnswers = (
+      this.db
+        .prepare(`SELECT answer, accepted FROM daily_questions ORDER BY id DESC LIMIT ?`)
+        .all(DAILY_ANSWER_WINDOW) as { answer: string; accepted: string }[]
+    ).flatMap((r) => [r.answer, ...(JSON.parse(r.accepted) as string[])].map(normalizeText))
     if (!game.randomTheme) {
       const rows = this.db
         .prepare(
-          `SELECT q.answer_normalized AS answer
+          `SELECT q.answer_normalized AS answer, q.accepted AS accepted
            FROM questions q JOIN games g ON g.id = q.game_id
            WHERE g.theme_normalized = ? AND q.answer_normalized != ''
            ORDER BY q.id DESC LIMIT ?`
         )
-        .all(game.themeNormalized, ANSWER_THEME_WINDOW) as { answer: string }[]
-      return { factKeys, answers: [...new Set(rows.map((r) => r.answer))] }
+        .all(game.themeNormalized, ANSWER_THEME_WINDOW) as { answer: string; accepted: string }[]
+      // Réponse canonique + variantes acceptées : « Corse » compte comme doublon de « La Corse ».
+      const themeAnswers = rows.flatMap((r) => [r.answer, ...(JSON.parse(r.accepted) as string[]).map(normalizeText)])
+      return { factKeys, answers: [...new Set([...themeAnswers, ...dailyAnswers])] }
     }
     // Culture générale : fenêtre de réponses par domaine (un domaine très joué ne doit pas
     // monopoliser le budget d'exclusion), plus détection des domaines surreprésentés pour
     // demander au modèle d'équilibrer.
     const rows = this.db
       .prepare(
-        `SELECT answer_normalized AS answer, domain FROM questions
+        `SELECT answer_normalized AS answer, accepted, domain FROM questions
          WHERE answer_normalized != '' ORDER BY id DESC LIMIT ?`
       )
-      .all(ANSWER_SCAN_WINDOW) as { answer: string; domain: string }[]
-    const perDomain = new Map<string, string[]>()
+      .all(ANSWER_SCAN_WINDOW) as { answer: string; accepted: string; domain: string }[]
+    // La fenêtre par domaine compte des questions (réponse canonique + variantes acceptées).
+    // La liste produite reste triée de la plus récente à la plus ancienne tous domaines
+    // confondus : son début sert de zone « récente » intouchable au fallback de generateRound
+    // et de tête de liste pour le prompt (capé à MAX_PROMPT_EXCLUDE).
+    const perDomainCount = new Map<string, number>()
+    const recentAnswers: string[] = []
     for (const r of rows) {
-      const list = perDomain.get(r.domain) ?? []
-      if (list.length < ANSWERS_PER_DOMAIN) {
-        list.push(r.answer)
-        perDomain.set(r.domain, list)
-      }
+      const count = perDomainCount.get(r.domain) ?? 0
+      if (count >= ANSWERS_PER_DOMAIN) continue
+      perDomainCount.set(r.domain, count + 1)
+      recentAnswers.push(r.answer, ...(JSON.parse(r.accepted) as string[]).map(normalizeText))
     }
-    const answers = [...new Set([...perDomain.values()].flat())]
+    const answers = [...new Set([...recentAnswers, ...dailyAnswers])]
     const domainCounts = new Map<string, number>()
     for (const r of rows.filter((x) => x.domain).slice(0, OVERUSED_DOMAIN_SAMPLE)) {
       domainCounts.set(r.domain, (domainCounts.get(r.domain) ?? 0) + 1)

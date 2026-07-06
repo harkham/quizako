@@ -101,7 +101,7 @@ describe('anti-répétition — historique par thème', () => {
       calls.push({ theme, n, exclude })
       if (calls.length === 1) {
         return [
-          { text: 'Qui a réalisé Titanic ?', answer: 'James Cameron', accepted: [], factKey: 'titanic|realisateur|james_cameron' },
+          { text: 'Qui a réalisé Titanic ?', answer: 'James Cameron', accepted: ['Cameron'], factKey: 'titanic|realisateur|james_cameron' },
         ]
       }
       return [{ text: 'Q ?', answer: 'R', accepted: [], factKey: 'q|r' }]
@@ -111,7 +111,7 @@ describe('anti-répétition — historique par thème', () => {
     await playThemeGame(m, 'Cinema') // même thème normalisé (accents/casse différents)
     expect(calls).toHaveLength(2)
     expect(calls[1].exclude.factKeys).toEqual(['titanic|realisateur|james_cameron'])
-    expect(calls[1].exclude.answers).toEqual(['james cameron'])
+    expect(calls[1].exclude.answers).toEqual(['james cameron', 'cameron']) // variantes acceptées incluses
   })
   it('exclut un fait déjà posé même sur un autre thème, mais pas sa réponse', async () => {
     const calls: { exclude: { factKeys: string[]; answers: string[] } }[] = []
@@ -137,6 +137,23 @@ describe('anti-répétition — historique par thème', () => {
     await playThemeGame(m, '') // culture générale
     expect(calls[1].exclude.factKeys).toEqual(['titanic|realisateur|james_cameron'])
     expect(calls[1].exclude.answers).toEqual(['james cameron'])
+  })
+  it('exclut aussi les faits et réponses (avec variantes) des défis quotidiens', async () => {
+    db.prepare("INSERT INTO daily_challenges (date, theme, status) VALUES ('2020-01-01', 'Culture générale', 'ready')").run()
+    db.prepare(
+      `INSERT INTO daily_questions (date, idx, text, answer, accepted, fact_key)
+       VALUES ('2020-01-01', 0, 'Plus grande île de France métropolitaine ?', 'La Corse', ?, 'france|plus_grande_ile|corse')`
+    ).run(JSON.stringify(['Corse']))
+    const calls: { exclude: { factKeys: string[]; answers: string[] } }[] = []
+    const gen = vi.fn(async (_theme: string | null, _n: number, exclude: { factKeys: string[]; answers: string[] }) => {
+      calls.push({ exclude })
+      return [{ text: 'Q ?', answer: 'R', accepted: [], factKey: 'q|r' }]
+    })
+    const m = new GameManager(db, { generate: gen, now: () => clock.t })
+    await playThemeGame(m, 'géographie')
+    expect(calls[0].exclude.factKeys).toContain('france|plus_grande_ile|corse')
+    expect(calls[0].exclude.answers).toContain('la corse')
+    expect(calls[0].exclude.answers).toContain('corse')
   })
 })
 

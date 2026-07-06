@@ -3,6 +3,7 @@ import { api } from '../api'
 import PageTransition from '../components/PageTransition'
 import GlassCard from '../components/GlassCard'
 import NeonInput from '../components/NeonInput'
+import NeonButton from '../components/NeonButton'
 
 type AdminQuestion = {
   id: number
@@ -151,8 +152,9 @@ export default function Admin() {
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<QuestionEntry[]>([])
   const [truncated, setTruncated] = useState(false)
+  const [resetting, setResetting] = useState(false)
 
-  useEffect(() => {
+  function load() {
     api<{ games: AdminGame[]; daily: AdminDaily[] }>('/api/admin/questions')
       .then((r) => {
         setGames(r.games)
@@ -162,7 +164,27 @@ export default function Admin() {
     api<Duplicates>('/api/admin/duplicates')
       .then(setDuplicates)
       .catch((err) => setError(err instanceof Error ? err.message : 'Erreur.'))
-  }, [])
+  }
+
+  useEffect(load, [])
+
+  async function resetDatabase() {
+    if (
+      !window.confirm(
+        'Supprimer toutes les données (parties, questions, défis, scores, succès) ? Les comptes joueurs sont conservés. Cette action est irréversible.'
+      )
+    )
+      return
+    setResetting(true)
+    try {
+      await api('/api/admin/reset', { method: 'POST' })
+      load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur.')
+    } finally {
+      setResetting(false)
+    }
+  }
 
   const searching = query.trim().length >= 2
   useEffect(() => {
@@ -290,6 +312,20 @@ export default function Admin() {
               ))}
             </GlassCard>
           )}
+
+          <h2 className="mt-8 mb-3 font-display text-lg font-bold tracking-wider uppercase text-rose-400">
+            ⚠️ Zone dangereuse
+          </h2>
+          <GlassCard className="flex flex-wrap items-center justify-between gap-4">
+            <p className="text-sm text-slate-400">
+              Supprime toutes les parties, questions, défis quotidiens, scores et succès.
+              <br />
+              Les comptes joueurs sont conservés.
+            </p>
+            <NeonButton variant="danger" onClick={resetDatabase} disabled={resetting}>
+              {resetting ? 'Réinitialisation…' : 'Réinitialiser la base'}
+            </NeonButton>
+          </GlassCard>
         </>
       )}
     </PageTransition>

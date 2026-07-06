@@ -118,6 +118,31 @@ export function registerAdminRoutes(app: FastifyInstance, db: DB) {
     return reply.send({ results: matches.slice(0, SEARCH_LIMIT), truncated: matches.length > SEARCH_LIMIT })
   })
 
+  // Remise à zéro complète de la base : tout est supprimé sauf les comptes joueurs (users,
+  // sessions). Le win_streak, dérivé des parties, est remis à zéro. Les parties en cours en
+  // mémoire ne sont pas touchées : à utiliser hors partie.
+  app.post('/api/admin/reset', async (req, reply) => {
+    const user = userFromRequest(db, req)
+    if (!user) return reply.code(401).send({ error: 'Non connecté.' })
+    db.transaction(() => {
+      // Ordre imposé par les clés étrangères : les tables filles d'abord.
+      for (const table of [
+        'answers',
+        'questions',
+        'game_players',
+        'player_achievements',
+        'games',
+        'daily_results',
+        'daily_questions',
+        'daily_challenges',
+      ]) {
+        db.prepare(`DELETE FROM ${table}`).run()
+      }
+      db.prepare('UPDATE users SET win_streak = 0').run()
+    })()
+    return reply.code(204).send()
+  })
+
   // Doublons vis-à-vis du contrat anti-répétition : même factKey (interdit globalement) ou même
   // réponse au sein d'un même thème. Les fenêtres d'exclusion étant bornées (800 factKeys, 100
   // réponses/thème), un doublon très espacé dans le temps peut être « normal » : les dates

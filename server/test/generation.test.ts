@@ -129,6 +129,15 @@ describe('filterUnseenQuestions', () => {
     const kept = filterUnseenQuestions(questions, { factKeys: [], answers: ['VICTOR HUGO'] })
     expect(kept).toEqual([questions[0]])
   })
+  it('écarte un candidat dont une variante acceptée correspond à une réponse déjà utilisée', () => {
+    const kept = filterUnseenQuestions(questions, { factKeys: [], answers: ['hugo'] })
+    expect(kept).toEqual([questions[0]])
+  })
+  it('écarte un candidat dont la réponse correspond à une variante acceptée d’un candidat gardé', () => {
+    const dup = { text: 'Nom de famille de l’auteur des Misérables ?', answer: 'Hugo', accepted: [], factKey: 'miserables|nom_auteur|hugo' }
+    const kept = filterUnseenQuestions([...questions, dup], { factKeys: [], answers: [] })
+    expect(kept).toEqual(questions)
+  })
 })
 
 describe('splitIntoChunks', () => {

@@ -28,7 +28,15 @@ const OVERSAMPLE_FACTOR = 1.5
 // 2 candidats, trop peu face à l'historique d'exclusion — on génère toujours un minimum.
 const MIN_CANDIDATES = 6
 const MIN_RETRY_CANDIDATES = 4
-const MAX_PROMPT_EXCLUDE = 80
+// Nombre max d'exclusions montrées au modèle dans le prompt (les listes complètes restent
+// appliquées par le filtre post-génération) : les listes étant triées de la plus récente à la
+// plus ancienne, le modèle voit les interdictions les plus utiles.
+const MAX_PROMPT_EXCLUDE = 150
+// Dernier recours de generateRound : l'exclusion par réponse est relâchée pour l'historique
+// lointain, mais les réponses les plus récentes (début des listes, ordonnées de la plus récente
+// à la plus ancienne) restent interdites — un doublon d'une partie ou d'un défi tout juste
+// joués serait flagrant.
+const FALLBACK_RECENT_ANSWERS = 40
 // Nombre max de questions demandées en un seul appel CLI : au-delà, un gros lot (ex. 30
 // questions) prend trop de temps à produire par le modèle et risque le timeout/la troncature.
 const CHUNK_SIZE = 10
@@ -153,11 +161,13 @@ export function filterUnseenQuestions(candidates: GeneratedQuestion[], exclude: 
   const kept: GeneratedQuestion[] = []
   for (const q of candidates) {
     const factKey = normalizeText(q.factKey ?? '')
-    const answer = normalizeText(q.answer)
-    if (excludeFactKeys.has(factKey) || excludeAnswers.has(answer)) continue
-    if (seenFactKeys.has(factKey) || seenAnswers.has(answer)) continue
+    // La réponse canonique ET ses variantes acceptées comptent dans la comparaison :
+    // « Corse » est un doublon de « La Corse » (accepted: ["Corse"]).
+    const variants = [q.answer, ...q.accepted].map(normalizeText).filter(Boolean)
+    if (excludeFactKeys.has(factKey) || variants.some((v) => excludeAnswers.has(v))) continue
+    if (seenFactKeys.has(factKey) || variants.some((v) => seenAnswers.has(v))) continue
     seenFactKeys.add(factKey)
-    seenAnswers.add(answer)
+    for (const v of variants) seenAnswers.add(v)
     kept.push(q)
   }
   return kept
@@ -246,7 +256,7 @@ async function generateRound(theme: string | null, n: number, exclude: ExcludeHi
     const missing = Math.max(n - kept.length, MIN_RETRY_CANDIDATES)
     const retryExclude = {
       factKeys: [...exclude.factKeys, ...kept.map((q) => q.factKey ?? '')],
-      answers: [...exclude.answers, ...kept.map((q) => q.answer)],
+      answers: [...exclude.answers, ...kept.flatMap((q) => [q.answer, ...q.accepted])],
       overusedDomains: exclude.overusedDomains,
     }
     const cappedRetryExclude = {
@@ -259,9 +269,13 @@ async function generateRound(theme: string | null, n: number, exclude: ExcludeHi
     kept = [...kept, ...filterUnseenQuestions(retryCandidates, retryExclude)]
   }
   if (kept.length < n) {
-    // Dernier recours avant l'échec : on relâche l'exclusion par réponse (une même réponse peut
-    // légitimement servir des faits différents) mais jamais celle par factKey (vraie répétition).
-    kept = filterUnseenQuestions(allCandidates, { factKeys: exclude.factKeys, answers: [] })
+    // Dernier recours avant l'échec : on relâche l'exclusion par réponse pour l'historique
+    // lointain (une même réponse peut légitimement servir des faits différents), mais on garde
+    // les réponses les plus récentes et jamais celle par factKey (vraie répétition).
+    kept = filterUnseenQuestions(allCandidates, {
+      factKeys: exclude.factKeys,
+      answers: exclude.answers.slice(0, FALLBACK_RECENT_ANSWERS),
+    })
   }
   if (kept.length < n) {
     throw new Error(
