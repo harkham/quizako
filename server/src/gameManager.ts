@@ -114,7 +114,7 @@ type LiveGame = {
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const SURVIVAL_MIN_LIVES = 1
-const SURVIVAL_MAX_LIVES = 5
+const SURVIVAL_MAX_LIVES = 99
 const SURVIVAL_BATCH_SIZE = 5
 // Fenêtres anti-répétition : un fait (factKey) déjà posé est une répétition quel que soit le
 // thème, donc exclu globalement mais sur une fenêtre bornée — jamais à vie. Une réponse déjà
@@ -306,7 +306,7 @@ export class GameManager extends EventEmitter {
     let survivalLives = 0
     if (mode === 'survival') {
       if (!Number.isFinite(lives) || lives! < SURVIVAL_MIN_LIVES || lives! > SURVIVAL_MAX_LIVES) {
-        throw new Error('Nombre de vies entre 1 et 5.')
+        throw new Error(`Nombre de vies entre ${SURVIVAL_MIN_LIVES} et ${SURVIVAL_MAX_LIVES}.`)
       }
       survivalLives = Math.floor(lives!)
     } else {
@@ -609,7 +609,6 @@ export class GameManager extends EventEmitter {
     const used = uses[jokerId] ?? 0
     if (used >= maxUses) throw new Error('Plus d’utilisations disponibles pour ce joker.')
     if (jokerId === 'extra_time') {
-      if (game.mode !== 'normal') throw new Error('Ce bonus n’est disponible qu’en mode normal.')
       uses[jokerId] = used + 1
       game.jokerUses.set(userId, uses)
       game.extraTimeMs += EXTRA_TIME_MS

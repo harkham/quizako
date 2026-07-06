@@ -158,9 +158,9 @@ describe('anti-répétition — historique par thème', () => {
 })
 
 describe('mode survie — création', () => {
-  it('rejette un nombre de vies hors bornes (1-5)', () => {
+  it('rejette un nombre de vies hors bornes (1-99)', () => {
     expect(() => manager.createGame(alice, 'x', 0, 'survival', 0)).toThrow(/vies/)
-    expect(() => manager.createGame(alice, 'x', 0, 'survival', 6)).toThrow(/vies/)
+    expect(() => manager.createGame(alice, 'x', 0, 'survival', 100)).toThrow(/vies/)
     expect(() => manager.createGame(alice, 'x', 0, 'survival')).toThrow(/vies/)
   })
   it('accepte un nombre de vies valide, persiste mode et lives', async () => {
@@ -1026,17 +1026,22 @@ describe('jokers', () => {
       expect(() => m.useJoker(alice.id, code, 'extra_time')).toThrow(/utilisations/)
     })
 
-    it('refuse le bonus +30 secondes en mode survie', async () => {
+    it('autorise le bonus +30 secondes en mode survie', async () => {
       const m = new GameManager(db, {
         generate: async (_theme, n) => Array.from({ length: n }, (_, i) => ({ text: `Q${i} ?`, answer: `R${i}`, accepted: [] })),
         now: () => clock.t,
       })
+      const evts: ManagerEvent[] = []
+      m.on('event', (e: ManagerEvent) => evts.push(e))
       const { code } = m.createGame(alice, 'x', 0, 'survival', 3)
       await tick()
       m.joinGame(bob, code)
       m.startGame(alice.id, code)
       await tick()
-      expect(() => m.useJoker(alice.id, code, 'extra_time')).toThrow(/mode normal/)
+      clock.t += 10_000
+      m.useJoker(alice.id, code, 'extra_time')
+      const extended = [...evts].reverse().find((e) => e.event === 'question:time_extended')!
+      expect(extended.payload).toEqual({ remainingMs: 45_000, totalMs: 55_000 })
     })
   })
 

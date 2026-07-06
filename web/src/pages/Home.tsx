@@ -51,8 +51,8 @@ export default function Home() {
   const [numQuestions, setNumQuestions] = useState(10)
   const [lives, setLives] = useState(3)
   const [bonusesEnabled, setBonusesEnabled] = useState(true)
-  const [firstLetterUses, setFirstLetterUses] = useState(3)
-  const [extraTimeUses, setExtraTimeUses] = useState(2)
+  const [firstLetterUses, setFirstLetterUses] = useState(1)
+  const [extraTimeUses, setExtraTimeUses] = useState(1)
   const [loneWolfUses, setLoneWolfUses] = useState(1)
   const [joinCode, setJoinCode] = useState('')
   const [error, setError] = useState('')
@@ -66,7 +66,8 @@ export default function Home() {
       const jokers = bonusesEnabled
         ? {
             first_letter: firstLetterUses,
-            ...(mode === 'normal' ? { extra_time: extraTimeUses, lone_wolf: loneWolfUses } : {}),
+            extra_time: extraTimeUses,
+            ...(mode === 'normal' ? { lone_wolf: loneWolfUses } : {}),
           }
         : {}
       const res = await emitAck<{ ok: boolean; code: string }>(
@@ -167,25 +168,17 @@ export default function Home() {
                 />
               </label>
             ) : (
-              <div className="flex flex-col gap-2">
-                <p className="text-sm text-slate-300">Vies par joueur :</p>
-                <div className="flex gap-2">
-                  {[1, 2, 3, 4, 5].map((n) => (
-                    <button
-                      key={n}
-                      type="button"
-                      onClick={() => setLives(n)}
-                      className={`flex-1 rounded-lg border py-1.5 text-sm font-medium transition-colors ${
-                        lives === n
-                          ? 'border-neon-cyan/50 bg-neon-cyan/10 text-neon-cyan'
-                          : 'border-white/10 text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {n} ❤️
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <label className="flex items-center gap-3 text-sm text-slate-300">
+                <span className="whitespace-nowrap">Vies par joueur :</span>
+                <NeonInput
+                  type="number"
+                  min={1}
+                  max={99}
+                  className="w-24"
+                  value={lives}
+                  onChange={(e) => setLives(Number(e.target.value))}
+                />
+              </label>
             )}
             <div className="flex gap-2 rounded-lg border border-white/10 bg-white/5 p-1 text-sm font-medium">
               <button
@@ -220,7 +213,7 @@ export default function Home() {
                 />
               </label>
             )}
-            {bonusesEnabled && mode === 'normal' && (
+            {bonusesEnabled && (
               <label className="flex items-center gap-3 text-sm text-slate-300">
                 Bonus +30 secondes :
                 <NeonInput
