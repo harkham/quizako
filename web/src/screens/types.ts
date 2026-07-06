@@ -6,6 +6,7 @@ export type Player = {
   connected: boolean
   winStreak: number
   totalScore: number
+  streak: number
 }
 
 export type JokerId = 'first_letter' | 'extra_time' | 'lone_wolf'
@@ -51,8 +52,10 @@ export type QuestionResult = {
     points: number
     forfeited: boolean
     responseMs: number | null
+    bonus: number
+    streak: number
   }[]
-  ranking: { userId: number; pseudo: string; avatar: string; score: number; rank: number; winStreak: number }[]
+  ranking: { userId: number; pseudo: string; avatar: string; score: number; rank: number; winStreak: number; streak: number }[]
   fastest?: { userId: number; pseudo: string; avatar: string; responseMs: number }
   isLast: boolean
   provisionalRanking: boolean
@@ -68,6 +71,7 @@ export type Ranking = {
   score: number
   rank: number
   winStreak: number
+  streak: number
   xpBefore: number
   xpAfter: number
 }[]

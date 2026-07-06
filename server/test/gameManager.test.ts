@@ -1532,3 +1532,46 @@ describe('awards de fin de partie', () => {
     expect(payload.awards.map((a) => a.pseudo)).toEqual(['bob', 'alice'])
   })
 })
+
+describe('combo — bonus de série', () => {
+  const genFixed = async (_theme: string | null, n: number) =>
+    Array.from({ length: n }, (_, i) => ({ text: `Q${i} ?`, answer: `R${i}`, accepted: [] }))
+
+  type ResultEntry = { userId: number; correct: boolean | null; points: number; bonus: number; streak: number }
+  const aliceResult = (evts: ManagerEvent[]): ResultEntry => {
+    const r = [...evts].reverse().find((e) => e.event === 'question:result')!.payload as { results: ResultEntry[] }
+    return r.results.find((x) => x.userId === alice.id)!
+  }
+
+  it('ajoute le bonus de combo aux bonnes réponses enchaînées et casse la série à l’erreur', async () => {
+    const evts: ManagerEvent[] = []
+    const m = new GameManager(db, { generate: genFixed, now: () => clock.t })
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    const { code } = m.createGame(alice, 'x', 3)
+    await tick()
+    m.joinGame(bob, code)
+    m.startGame(alice.id, code)
+
+    // Q0 : alice répond juste et la première (chrono avancé pour bob) -> série 1, +0, 150 pts.
+    m.submitAnswer(alice.id, code, 'R0')
+    clock.t += 1000
+    m.submitAnswer(bob.id, code, 'R0')
+    let a = aliceResult(evts)
+    expect([a.streak, a.bonus, a.points]).toEqual([1, 0, 150])
+    m.next(alice.id, code)
+
+    // Q1 : alice enchaîne -> série 2, +25, 150+25 = 175 pts.
+    m.submitAnswer(alice.id, code, 'R1')
+    clock.t += 1000
+    m.submitAnswer(bob.id, code, 'R1')
+    a = aliceResult(evts)
+    expect([a.streak, a.bonus, a.points]).toEqual([2, 25, 175])
+    m.next(alice.id, code)
+
+    // Q2 : alice ne trouve pas (réponse vide -> rejetée) -> série remise à 0, aucun point.
+    m.submitAnswer(alice.id, code, '')
+    m.submitAnswer(bob.id, code, 'R2')
+    a = aliceResult(evts)
+    expect([a.streak, a.bonus, a.points]).toEqual([0, 0, 0])
+  })
+})

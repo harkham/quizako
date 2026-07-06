@@ -47,3 +47,12 @@ export const fanfare = (): void => {
   beep(784, 180, 320)
   beep(1047, 450, 480)
 }
+
+// Montée de combo : une gamme ascendante dont le nombre de notes et la hauteur grimpent avec la
+// longueur de la série — plus le combo est long, plus le son est haut et triomphant (dopamine).
+export const combo = (streak: number): void => {
+  const steps = Math.min(Math.max(Math.floor(streak), 2), 5)
+  for (let i = 0; i < steps; i++) {
+    beep(523 * Math.pow(2, (i + steps - 2) / 4), 130, i * 65, 'triangle', 0.06)
+  }
+}

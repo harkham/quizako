@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import { randomInt } from 'node:crypto'
 import type { DB } from './db.js'
 import { isMatch } from './matching.js'
-import { BASE_POINTS, computePoints, FORFEIT_PENALTY, loneWolfBonus } from './scoring.js'
+import { BASE_POINTS, computePoints, FORFEIT_PENALTY, loneWolfBonus, streakBonus } from './scoring.js'
 import { checkNewlyUnlocked, type AchievementProgress } from './achievements.js'
 import { JOKERS, activateJoker, EXTRA_TIME_MS, type JokerId } from './jokers.js'
 import type { Award, AwardsPlayerData, ExcludeHistory, GeneratedQuestion } from './generation.js'
@@ -19,6 +19,10 @@ export type PlayerView = {
   connected: boolean
   winStreak: number
   totalScore: number
+  // Série de bonnes réponses consécutives dans CETTE partie (combo). Pilote le multiplicateur de
+  // points (cf. streakMultiplier) ; remis à 0 à la moindre erreur ou non-réponse. À distinguer de
+  // winStreak, qui compte les victoires de partie sur la carrière.
+  streak: number
 }
 export type VoteView = {
   authorUserId: number
@@ -221,6 +225,7 @@ export class GameManager extends EventEmitter {
         connected: true,
         winStreak: streakRow?.winStreak ?? 0,
         totalScore: this.totalScoreOf(user.id),
+        streak: 0,
       })
       const totalCorrect = (
         this.db
@@ -674,6 +679,8 @@ export class GameManager extends EventEmitter {
       points: number
       forfeited: boolean
       responseMs: number | null
+      bonus: number
+      streak: number
     }[] = []
     let fastest: { userId: number; pseudo: string; avatar: string; responseMs: number } | undefined
     const toVote: { userId: number; pseudo: string; avatar: string; text: string; responseMs: number }[] = []
@@ -688,11 +695,20 @@ export class GameManager extends EventEmitter {
         // d'ouvrir un vote qui ne se résoudra qu'au bout de this.voteMs.
         if (a.status === 'pending' && game.players.size === 1) a.status = 'rejected'
         const correct = a.status === 'pending' ? null : a.status === 'auto_validated'
-        a.points = correct
-          ? computePoints(correctOrder.indexOf(userId) + 1, correctOrder.length)
-          : game.forfeited.has(userId)
-            ? FORFEIT_PENALTY
-            : 0
+        // Combo : une bonne réponse prolonge la série et ajoute un bonus de combo ; une mauvaise la
+        // brise (remise à 0). Une réponse ambiguë (correct === null) laisse la série intacte : elle
+        // sera prolongée ou brisée à la résolution du vote (resolveVote).
+        let bonus = 0
+        if (correct === true) {
+          p.streak += 1
+          bonus = streakBonus(p.streak)
+          a.points = computePoints(correctOrder.indexOf(userId) + 1, correctOrder.length) + bonus
+        } else if (correct === false) {
+          p.streak = 0
+          a.points = game.forfeited.has(userId) ? FORFEIT_PENALTY : 0
+        } else {
+          a.points = 0
+        }
         if (correct !== null) {
           const jokerId = game.pendingJokers.get(userId)
           if (jokerId) {
@@ -711,6 +727,8 @@ export class GameManager extends EventEmitter {
           points: a.points,
           forfeited: game.forfeited.has(userId),
           responseMs: a.responseMs,
+          bonus,
+          streak: p.streak,
         })
         if (a.status === 'pending')
           toVote.push({ userId, pseudo: p.pseudo, avatar: p.avatar, text: a.text, responseMs: a.responseMs })
@@ -724,6 +742,8 @@ export class GameManager extends EventEmitter {
           fastest = { userId, pseudo: p.pseudo, avatar: p.avatar, responseMs: a.responseMs }
         }
       } else {
+        // Aucune réponse envoyée avant la fin du chrono : la série de combo est brisée.
+        p.streak = 0
         let points = 0
         const jokerId = game.pendingJokers.get(userId)
         if (jokerId) {
@@ -743,6 +763,8 @@ export class GameManager extends EventEmitter {
           points,
           forfeited: game.forfeited.has(userId),
           responseMs: null,
+          bonus: 0,
+          streak: 0,
         })
         this.applyAchievementResult(game, userId, false)
         // Pas de réponse avant la fin du chrono = un cœur en moins (les joueurs déjà
@@ -873,7 +895,20 @@ export class GameManager extends EventEmitter {
     const yes = [...current.ballots.values()].filter(Boolean).length
     const no = current.ballots.size - yes
     const accepted = yes > no
-    let points = accepted ? BASE_POINTS : 0
+    const player = game.players.get(authorUserId)
+    // Combo : une réponse ambiguë finalement acceptée prolonge la série (et ajoute son bonus) ;
+    // refusée, elle la brise. Réglé ici car l'issue n'était pas connue à la finalisation.
+    let bonus = 0
+    let points = 0
+    if (accepted) {
+      if (player) {
+        player.streak += 1
+        bonus = streakBonus(player.streak)
+      }
+      points = BASE_POINTS + bonus
+    } else if (player) {
+      player.streak = 0
+    }
     const jokerId = game.pendingJokers.get(authorUserId)
     if (jokerId) {
       game.pendingJokers.delete(authorUserId)
@@ -882,7 +917,6 @@ export class GameManager extends EventEmitter {
     this.db
       .prepare('UPDATE answers SET status = ?, points = ? WHERE question_id = ? AND user_id = ?')
       .run(accepted ? 'vote_validated' : 'rejected', points, current.questionId, authorUserId)
-    const player = game.players.get(authorUserId)
     if (player) player.score += points
     this.applyAchievementResult(game, authorUserId, accepted, current.responseMs)
     // Réponse ambiguë finalement refusée : le cœur épargné à la finalisation saute maintenant.
@@ -897,6 +931,8 @@ export class GameManager extends EventEmitter {
       yes,
       no,
       points,
+      bonus,
+      streak: player?.streak ?? 0,
       ranking: this.ranking(game),
       ...(game.mode === 'survival' && {
         playerLives: this.playerLivesView(game),
@@ -1072,6 +1108,7 @@ export class GameManager extends EventEmitter {
         rank: players.filter((x) => x.score > p.score).length + 1,
         winStreak: p.winStreak,
         totalScore: p.totalScore,
+        streak: p.streak,
       }))
   }
 
@@ -1095,6 +1132,7 @@ export class GameManager extends EventEmitter {
         rank: players.filter((x) => better(x.userId, p.userId)).length + 1,
         winStreak: p.winStreak,
         totalScore: p.totalScore,
+        streak: p.streak,
       }))
       .sort((a, b) => a.rank - b.rank)
   }

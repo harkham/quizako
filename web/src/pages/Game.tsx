@@ -3,7 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { socket, emitAck } from '../socket'
 import { useAuth } from '../auth'
-import { tick, ding, fanfare, isMuted, setMuted } from '../sound'
+import { tick, ding, fanfare, combo, isMuted, setMuted } from '../sound'
 import NeonButton from '../components/NeonButton'
 import ReactionBar from '../components/ReactionBar'
 import ReactionOverlay from '../components/ReactionOverlay'
@@ -88,7 +88,11 @@ export default function Game() {
       setAnsweredIds((ids) => (ids.includes(p.userId) ? ids : [...ids, p.userId]))
     }
     const onResult = (r: QuestionResult) => {
-      if (r.results.find((x) => x.userId === user?.id)?.correct) ding()
+      const mine = r.results.find((x) => x.userId === user?.id)
+      if (mine?.correct) {
+        ding()
+        if (mine.bonus > 0) combo(mine.streak)
+      }
       setResult(r)
       setVotes(r.votes)
       if (r.playerLives) setPlayerLives(r.playerLives)
@@ -100,6 +104,8 @@ export default function Game() {
       authorUserId: number
       accepted: boolean
       points: number
+      bonus: number
+      streak: number
       ranking: Ranking
       playerLives?: Record<number, number>
       survivors?: number[]
@@ -108,6 +114,7 @@ export default function Game() {
       setVotes((vs) => vs.filter((v) => v.authorUserId !== p.authorUserId))
       if (p.playerLives) setPlayerLives(p.playerLives)
       if (p.survivors) setState((s) => (s ? { ...s, survivors: p.survivors } : s))
+      if (p.authorUserId === user?.id && p.accepted && p.bonus > 0) combo(p.streak)
       setResult((r) =>
         r
           ? {
@@ -115,7 +122,9 @@ export default function Game() {
               ranking: p.ranking,
               ...(p.isLast !== undefined && { isLast: p.isLast }),
               results: r.results.map((x) =>
-                x.userId === p.authorUserId ? { ...x, correct: p.accepted, points: p.points } : x
+                x.userId === p.authorUserId
+                  ? { ...x, correct: p.accepted, points: p.points, bonus: p.bonus, streak: p.streak }
+                  : x
               ),
             }
           : r

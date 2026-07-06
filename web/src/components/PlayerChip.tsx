@@ -1,12 +1,14 @@
 import { motion } from 'motion/react'
 import AvatarWithLevel from './AvatarWithLevel'
 import WinStreak from './WinStreak'
+import StreakBadge from './StreakBadge'
 
 type Props = {
   pseudo: string
   avatar: string
   totalScore: number
   winStreak?: number
+  streak?: number
   isHost: boolean
   connected: boolean
   answered?: boolean
@@ -18,6 +20,7 @@ export default function PlayerChip({
   avatar,
   totalScore,
   winStreak = 0,
+  streak = 0,
   isHost,
   connected,
   answered = false,
@@ -38,6 +41,7 @@ export default function PlayerChip({
       <AvatarWithLevel seed={avatar} totalScore={totalScore} size={20} />
       {pseudo}
       <WinStreak streak={winStreak} />
+      {!eliminated && <StreakBadge streak={streak} />}
       {eliminated ? (
         <span aria-label="éliminé" className="text-slate-500">💀</span>
       ) : (

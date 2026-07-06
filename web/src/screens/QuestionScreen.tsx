@@ -177,6 +177,7 @@ export default function QuestionScreen({
                 avatar={p.avatar}
                 totalScore={p.totalScore}
                 winStreak={p.winStreak}
+                streak={p.streak}
                 isHost={p.userId === hostUserId}
                 connected={p.connected}
                 answered={answeredIds.includes(p.userId)}

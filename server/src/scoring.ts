@@ -4,12 +4,26 @@ export const SECOND_BONUS = 30
 export const FORFEIT_PENALTY = -200
 export const LONE_WOLF_SOLO_BONUS = 100
 export const LONE_WOLF_DUO_BONUS = 50
+export const STREAK_BONUS_STEP = 25
+export const MAX_STREAK_BONUS = 100
 
 /** rank = position (1-based) parmi les réponses auto-validées, triées par temps de réponse. */
 export function computePoints(rank: number, correctCount: number): number {
   if (rank === 1) return BASE_POINTS + FIRST_BONUS
   if (rank === 2 && correctCount >= 3) return BASE_POINTS + SECOND_BONUS
   return BASE_POINTS
+}
+
+/**
+ * Bonus de série (« combo ») : récompense les bonnes réponses enchaînées. `streak` est le nombre
+ * de bonnes réponses consécutives d'un joueur dans la partie, celle en cours incluse. Une seule ne
+ * rapporte rien ; chaque réponse supplémentaire enchaînée ajoute 25 pts fixes, plafonné à +100
+ * (dès 5 d'affilée). Ajouté (et non multiplié) aux points d'une bonne réponse, donc indépendant du
+ * bonus de rapidité — un combo pèse peu face au classement.
+ * NB : la même courbe est dupliquée côté client (StreakBadge) pour l'affichage — garder synchro.
+ */
+export function streakBonus(streak: number): number {
+  return Math.min(Math.max(streak - 1, 0), MAX_STREAK_BONUS / STREAK_BONUS_STEP) * STREAK_BONUS_STEP
 }
 
 /**
