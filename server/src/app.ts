@@ -6,6 +6,7 @@ import { registerHistoryRoutes } from './history.js'
 import { registerAchievementsRoutes } from './achievementsRoutes.js'
 import { registerPracticeRoutes } from './practice.js'
 import { registerDailyRoutes } from './daily.js'
+import { registerAdminRoutes } from './admin.js'
 
 export function buildApp(db: DB): FastifyInstance {
   const app = fastify()
@@ -15,5 +16,6 @@ export function buildApp(db: DB): FastifyInstance {
   registerAchievementsRoutes(app, db)
   registerPracticeRoutes(app, db)
   registerDailyRoutes(app, db)
+  registerAdminRoutes(app, db)
   return app
 }

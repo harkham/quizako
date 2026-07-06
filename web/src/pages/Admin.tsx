@@ -1,0 +1,297 @@
+import { useEffect, useState } from 'react'
+import { api } from '../api'
+import PageTransition from '../components/PageTransition'
+import GlassCard from '../components/GlassCard'
+import NeonInput from '../components/NeonInput'
+
+type AdminQuestion = {
+  id: number
+  idx: number
+  text: string
+  answer: string
+  accepted: string
+  answerNormalized?: string
+  domain?: string
+  factKey: string
+}
+type AdminGame = {
+  code: string
+  theme: string
+  status: string
+  mode: string
+  numQuestions: number
+  date: string
+  questions: AdminQuestion[]
+}
+type AdminDaily = { date: string; theme: string; status: string; questions: AdminQuestion[] }
+
+type QuestionEntry = {
+  id: number
+  source: 'game' | 'daily'
+  gameCode: string | null
+  theme: string
+  date: string
+  idx: number
+  text: string
+  answer: string
+  factKey: string
+  domain: string
+}
+type DuplicateGroup = { label: string; count: number; entries: QuestionEntry[] }
+type Duplicates = { factKeys: DuplicateGroup[]; answers: DuplicateGroup[] }
+
+function formatDate(date: string) {
+  // SQLite renvoie "YYYY-MM-DD HH:MM:SS" (UTC) : conversion en ISO avant parsing.
+  // Les défis quotidiens n'ont qu'une date "YYYY-MM-DD", affichée telle quelle.
+  if (!date.includes(' ')) return date
+  return new Date(date.replace(' ', 'T') + 'Z').toLocaleString('fr-FR')
+}
+
+function parseAccepted(accepted: string): string[] {
+  try {
+    const parsed = JSON.parse(accepted)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+function QuestionRow({ q }: { q: AdminQuestion }) {
+  const accepted = parseAccepted(q.accepted)
+  return (
+    <div className="rounded-lg px-3 py-2 text-sm odd:bg-white/[0.03]">
+      <p className="font-medium text-slate-200">
+        <span className="text-slate-500">#{q.idx + 1}</span> {q.text}
+      </p>
+      <p className="mt-1 text-slate-400">
+        Réponse : <span className="font-semibold text-neon-cyan">{q.answer}</span>
+        {q.answerNormalized && <span className="ml-2 text-xs text-slate-500">(normalisée : {q.answerNormalized})</span>}
+      </p>
+      <p className="mt-0.5 text-xs text-slate-500">
+        {accepted.length > 0 && <>Acceptées : {accepted.join(', ')} · </>}
+        {q.domain && <>Domaine : {q.domain} · </>}
+        {q.factKey && <>Fact key : {q.factKey} · </>}
+        id {q.id}
+      </p>
+    </div>
+  )
+}
+
+// Question à plat avec son contexte (résultat de recherche ou membre d'un groupe de doublons).
+function EntryRow({ e }: { e: QuestionEntry }) {
+  return (
+    <div className="rounded-lg px-3 py-2 text-sm odd:bg-white/[0.03]">
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+        {e.source === 'game' ? (
+          <span className="rounded bg-white/5 px-1.5 py-0.5 font-mono">{e.gameCode}</span>
+        ) : (
+          <span className="rounded bg-neon-violet/15 px-1.5 py-0.5 font-medium text-neon-violet">défi du jour</span>
+        )}
+        <span className="font-medium text-slate-400">{e.theme}</span>
+        <span>{formatDate(e.date)}</span>
+        <span>· id {e.id}</span>
+      </p>
+      <p className="mt-1 font-medium text-slate-200">{e.text}</p>
+      <p className="mt-0.5 text-slate-400">
+        Réponse : <span className="font-semibold text-neon-cyan">{e.answer}</span>
+        <span className="ml-2 text-xs text-slate-500">
+          {e.factKey && <>Fact key : {e.factKey}</>}
+          {e.domain && <> · Domaine : {e.domain}</>}
+        </span>
+      </p>
+    </div>
+  )
+}
+
+function DuplicateSection({ title, hint, groups }: { title: string; hint: string; groups: DuplicateGroup[] }) {
+  return (
+    <div className="mb-4">
+      <p className="mb-1 px-1 text-sm font-semibold text-slate-300">
+        {title} <span className="text-slate-500">({groups.length})</span>
+      </p>
+      <p className="mb-2 px-1 text-xs text-slate-500">{hint}</p>
+      {groups.length === 0 ? (
+        <p className="px-1 text-sm text-emerald-400">Aucun doublon détecté. ✅</p>
+      ) : (
+        <div className="flex flex-col gap-1">
+          {groups.map((g) => (
+            <details key={g.label} className="rounded-lg bg-rose-400/[0.06]">
+              <summary className="flex cursor-pointer flex-wrap items-center gap-x-3 rounded-lg px-3 py-2 select-none">
+                <span className="rounded bg-rose-400/20 px-1.5 py-0.5 text-xs font-bold text-rose-300">×{g.count}</span>
+                <span className="font-medium text-slate-200">{g.label}</span>
+              </summary>
+              <div className="flex flex-col gap-1 px-2 pb-2">
+                {g.entries.map((e) => (
+                  <EntryRow key={`${e.source}-${e.id}`} e={e} />
+                ))}
+              </div>
+            </details>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function StatusBadge({ status }: { status: string }) {
+  const color =
+    status === 'finished' || status === 'ready'
+      ? 'text-emerald-400'
+      : status === 'failed'
+        ? 'text-rose-400'
+        : 'text-amber-400'
+  return <span className={`text-xs font-semibold uppercase ${color}`}>{status}</span>
+}
+
+export default function Admin() {
+  const [games, setGames] = useState<AdminGame[] | null>(null)
+  const [daily, setDaily] = useState<AdminDaily[]>([])
+  const [duplicates, setDuplicates] = useState<Duplicates | null>(null)
+  const [error, setError] = useState('')
+  const [query, setQuery] = useState('')
+  const [results, setResults] = useState<QuestionEntry[]>([])
+  const [truncated, setTruncated] = useState(false)
+
+  useEffect(() => {
+    api<{ games: AdminGame[]; daily: AdminDaily[] }>('/api/admin/questions')
+      .then((r) => {
+        setGames(r.games)
+        setDaily(r.daily)
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : 'Erreur.'))
+    api<Duplicates>('/api/admin/duplicates')
+      .then(setDuplicates)
+      .catch((err) => setError(err instanceof Error ? err.message : 'Erreur.'))
+  }, [])
+
+  const searching = query.trim().length >= 2
+  useEffect(() => {
+    if (!searching) {
+      setResults([])
+      setTruncated(false)
+      return
+    }
+    const timer = setTimeout(() => {
+      api<{ results: QuestionEntry[]; truncated: boolean }>(`/api/admin/search?q=${encodeURIComponent(query.trim())}`)
+        .then((r) => {
+          setResults(r.results)
+          setTruncated(r.truncated)
+        })
+        .catch(() => setResults([]))
+    }, 250)
+    return () => clearTimeout(timer)
+  }, [query, searching])
+
+  if (error) return <p className="mt-16 text-center text-rose-400">{error}</p>
+  if (!games) return <p className="mt-16 text-center text-slate-400">Chargement…</p>
+
+  return (
+    <PageTransition>
+      <h1 className="mb-6 text-center font-display text-2xl font-bold tracking-widest uppercase">
+        🛠️ Admin · Questions générées
+      </h1>
+
+      <NeonInput
+        type="search"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder="Rechercher une question, une réponse ou un factKey (insensible aux accents)…"
+        className="mb-6"
+      />
+
+      {searching ? (
+        <>
+          <h2 className="mb-3 font-display text-lg font-bold tracking-wider uppercase">
+            Résultats <span className="text-slate-500">({results.length}{truncated ? '+' : ''})</span>
+          </h2>
+          {results.length === 0 ? (
+            <GlassCard className="py-8 text-center text-slate-400">Aucune question ne correspond.</GlassCard>
+          ) : (
+            <GlassCard className="flex flex-col gap-1">
+              {truncated && (
+                <p className="px-3 py-1 text-xs text-amber-400">Résultats tronqués : affine ta recherche.</p>
+              )}
+              {results.map((e) => (
+                <EntryRow key={`${e.source}-${e.id}`} e={e} />
+              ))}
+            </GlassCard>
+          )}
+        </>
+      ) : (
+        <>
+          <h2 className="mb-3 font-display text-lg font-bold tracking-wider uppercase">🔁 Doublons</h2>
+          <GlassCard className="mb-8">
+            {!duplicates ? (
+              <p className="py-4 text-center text-slate-400">Chargement…</p>
+            ) : (
+              <>
+                <DuplicateSection
+                  title="Même factKey"
+                  hint="Deux questions sur le même fait, toutes sources confondues — interdit par l'anti-répétition (fenêtre : 800 dernières questions ; défis du jour dédupliqués séparément)."
+                  groups={duplicates.factKeys}
+                />
+                <DuplicateSection
+                  title="Même réponse sur le même thème"
+                  hint="Une même réponse peut servir des thèmes différents, mais pas deux fois le même thème (fenêtre : 100 dernières réponses du thème)."
+                  groups={duplicates.answers}
+                />
+              </>
+            )}
+          </GlassCard>
+
+          <h2 className="mb-3 font-display text-lg font-bold tracking-wider uppercase">Parties</h2>
+          {games.length === 0 ? (
+            <GlassCard className="mb-8 py-8 text-center text-slate-400">Aucune partie en base.</GlassCard>
+          ) : (
+            <GlassCard className="mb-8 flex flex-col gap-1">
+              {games.map((g) => (
+                <details key={g.code} className="rounded-lg odd:bg-white/[0.03]">
+                  <summary className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-3 py-2 select-none">
+                    <span className="font-mono text-xs text-slate-500">{g.code}</span>
+                    <span className="font-medium text-slate-200">{g.theme}</span>
+                    <StatusBadge status={g.status} />
+                    <span className="text-xs text-slate-500">
+                      {g.mode} · {g.questions.length}/{g.numQuestions} questions · {formatDate(g.date)}
+                    </span>
+                  </summary>
+                  <div className="flex flex-col gap-1 px-2 pb-2">
+                    {g.questions.length === 0 ? (
+                      <p className="px-3 py-2 text-sm text-slate-500">Aucune question générée.</p>
+                    ) : (
+                      g.questions.map((q) => <QuestionRow key={q.id} q={q} />)
+                    )}
+                  </div>
+                </details>
+              ))}
+            </GlassCard>
+          )}
+
+          <h2 className="mb-3 font-display text-lg font-bold tracking-wider uppercase">Défis quotidiens</h2>
+          {daily.length === 0 ? (
+            <GlassCard className="py-8 text-center text-slate-400">Aucun défi quotidien en base.</GlassCard>
+          ) : (
+            <GlassCard className="flex flex-col gap-1">
+              {daily.map((d) => (
+                <details key={d.date} className="rounded-lg odd:bg-white/[0.03]">
+                  <summary className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-3 py-2 select-none">
+                    <span className="font-mono text-xs text-slate-500">{d.date}</span>
+                    <span className="font-medium text-slate-200">{d.theme}</span>
+                    <StatusBadge status={d.status} />
+                    <span className="text-xs text-slate-500">{d.questions.length} questions</span>
+                  </summary>
+                  <div className="flex flex-col gap-1 px-2 pb-2">
+                    {d.questions.length === 0 ? (
+                      <p className="px-3 py-2 text-sm text-slate-500">Aucune question générée.</p>
+                    ) : (
+                      d.questions.map((q) => <QuestionRow key={q.id} q={q} />)
+                    )}
+                  </div>
+                </details>
+              ))}
+            </GlassCard>
+          )}
+        </>
+      )}
+    </PageTransition>
+  )
+}

@@ -12,6 +12,7 @@ import Leaderboard from './pages/Leaderboard'
 import History from './pages/History'
 import Practice from './pages/Practice'
 import Daily from './pages/Daily'
+import Admin from './pages/Admin'
 
 function Layout({ children }: { children: ReactNode }) {
   return (
@@ -45,6 +46,7 @@ export default function App() {
             <Route path="/history" element={<Private><History /></Private>} />
             <Route path="/practice" element={<Private><Practice /></Private>} />
             <Route path="/daily" element={<Private><Daily /></Private>} />
+            <Route path="/admin" element={<Private><Admin /></Private>} />
           </Routes>
         </div>
       </BrowserRouter>
