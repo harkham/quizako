@@ -110,6 +110,9 @@ type LiveGame = {
   rarityBets: Set<number>
   jokerUses: Map<number, Partial<Record<JokerId, number>>>
   jokerConfig: Partial<Record<JokerId, number>>
+  // Horodatage de la dernière action joueur (création, réponse, vote, next…), rafraîchi par
+  // mustGet. Sert à la purge des parties abandonnées (cf. purgeIdleGames).
+  lastActivityAt: number
 }
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -130,6 +133,12 @@ const ANSWERS_PER_DOMAIN = 40
 const DAILY_ANSWER_WINDOW = 100
 const OVERUSED_DOMAIN_SAMPLE = 30
 const OVERUSED_DOMAIN_THRESHOLD = 6
+// Purge des parties abandonnées : finishGame est le seul autre point de sortie de this.games,
+// donc un lobby jamais lancé, une génération échouée sans retry ou une partie désertée
+// resteraient en mémoire pour toujours. Une heure sans action joueur couvre largement toute
+// partie réellement en cours (25 s par question, votes de 15 s).
+const IDLE_GAME_TTL_MS = 60 * 60_000
+const PURGE_INTERVAL_MS = 10 * 60_000
 
 export type ManagerOptions = {
   generate: (theme: string | null, n: number, exclude: ExcludeHistory) => Promise<GeneratedQuestion[]>
@@ -150,6 +159,27 @@ export class GameManager extends EventEmitter {
     this.questionMs = opts.questionMs ?? 25_000
     this.voteMs = opts.voteMs ?? 15_000
     this.now = opts.now ?? Date.now
+    const purge = setInterval(() => this.purgeIdleGames(), PURGE_INTERVAL_MS)
+    purge.unref?.()
+  }
+
+  // Retire de la mémoire les parties sans action joueur depuis IDLE_GAME_TTL_MS. Le statut
+  // SQLite est laissé tel quel, comme lors d'un redémarrage du serveur (limite documentée
+  // dans le README) : l'historique ne montre que les parties « finished ».
+  purgeIdleGames() {
+    const cutoff = this.now() - IDLE_GAME_TTL_MS
+    for (const game of this.games.values()) {
+      if (game.lastActivityAt > cutoff) continue
+      clearTimeout(game.timer)
+      for (const vote of game.activeVotes.values()) clearTimeout(vote.timer)
+      this.games.delete(game.code)
+    }
+  }
+
+  // Une génération peut se résoudre après la purge de sa partie : elle ne doit alors rien
+  // relancer (un timer de question sur une partie fantôme ferait planter endQuestion).
+  private isLive(game: LiveGame): boolean {
+    return this.games.get(game.code) === game
   }
 
   private send(code: string, event: string, payload: unknown, toUserId?: number) {
@@ -160,6 +190,7 @@ export class GameManager extends EventEmitter {
   private mustGet(code: string): LiveGame {
     const game = this.games.get(code)
     if (!game) throw new Error('Partie introuvable.')
+    game.lastActivityAt = this.now()
     return game
   }
 
@@ -356,6 +387,7 @@ export class GameManager extends EventEmitter {
       rarityBets: new Set(),
       jokerUses: new Map(),
       jokerConfig: config,
+      lastActivityAt: this.now(),
     }
     this.games.set(code, game)
     this.addPlayer(game, user)
@@ -435,10 +467,12 @@ export class GameManager extends EventEmitter {
     this.opts
       .generate(game.randomTheme ? null : game.theme, n, exclude)
       .then((qs) => {
+        if (!this.isLive(game)) return
         this.appendQuestions(game, qs)
         this.beginQuestions(game)
       })
       .catch((err: unknown) => {
+        if (!this.isLive(game)) return
         game.status = 'failed'
         game.error = err instanceof Error ? err.message : String(err)
         this.updateDbStatus(game, 'failed')
@@ -503,8 +537,12 @@ export class GameManager extends EventEmitter {
     this.updateDbStatus(game, 'generating')
     this.send(game.code, 'generation:status', { status: 'generating' })
     this.ensureNextBatch(game)
-      .then(() => this.startQuestion(game, idx))
+      .then(() => {
+        if (!this.isLive(game)) return
+        this.startQuestion(game, idx)
+      })
       .catch((err: unknown) => {
+        if (!this.isLive(game)) return
         game.status = 'failed'
         game.error = err instanceof Error ? err.message : String(err)
         this.updateDbStatus(game, 'failed')

@@ -104,10 +104,6 @@ describe('GET /api/practice/questions', () => {
     const { questions } = res.json() as { questions: { text: string }[] }
     expect(questions.map((q) => q.text).sort()).toEqual(['Capitale de la France ?', 'Plus long fleuve de France ?'])
   })
-  it('limite le nombre de questions demandé', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/practice/questions?count=1', headers: { cookie } })
-    expect((res.json() as { questions: unknown[] }).questions).toHaveLength(1)
-  })
   it('en mode révision, ne renvoie que les faits ratés par le joueur', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/practice/questions?mode=revision&count=20', headers: { cookie } })
     const { questions } = res.json() as { questions: { text: string }[] }

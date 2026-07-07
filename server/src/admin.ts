@@ -127,6 +127,7 @@ export function registerAdminRoutes(app: FastifyInstance, db: DB) {
     db.transaction(() => {
       // Ordre imposé par les clés étrangères : les tables filles d'abord.
       for (const table of [
+        'revision_clears', // pointe (sans FK) vers answers : purgée avec, sinon la révision croit ces faits déjà revus
         'answers',
         'questions',
         'game_players',

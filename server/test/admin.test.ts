@@ -114,6 +114,7 @@ describe('POST /api/admin/reset', () => {
     db.prepare("INSERT INTO answers (question_id, user_id, text, status, response_ms) VALUES (1, 1, 'Mars', 'correct', 1200)").run()
     db.prepare("INSERT INTO player_achievements (user_id, achievement_key, game_id) VALUES (1, 'win_streak_3', 1)").run()
     db.prepare("INSERT INTO daily_results (date, user_id, correct_count) VALUES ('2026-07-06', 1, 3)").run()
+    db.prepare("INSERT INTO revision_clears (user_id, dedup_key, cleared_answer_id) VALUES (1, 'mars', 1)").run()
     db.prepare('UPDATE users SET win_streak = 4 WHERE id = 1').run()
 
     const res = await app.inject({ method: 'POST', url: '/api/admin/reset', headers: { cookie } })
@@ -128,6 +129,7 @@ describe('POST /api/admin/reset', () => {
       'daily_challenges',
       'daily_questions',
       'daily_results',
+      'revision_clears',
     ]) {
       expect(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()).toEqual({ n: 0 })
     }

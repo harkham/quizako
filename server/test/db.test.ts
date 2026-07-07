@@ -22,6 +22,7 @@ describe('openDb', () => {
       'games',
       'player_achievements',
       'questions',
+      'revision_clears',
       'sessions',
       'users',
     ])

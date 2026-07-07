@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import type { FastifyInstance } from 'fastify'
 import { openDb } from '../src/db.js'
 import { buildApp } from '../src/app.js'
@@ -85,5 +85,31 @@ describe('POST /api/logout', () => {
     await app.inject({ method: 'POST', url: '/api/logout', headers: { cookie } })
     const res = await app.inject({ method: 'GET', url: '/api/me', headers: { cookie } })
     expect(res.statusCode).toBe(401)
+  })
+})
+
+describe('SESSION_SECRET en production', () => {
+  it('refuse de démarrer si le secret est vide ou absent', () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    vi.stubEnv('SESSION_SECRET', '')
+    try {
+      expect(() => buildApp(openDb(':memory:'))).toThrow(/SESSION_SECRET/)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+})
+
+describe('rate limiting login/register', () => {
+  it('bloque la 11e tentative depuis la même IP, budget partagé entre login et register', async () => {
+    for (let i = 0; i < 10; i++) {
+      const res = await app.inject({ method: 'POST', url: '/api/login', payload: { pseudo: 'x', password: 'y' } })
+      expect(res.statusCode).toBe(401)
+    }
+    const blockedLogin = await app.inject({ method: 'POST', url: '/api/login', payload: { pseudo: 'x', password: 'y' } })
+    expect(blockedLogin.statusCode).toBe(429)
+    // Le compteur est partagé : register est bloqué aussi, pas de budget doublé en alternant.
+    const blockedRegister = await register()
+    expect(blockedRegister.statusCode).toBe(429)
   })
 })

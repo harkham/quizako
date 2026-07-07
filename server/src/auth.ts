@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import argon2 from 'argon2'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { DB } from './db.js'
+import { rateLimit } from './rateLimit.js'
 
 const SESSION_DAYS = 30
 
@@ -57,7 +58,11 @@ function setSessionCookie(reply: FastifyReply, token: string) {
 }
 
 export function registerAuthRoutes(app: FastifyInstance, db: DB) {
-  app.post('/api/register', async (req, reply) => {
+  // Compteur partagé entre login et register : ce sont les deux seules routes qui acceptent
+  // des identifiants, un attaquant ne doit pas pouvoir doubler son budget en alternant.
+  const authLimiter = rateLimit(10, 60_000)
+
+  app.post('/api/register', { preHandler: authLimiter }, async (req, reply) => {
     const { pseudo, password } = (req.body ?? {}) as { pseudo?: string; password?: string }
     if (typeof pseudo !== 'string' || pseudo.trim().length < 2 || pseudo.trim().length > 20) {
       return reply.code(400).send({ error: 'Le pseudo doit faire entre 2 et 20 caractères.' })
@@ -79,7 +84,7 @@ export function registerAuthRoutes(app: FastifyInstance, db: DB) {
     }
   })
 
-  app.post('/api/login', async (req, reply) => {
+  app.post('/api/login', { preHandler: authLimiter }, async (req, reply) => {
     const { pseudo, password } = (req.body ?? {}) as { pseudo?: string; password?: string }
     const row = typeof pseudo === 'string'
       ? (db

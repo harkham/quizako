@@ -50,6 +50,7 @@ export default function Game() {
   const [playerLives, setPlayerLives] = useState<Record<number, number>>({})
   const [jokerHint, setJokerHint] = useState<string | null>(null)
   const [loneWolfActive, setLoneWolfActive] = useState(false)
+  const [disconnected, setDisconnected] = useState(false)
 
   const isHost = state !== null && user !== null && state.hostUserId === user.id
 
@@ -178,24 +179,40 @@ export default function Game() {
     socket.on('joker:rarity_bonus', onRarityBonus)
     socket.on('question:time_extended', onTimeExtended)
 
-    // (Re)join : récupère l'état courant (gère aussi le refresh de la page)
-    emitAck<{ ok: boolean; state: GameState }>('game:join', { code })
-      .then((res) => {
-        setState(res.state)
-        if (res.state.status === 'question' && res.state.question) {
-          setQuestion({
-            ...res.state.question,
-            endsAt: Date.now() + res.state.question.remainingMs,
-            totalMs: res.state.question.totalMs,
-          })
-        }
-        if (res.state.playerLives) setPlayerLives(res.state.playerLives)
-        if (res.state.answeredUserIds) setAnsweredIds(res.state.answeredUserIds)
-        setVotes(res.state.votes ?? [])
-      })
-      .catch((err) => setError(err instanceof Error ? err.message : 'Erreur.'))
+    // (Re)join : récupère l'état courant (gère aussi le refresh de la page et la reconnexion)
+    const join = () =>
+      emitAck<{ ok: boolean; state: GameState }>('game:join', { code })
+        .then((res) => {
+          setState(res.state)
+          if (res.state.status === 'question' && res.state.question) {
+            setQuestion({
+              ...res.state.question,
+              endsAt: Date.now() + res.state.question.remainingMs,
+              totalMs: res.state.question.totalMs,
+            })
+          }
+          if (res.state.playerLives) setPlayerLives(res.state.playerLives)
+          if (res.state.answeredUserIds) setAnsweredIds(res.state.answeredUserIds)
+          setVotes(res.state.votes ?? [])
+        })
+        .catch((err) => setError(err instanceof Error ? err.message : 'Erreur.'))
+
+    // Coupure réseau : socket.io retente tout seul, mais la nouvelle connexion serveur n'est
+    // plus dans la room de la partie — il faut re-joindre pour recevoir à nouveau les
+    // événements, et resynchroniser l'état manqué pendant la coupure.
+    const onDisconnect = () => setDisconnected(true)
+    const onConnect = () => {
+      setDisconnected(false)
+      void join()
+    }
+    socket.on('disconnect', onDisconnect)
+    socket.on('connect', onConnect)
+
+    void join()
 
     return () => {
+      socket.off('disconnect', onDisconnect)
+      socket.off('connect', onConnect)
       socket.off('game:state', onState)
       socket.off('generation:status', onGeneration)
       socket.off('lobby:update', onLobby)
@@ -300,6 +317,11 @@ export default function Game() {
 
   return (
     <div>
+      {disconnected && (
+        <p className="mb-4 rounded-lg border border-amber-400/30 bg-amber-400/10 px-4 py-2 text-center text-sm text-amber-300">
+          Connexion perdue, reconnexion en cours…
+        </p>
+      )}
       {error && <p className="mb-4 text-center text-sm text-rose-400">{error}</p>}
 
       <div className="mb-2 flex justify-end">

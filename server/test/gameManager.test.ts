@@ -643,27 +643,6 @@ describe('vote sur réponse ambiguë', () => {
     expect(manager.getState(code, alice.id).status).toBe('question')
   })
 
-  it('en solo, une réponse ambiguë est rejetée directement sans ouvrir de vote', async () => {
-    const { code } = manager.createGame(alice, 'la France', 2)
-    await tick()
-    manager.startGame(alice.id, code)
-    await tick()
-    manager.submitAnswer(alice.id, code, 'Lyon') // ambigu, mais personne pour voter
-    const state = manager.getState(code, alice.id)
-    expect(state.status).toBe('reveal')
-    expect(state.votes).toBeUndefined()
-    const result = last('question:result')!.payload as {
-      provisionalRanking: boolean
-      votes: unknown[]
-      results: { correct: boolean | null }[]
-    }
-    expect(result.provisionalRanking).toBe(false)
-    expect(result.votes).toHaveLength(0)
-    expect(result.results[0].correct).toBe(false)
-    manager.next(alice.id, code) // pas de vote en cours -> passage immédiat
-    expect(manager.getState(code, alice.id).status).toBe('question')
-  })
-
   it('une fois le vote résolu, le passage à la question suivante redevient possible', async () => {
     const code = await readyGame()
     const carol = addCarol(manager, code)
@@ -924,6 +903,7 @@ describe('jokers', () => {
     m.on('event', (e: ManagerEvent) => evts.push(e))
     const { code } = m.createGame(alice, 'x', 2, 'normal', undefined, {})
     expect(m.getState(code, alice.id).jokerUsesLeft).toBeUndefined()
+    m.joinGame(bob, code)
     m.startGame(alice.id, code)
     await tick()
     expect(() => m.useJoker(alice.id, code, 'first_letter')).toThrow(/pas activé/)
@@ -1478,18 +1458,6 @@ describe('fin de partie', () => {
     expect(winStreakOf(bob.id)).toBe(1)
   })
 
-  it('ne modifie pas la série de victoires pour une partie jouée en solo', async () => {
-    const { code } = manager.createGame(alice, 'la France', 2)
-    await tick()
-    manager.startGame(alice.id, code)
-    await tick()
-    manager.submitAnswer(alice.id, code, 'Paris')
-    manager.next(alice.id, code)
-    manager.submitAnswer(alice.id, code, 'Hugo')
-    manager.next(alice.id, code)
-    expect(winStreakOf(alice.id)).toBe(0)
-  })
-
   it('émet "win_streak_3" après 3 victoires d’affilée, puis "win_streak_5" après 5', async () => {
     for (let i = 0; i < 2; i++) await playGame(await readyGame(), alice, bob)
     let unlocked = events.filter((e) => e.event === 'achievement:unlocked').map((e) => e.payload as any)
@@ -1503,19 +1471,6 @@ describe('fin de partie', () => {
     for (let i = 0; i < 2; i++) await playGame(await readyGame(), alice, bob) // 4e puis 5e victoire d’affilée
     unlocked = events.filter((e) => e.event === 'achievement:unlocked').map((e) => e.payload as any)
     expect(unlocked).toContainEqual(expect.objectContaining({ userId: alice.id, key: 'win_streak_5' }))
-  })
-
-  it('ne débloque pas "win_streak_3" pour une partie jouée en solo', async () => {
-    const { code } = manager.createGame(alice, 'la France', 2)
-    await tick()
-    manager.startGame(alice.id, code)
-    await tick()
-    manager.submitAnswer(alice.id, code, 'Paris')
-    manager.next(alice.id, code)
-    manager.submitAnswer(alice.id, code, 'Hugo')
-    manager.next(alice.id, code)
-    const unlocked = events.filter((e) => e.event === 'achievement:unlocked').map((e) => e.payload as any)
-    expect(unlocked.some((p) => p.key === 'win_streak_3')).toBe(false)
   })
 })
 
@@ -1683,5 +1638,58 @@ describe('combo — bonus de série', () => {
     m.submitAnswer(bob.id, code, 'R2')
     a = aliceResult(evts)
     expect([a.streak, a.bonus, a.points]).toEqual([0, 0, 0])
+  })
+})
+
+describe('purge des parties abandonnées', () => {
+  it('supprime un lobby jamais lancé après une heure sans action', () => {
+    const { code } = manager.createGame(alice, 'x', 2)
+    clock.t += 61 * 60_000
+    manager.purgeIdleGames()
+    expect(() => manager.getState(code, alice.id)).toThrow('Partie introuvable.')
+  })
+
+  it('conserve une partie tant qu’une action joueur la rafraîchit', () => {
+    const { code } = manager.createGame(alice, 'x', 2)
+    clock.t += 50 * 60_000
+    manager.joinGame(bob, code) // action -> lastActivityAt rafraîchi
+    clock.t += 50 * 60_000
+    manager.purgeIdleGames()
+    expect(manager.getState(code, alice.id).status).toBe('lobby')
+    clock.t += 61 * 60_000
+    manager.purgeIdleGames()
+    expect(() => manager.getState(code, alice.id)).toThrow('Partie introuvable.')
+  })
+
+  it('supprime une génération échouée restée sans retry', async () => {
+    const failing = new GameManager(db, { generate: async () => { throw new Error('boom') }, now: () => clock.t })
+    const { code } = failing.createGame(alice, 'x', 2)
+    failing.joinGame(bob, code)
+    failing.startGame(alice.id, code)
+    await tick()
+    expect(failing.getState(code, alice.id).status).toBe('failed')
+    clock.t += 61 * 60_000
+    failing.purgeIdleGames()
+    expect(() => failing.getState(code, alice.id)).toThrow('Partie introuvable.')
+  })
+
+  it('ignore le résultat d’une génération résolue après la purge (pas de partie fantôme)', async () => {
+    let resolveGen!: (qs: typeof QUESTIONS) => void
+    const m = new GameManager(db, {
+      generate: () => new Promise((r) => { resolveGen = r }),
+      now: () => clock.t,
+    })
+    const evts: ManagerEvent[] = []
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    const { code } = m.createGame(alice, 'x', 2)
+    m.joinGame(bob, code)
+    m.startGame(alice.id, code)
+    clock.t += 61 * 60_000
+    m.purgeIdleGames()
+    resolveGen(QUESTIONS)
+    await tick()
+    // La partie purgée ne redémarre pas : aucun question:start émis, partie toujours introuvable.
+    expect(evts.some((e) => e.event === 'question:start')).toBe(false)
+    expect(() => m.getState(code, alice.id)).toThrow('Partie introuvable.')
   })
 })
