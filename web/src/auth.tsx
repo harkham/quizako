@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { api } from './api'
-import { connectSocket, disconnectSocket } from './socket'
+import { connectSocket, disconnectSocket, reconnectSocket } from './socket'
 
 type User = { id: number; pseudo: string; avatar: string; winStreak: number; totalScore: number }
 type AuthCtx = {
@@ -29,12 +29,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = async (pseudo: string, password: string) => {
     const u = await api<User>('/api/login', { method: 'POST', body: JSON.stringify({ pseudo, password }) })
     setUser(u)
-    connectSocket()
+    reconnectSocket()
   }
   const register = async (pseudo: string, password: string) => {
     const u = await api<User>('/api/register', { method: 'POST', body: JSON.stringify({ pseudo, password }) })
     setUser(u)
-    connectSocket()
+    reconnectSocket()
   }
   const logout = async () => {
     await api('/api/logout', { method: 'POST' })
