@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from './auth'
 import Background from './components/Background'
 import AppBar from './components/AppBar'
+import Loading from './components/Loading'
 import Login from './pages/Login'
 import Register from './pages/Register'
 import Home from './pages/Home'
@@ -25,7 +26,7 @@ function Layout({ children }: { children: ReactNode }) {
 
 function Private({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth()
-  if (loading) return <p className="mt-24 text-center text-slate-400">Chargement…</p>
+  if (loading) return <Loading />
   if (!user) return <Navigate to="/login" replace />
   return <Layout>{children}</Layout>
 }

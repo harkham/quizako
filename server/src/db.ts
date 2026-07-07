@@ -85,6 +85,15 @@ CREATE TABLE IF NOT EXISTS revision_clears (
   cleared_answer_id INTEGER NOT NULL,
   PRIMARY KEY (user_id, dedup_key)
 );
+CREATE TABLE IF NOT EXISTS daily_answers (
+  date TEXT NOT NULL REFERENCES daily_challenges(date),
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  question_id INTEGER NOT NULL REFERENCES daily_questions(id),
+  text TEXT NOT NULL,
+  response_ms INTEGER NOT NULL,
+  correct INTEGER NOT NULL,
+  PRIMARY KEY (date, user_id, question_id)
+);
 CREATE TABLE IF NOT EXISTS daily_results (
   date TEXT NOT NULL REFERENCES daily_challenges(date),
   user_id INTEGER NOT NULL REFERENCES users(id),

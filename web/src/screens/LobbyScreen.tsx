@@ -1,4 +1,5 @@
 import GlassCard from '../components/GlassCard'
+import InviteCode from '../components/InviteCode'
 import NeonButton from '../components/NeonButton'
 import PlayerChip from '../components/PlayerChip'
 import type { GameState } from './types'
@@ -14,9 +15,7 @@ export default function LobbyScreen({ state, isHost, onStart }: Props) {
       </div>
       <div>
         <p className="mb-3 text-sm text-slate-400">Code de la partie</p>
-        <div className="animate-neon-pulse font-display text-6xl font-black tracking-[0.35em] text-neon-cyan sm:text-7xl">
-          {state.code}
-        </div>
+        <InviteCode code={state.code} />
       </div>
       <div className="flex flex-wrap justify-center gap-2">
         {state.players.map((p) => (

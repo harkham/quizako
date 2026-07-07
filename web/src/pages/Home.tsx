@@ -45,6 +45,39 @@ function TiltCard({ glow, children }: { glow: 'violet' | 'cyan'; children: React
   )
 }
 
+// Réglage d'un bonus : stepper +/− (0 = désactivé) avec un rappel de ce que fait le bonus.
+function BonusRow({
+  label,
+  hint,
+  value,
+  onChange,
+}: {
+  label: string
+  hint: string
+  value: number
+  onChange: (v: number) => void
+}) {
+  const stepBtn =
+    'flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-white/10 bg-white/5 text-base text-slate-200 transition-colors hover:border-white/20 hover:bg-white/10 disabled:cursor-default disabled:opacity-30'
+  return (
+    <div className="flex items-center gap-3 text-sm text-slate-300">
+      <div className="min-w-0 flex-1">
+        <p className="font-medium text-slate-200">{label}</p>
+        <p className="text-xs text-slate-500">{hint}</p>
+      </div>
+      <div className="flex items-center gap-1.5">
+        <button type="button" aria-label={`Moins de bonus ${label}`} onClick={() => onChange(value - 1)} disabled={value <= 0} className={stepBtn}>
+          −
+        </button>
+        <span className="w-6 text-center font-semibold text-slate-100 tabular-nums">{value}</span>
+        <button type="button" aria-label={`Plus de bonus ${label}`} onClick={() => onChange(value + 1)} disabled={value >= 10} className={stepBtn}>
+          +
+        </button>
+      </div>
+    </div>
+  )
+}
+
 export default function Home() {
   const navigate = useNavigate()
   const [mode, setMode] = useState<'normal' | 'survival'>('normal')
@@ -203,43 +236,28 @@ export default function Home() {
               </button>
             </div>
             {bonusesEnabled && (
-              <label className="flex items-center gap-3 text-sm text-slate-300">
-                Bonus première lettre :
-                <NeonInput
-                  type="number"
-                  min={0}
-                  max={10}
-                  className="w-24"
+              <div className="flex flex-col gap-3">
+                <BonusRow
+                  label="💡 Première lettre"
+                  hint="Révèle la première lettre de la réponse (−50 pts si tu rates quand même)."
                   value={firstLetterUses}
-                  onChange={(e) => setFirstLetterUses(Number(e.target.value))}
+                  onChange={setFirstLetterUses}
                 />
-              </label>
-            )}
-            {bonusesEnabled && (
-              <label className="flex items-center gap-3 text-sm text-slate-300">
-                Bonus +30 secondes :
-                <NeonInput
-                  type="number"
-                  min={0}
-                  max={10}
-                  className="w-24"
+                <BonusRow
+                  label="⏳ +30 secondes"
+                  hint="Prolonge le chrono de 30 s pour toute la table."
                   value={extraTimeUses}
-                  onChange={(e) => setExtraTimeUses(Number(e.target.value))}
+                  onChange={setExtraTimeUses}
                 />
-              </label>
-            )}
-            {bonusesEnabled && mode === 'normal' && (
-              <label className="flex items-center gap-3 text-sm text-slate-300">
-                Bonus cavalier seul :
-                <NeonInput
-                  type="number"
-                  min={0}
-                  max={10}
-                  className="w-24"
-                  value={loneWolfUses}
-                  onChange={(e) => setLoneWolfUses(Number(e.target.value))}
-                />
-              </label>
+                {mode === 'normal' && (
+                  <BonusRow
+                    label="🐺 Cavalier seul"
+                    hint="Parie que tu seras seul à trouver : +100 pts seul, +50 pts à deux."
+                    value={loneWolfUses}
+                    onChange={setLoneWolfUses}
+                  />
+                )}
+              </div>
             )}
             <div className="flex-1" />
             <NeonButton type="submit" size="lg" disabled={creating}>

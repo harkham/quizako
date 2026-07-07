@@ -49,7 +49,7 @@ beforeEach(async () => {
 describe('auth', () => {
   it('exige une session', async () => {
     expect((await app.inject({ method: 'GET', url: '/api/daily/today' })).statusCode).toBe(401)
-    expect((await app.inject({ method: 'POST', url: '/api/daily/submit' })).statusCode).toBe(401)
+    expect((await app.inject({ method: 'POST', url: '/api/daily/answer' })).statusCode).toBe(401)
     expect((await app.inject({ method: 'GET', url: '/api/daily/history' })).statusCode).toBe(401)
   })
 })
@@ -115,7 +115,7 @@ describe('GET /api/daily/today — génération paresseuse', () => {
   })
 })
 
-describe('POST /api/daily/submit', () => {
+describe('POST /api/daily/answer', () => {
   let q1: number
   let q2: number
   beforeEach(() => {
@@ -125,36 +125,64 @@ describe('POST /api/daily/submit', () => {
     q2 = seedQuestion(db, d, 1, 'Plus long fleuve ?', 'La Loire', ['Loire'])
   })
 
-  it('calcule le score côté serveur (validation par normalisation) et refuse une 2ᵉ tentative', async () => {
-    const res = await app.inject({
-      method: 'POST', url: '/api/daily/submit', headers: { cookie },
-      payload: { answers: [
-        { questionId: q1, text: 'paris', responseMs: 2000 },
-        { questionId: q2, text: 'Lyon', responseMs: 3000 },
-      ] },
-    })
-    expect(res.statusCode).toBe(200)
-    const body = res.json() as { result: { correctCount: number; totalMs: number; rank: number }; review: { correct: boolean }[] }
-    expect(body.result.correctCount).toBe(1)
-    expect(body.result.totalMs).toBe(5000)
-    expect(body.result.rank).toBe(1)
+  const answer = (questionId: number, text: string, responseMs: number) =>
+    app.inject({ method: 'POST', url: '/api/daily/answer', headers: { cookie }, payload: { questionId, text, responseMs } })
+
+  it('corrige chaque réponse à la volée et fige le résultat à la dernière', async () => {
+    const r1 = await answer(q1, 'paris', 2000)
+    expect(r1.statusCode).toBe(200)
+    expect(r1.json()).toMatchObject({ correct: true, answer: 'Paris', done: false })
+    // Le résultat du jour n'existe pas encore.
+    expect(db.prepare('SELECT COUNT(*) AS n FROM daily_results').get()).toEqual({ n: 0 })
+    // Partie interrompue : /today permet de reprendre avec le chrono cumulé.
+    const mid = (await app.inject({ method: 'GET', url: '/api/daily/today', headers: { cookie } })).json() as {
+      alreadyPlayed: boolean
+      answeredQuestionIds: number[]
+      elapsedMs: number
+    }
+    expect(mid.alreadyPlayed).toBe(false)
+    expect(mid.answeredQuestionIds).toEqual([q1])
+    expect(mid.elapsedMs).toBe(2000)
+
+    const r2 = await answer(q2, 'Lyon', 3000)
+    expect(r2.statusCode).toBe(200)
+    const body = r2.json() as {
+      correct: boolean
+      answer: string
+      done: boolean
+      result: { correctCount: number; totalMs: number; rank: number }
+      review: { correct?: boolean }[]
+    }
+    expect(body).toMatchObject({ correct: false, answer: 'La Loire', done: true })
+    expect(body.result).toMatchObject({ correctCount: 1, totalMs: 5000, rank: 1 })
     expect(body.review.map((r) => r.correct)).toEqual([true, false])
 
-    const again = await app.inject({
-      method: 'POST', url: '/api/daily/submit', headers: { cookie },
-      payload: { answers: [] },
-    })
-    expect(again.statusCode).toBe(409)
+    const recap = (await app.inject({ method: 'GET', url: '/api/daily/today', headers: { cookie } })).json() as {
+      alreadyPlayed: boolean
+      review: { given?: string }[]
+    }
+    expect(recap.alreadyPlayed).toBe(true)
+    expect(recap.review.map((r) => r.given)).toEqual(['paris', 'Lyon'])
   })
 
-  it('404 si le défi du jour n’est pas prêt', async () => {
-    // db neuve, aucun défi ready aujourd'hui
+  it('verrouille chaque réponse (pas de retentative) et refuse de jouer après le résultat', async () => {
+    await answer(q1, 'paris', 1000)
+    expect((await answer(q1, 'Marseille', 1000)).statusCode).toBe(409)
+    await answer(q2, 'Loire', 1000)
+    expect((await answer(q2, 'autre', 1000)).statusCode).toBe(409) // résultat déjà figé
+  })
+
+  it('404 si le défi n’est pas prêt ou si la question n’est pas celle du jour', async () => {
+    expect((await answer(999_999, 'x', 1000)).statusCode).toBe(404)
     const fresh = openDb(':memory:')
     const freshApp = buildApp(fresh)
     await freshApp.ready()
     const reg = await freshApp.inject({ method: 'POST', url: '/api/register', payload: { pseudo: 'zoe', password: 'secret123' } })
     const c = String(reg.headers['set-cookie']).split(';')[0]
-    const res = await freshApp.inject({ method: 'POST', url: '/api/daily/submit', headers: { cookie: c }, payload: { answers: [] } })
+    const res = await freshApp.inject({
+      method: 'POST', url: '/api/daily/answer', headers: { cookie: c },
+      payload: { questionId: 1, text: 'x', responseMs: 1000 },
+    })
     expect(res.statusCode).toBe(404)
   })
 })

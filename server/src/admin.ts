@@ -133,6 +133,7 @@ export function registerAdminRoutes(app: FastifyInstance, db: DB) {
         'game_players',
         'player_achievements',
         'games',
+        'daily_answers',
         'daily_results',
         'daily_questions',
         'daily_challenges',
@@ -181,7 +182,7 @@ export function registerAdminRoutes(app: FastifyInstance, db: DB) {
       db.prepare(`UPDATE player_achievements SET game_id = NULL WHERE game_id IN (${hostedGames})`).run(id)
       db.prepare('DELETE FROM games WHERE host_user_id = ?').run(id)
       // Données propres au compte.
-      for (const table of ['answers', 'game_players', 'player_achievements', 'revision_clears', 'daily_results', 'sessions']) {
+      for (const table of ['answers', 'game_players', 'player_achievements', 'revision_clears', 'daily_answers', 'daily_results', 'sessions']) {
         db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(id)
       }
       db.prepare('DELETE FROM users WHERE id = ?').run(id)

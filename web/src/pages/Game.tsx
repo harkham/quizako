@@ -10,6 +10,7 @@ import ReactionOverlay from '../components/ReactionOverlay'
 import EliminationToast from '../components/EliminationToast'
 import ForfeitToast from '../components/ForfeitToast'
 import AchievementToast from '../components/AchievementToast'
+import Loading from '../components/Loading'
 import GeneratingScreen from '../screens/GeneratingScreen'
 import FailedScreen from '../screens/FailedScreen'
 import LobbyScreen from '../screens/LobbyScreen'
@@ -94,6 +95,9 @@ export default function Game() {
         ding()
         if (mine.bonus > 0) combo(mine.streak)
       }
+      // Retour haptique au reveal (mobile) ; rien tant que la réponse est en vote (correct === null).
+      if (mine?.correct === true) navigator.vibrate?.(80)
+      else if (mine?.correct === false) navigator.vibrate?.([40, 60, 40])
       setResult(r)
       setVotes(r.votes)
       if (r.playerLives) setPlayerLives(r.playerLives)
@@ -231,6 +235,34 @@ export default function Game() {
     }
   }, [code])
 
+  // Garde l'écran allumé pendant la partie : sur téléphone, la mise en veille entre deux
+  // questions casse le rythme. Le navigateur libère le verrou quand l'onglet passe en
+  // arrière-plan : on le re-demande au retour. Sans l'API (http, vieux navigateur) : no-op.
+  useEffect(() => {
+    if (!('wakeLock' in navigator)) return
+    let lock: WakeLockSentinel | null = null
+    let released = false
+    const acquire = () => {
+      navigator.wakeLock
+        .request('screen')
+        .then((l) => {
+          if (released) l.release().catch(() => {})
+          else lock = l
+        })
+        .catch(() => {})
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') acquire()
+    }
+    acquire()
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      released = true
+      document.removeEventListener('visibilitychange', onVisibility)
+      lock?.release().catch(() => {})
+    }
+  }, [])
+
   useEffect(() => {
     if (!question || state?.status !== 'question') return
     const id = setInterval(() => {
@@ -311,7 +343,7 @@ export default function Game() {
       </div>
     )
   }
-  if (!state) return <p className="mt-24 text-center text-slate-400">Chargement…</p>
+  if (!state) return <Loading />
 
   const screenKey = state.status === 'reveal' && !result ? 'reveal-wait' : state.status
 

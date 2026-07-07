@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api } from '../api'
 import PageTransition from '../components/PageTransition'
 import GlassCard from '../components/GlassCard'
+import Loading from '../components/Loading'
 import NeonButton from '../components/NeonButton'
 import NeonInput from '../components/NeonInput'
 import Avatar from '../components/Avatar'
@@ -18,8 +19,28 @@ type Today = {
   leaderboard: LeaderRow[]
 } & (
   | { alreadyPlayed: true; result: Result; review: ReviewRow[]; questions?: undefined }
-  | { alreadyPlayed: false; questions: PlayQuestion[]; result?: undefined; review?: undefined }
+  | {
+      alreadyPlayed: false
+      questions: PlayQuestion[]
+      // Reprise d'une partie interrompue : questions déjà répondues et chrono cumulé.
+      answeredQuestionIds: number[]
+      elapsedMs: number
+      result?: undefined
+      review?: undefined
+    }
 )
+
+type AnswerResponse = {
+  correct: boolean
+  answer: string
+  done: boolean
+  result?: Result
+  review?: ReviewRow[]
+  leaderboard?: LeaderRow[]
+}
+
+// Durée d'affichage de la correction entre deux questions.
+const FEEDBACK_MS = 1600
 
 type HistoryDay = {
   date: string
@@ -31,8 +52,6 @@ type HistoryDay = {
   played: boolean
   rank: number | null
 }
-
-type Submitted = { questionId: number; text: string; responseMs: number }
 
 const RANK_STYLE: Record<number, string> = { 0: 'text-gold', 1: 'text-silver', 2: 'text-bronze' }
 
@@ -72,15 +91,32 @@ export default function Daily() {
   const [history, setHistory] = useState<HistoryDay[] | null>(null)
   const [error, setError] = useState('')
 
-  // État de jeu
+  // État de jeu : file des questions restantes, correction affichée entre deux questions,
+  // chrono cumulé (les questions déjà répondues + celle en cours).
   const [playing, setPlaying] = useState(false)
-  const [index, setIndex] = useState(0)
+  const [queue, setQueue] = useState<PlayQuestion[]>([])
   const [input, setInput] = useState('')
-  const [answers, setAnswers] = useState<Submitted[]>([])
+  const [feedback, setFeedback] = useState<{ correct: boolean; answer: string } | null>(null)
   const [outcome, setOutcome] = useState<{ result: Result; review: ReviewRow[]; leaderboard: LeaderRow[] } | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [elapsedMs, setElapsedMs] = useState(0)
+  const [displayMs, setDisplayMs] = useState(0)
   const startRef = useRef(0)
+  const feedbackTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const inputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => () => clearTimeout(feedbackTimer.current), [])
+
+  // Chrono affiché : cumul des questions répondues + question en cours (en pause pendant la correction).
+  useEffect(() => {
+    if (!playing) return
+    if (feedback) {
+      setDisplayMs(elapsedMs)
+      return
+    }
+    const id = setInterval(() => setDisplayMs(elapsedMs + (Date.now() - startRef.current)), 100)
+    return () => clearInterval(id)
+  }, [playing, feedback, elapsedMs])
 
   const load = () => {
     setError('')
@@ -95,10 +131,13 @@ export default function Daily() {
   useEffect(load, [])
 
   const begin = () => {
+    if (!today || today.alreadyPlayed) return
     setPlaying(true)
-    setIndex(0)
+    setQueue(today.questions.filter((q) => !today.answeredQuestionIds.includes(q.id)))
+    setElapsedMs(today.elapsedMs)
+    setDisplayMs(today.elapsedMs)
     setInput('')
-    setAnswers([])
+    setFeedback(null)
     setOutcome(null)
     startRef.current = Date.now()
     setTimeout(() => inputRef.current?.focus(), 0)
@@ -106,63 +145,92 @@ export default function Daily() {
 
   const answerCurrent = async (e: FormEvent) => {
     e.preventDefault()
-    if (!today || today.alreadyPlayed || !today.questions) return
-    const q = today.questions[index]
-    const next = [...answers, { questionId: q.id, text: input.trim(), responseMs: Date.now() - startRef.current }]
-    if (index + 1 < today.questions.length) {
-      setAnswers(next)
-      setIndex(index + 1)
-      setInput('')
-      startRef.current = Date.now()
-      setTimeout(() => inputRef.current?.focus(), 0)
-      return
-    }
-    // Dernière question : on soumet
+    const q = queue[0]
+    if (!q || submitting || feedback) return
+    const responseMs = Date.now() - startRef.current
     setSubmitting(true)
     try {
-      const res = await api<{ result: Result; review: ReviewRow[]; leaderboard: LeaderRow[] }>('/api/daily/submit', {
+      const res = await api<AnswerResponse>('/api/daily/answer', {
         method: 'POST',
-        body: JSON.stringify({ answers: next }),
+        body: JSON.stringify({ questionId: q.id, text: input.trim(), responseMs }),
       })
-      setOutcome(res)
-      setPlaying(false)
-      api<{ days: HistoryDay[] }>('/api/daily/history')
-        .then((r) => setHistory(r.days))
-        .catch(() => {})
+      setElapsedMs((ms) => ms + responseMs)
+      setFeedback({ correct: res.correct, answer: res.answer })
+      feedbackTimer.current = setTimeout(() => {
+        setFeedback(null)
+        if (res.done && res.result && res.review && res.leaderboard) {
+          setOutcome({ result: res.result, review: res.review, leaderboard: res.leaderboard })
+          setPlaying(false)
+          api<{ days: HistoryDay[] }>('/api/daily/history')
+            .then((r) => setHistory(r.days))
+            .catch(() => {})
+        } else {
+          setQueue((qs) => qs.slice(1))
+          setInput('')
+          startRef.current = Date.now()
+          setTimeout(() => inputRef.current?.focus(), 0)
+        }
+      }, FEEDBACK_MS)
     } catch (err) {
+      // Conflit (réponse déjà enregistrée dans un autre onglet…) : on recharge l'état du jour.
       setError(err instanceof Error ? err.message : 'Erreur.')
       setPlaying(false)
+      load()
     } finally {
       setSubmitting(false)
     }
   }
 
   if (error && !today) return <p className="mt-16 text-center text-rose-400">{error}</p>
-  if (!today) return <p className="mt-16 text-center text-slate-400">Préparation du défi du jour… (ça peut prendre quelques secondes)</p>
+  if (!today) return <Loading className="mt-16" label="Préparation du défi du jour… (ça peut prendre quelques secondes)" />
 
   // Résultat final (juste après avoir joué) ou récap si déjà joué aujourd'hui
   const finished = outcome ?? (today.alreadyPlayed ? { result: today.result, review: today.review, leaderboard: today.leaderboard } : null)
   const meId = finished?.result.rank ? finished.leaderboard[finished.result.rank - 1]?.userId : undefined
 
   // Écran de jeu
-  if (playing && !today.alreadyPlayed && today.questions) {
-    const q = today.questions[index]
+  if (playing && !today.alreadyPlayed && queue.length > 0) {
+    const q = queue[0]
+    const answeredCount = today.total - queue.length + (feedback ? 1 : 0)
     return (
       <div className="mx-auto max-w-xl">
         <GlassCard glow="cyan" className="flex flex-col gap-4">
           <div className="flex items-center justify-between text-sm text-slate-400">
-            <span>Question {index + 1} / {today.questions.length}</span>
-            <span>🗓️ Défi du jour</span>
+            <span>Question {Math.min(today.total - queue.length + 1, today.total)} / {today.total}</span>
+            <span className="font-medium tabular-nums text-slate-300">⏱ {fmtSeconds(displayMs)}</span>
+          </div>
+          <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-neon-violet to-neon-cyan transition-[width] duration-500"
+              style={{ width: `${(answeredCount / today.total) * 100}%` }}
+            />
           </div>
           <p className="text-lg font-medium text-slate-100">{q.text}</p>
-          <form onSubmit={answerCurrent} className="flex flex-col gap-3">
-            <NeonInput ref={inputRef} autoFocus placeholder="Ta réponse…" value={input} onChange={(e) => setInput(e.target.value)} />
-            <div className="flex gap-3">
-              <NeonButton type="submit" className="flex-1" disabled={submitting}>
-                {index + 1 >= today.questions.length ? (submitting ? 'Envoi…' : 'Terminer') : 'Suivant'}
-              </NeonButton>
+          {feedback ? (
+            <div
+              className={`rounded-xl border px-4 py-3 text-center ${
+                feedback.correct ? 'border-emerald-400/30 bg-emerald-400/10' : 'border-rose-400/30 bg-rose-400/10'
+              }`}
+            >
+              <p className={`font-semibold ${feedback.correct ? 'text-emerald-300' : 'text-rose-300'}`}>
+                {feedback.correct ? '✅ Bonne réponse !' : '❌ Raté…'}
+              </p>
+              {!feedback.correct && (
+                <p className="mt-1 text-sm text-slate-300">
+                  La réponse était : <strong className="text-slate-100">{feedback.answer}</strong>
+                </p>
+              )}
             </div>
-          </form>
+          ) : (
+            <form onSubmit={answerCurrent} className="flex flex-col gap-3">
+              <NeonInput ref={inputRef} autoFocus placeholder="Ta réponse…" value={input} onChange={(e) => setInput(e.target.value)} />
+              <div className="flex gap-3">
+                <NeonButton type="submit" className="flex-1" disabled={submitting}>
+                  {submitting ? 'Vérification…' : queue.length === 1 ? 'Terminer' : 'Valider'}
+                </NeonButton>
+              </div>
+            </form>
+          )}
           <p className="text-center text-xs text-slate-500">Une seule tentative — pas de retour en arrière. Réponds vite : le temps départage les ex æquo.</p>
         </GlassCard>
       </div>
@@ -210,7 +278,9 @@ export default function Daily() {
               Le même quiz pour tout le monde aujourd’hui. {today.leaderboard.length > 0 ? `${today.leaderboard.length} joueur${today.leaderboard.length > 1 ? 's ont' : ' a'} déjà tenté leur chance.` : 'Sois le premier à le tenter !'}
             </p>
             {error && <p className="text-sm text-rose-400">{error}</p>}
-            <NeonButton size="lg" onClick={begin}>🚀 Jouer le défi</NeonButton>
+            <NeonButton size="lg" onClick={begin}>
+              {!today.alreadyPlayed && today.answeredQuestionIds.length > 0 ? '▶️ Reprendre le défi' : '🚀 Jouer le défi'}
+            </NeonButton>
           </GlassCard>
           {today.leaderboard.length > 0 && (
             <GlassCard className="mt-4 flex flex-col gap-3">

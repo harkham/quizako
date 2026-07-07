@@ -13,14 +13,18 @@ export default function Login() {
   const [pseudo, setPseudo] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
+  const [pending, setPending] = useState(false)
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
+    setPending(true)
     try {
       await login(pseudo, password)
       navigate('/')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur.')
+    } finally {
+      setPending(false)
     }
   }
 
@@ -34,15 +38,23 @@ export default function Login() {
               Connexion
             </h2>
             {error && <p className="text-center text-sm text-rose-400">{error}</p>}
-            <NeonInput placeholder="Pseudo" value={pseudo} onChange={(e) => setPseudo(e.target.value)} />
+            <NeonInput
+              placeholder="Pseudo"
+              autoComplete="username"
+              required
+              value={pseudo}
+              onChange={(e) => setPseudo(e.target.value)}
+            />
             <NeonInput
               type="password"
               placeholder="Mot de passe"
+              autoComplete="current-password"
+              required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
-            <NeonButton type="submit" size="lg">
-              Se connecter
+            <NeonButton type="submit" size="lg" disabled={pending}>
+              {pending ? 'Connexion…' : 'Se connecter'}
             </NeonButton>
             <p className="text-center text-sm text-slate-400">
               Pas de compte ?{' '}

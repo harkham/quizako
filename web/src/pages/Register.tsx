@@ -13,14 +13,18 @@ export default function Register() {
   const [pseudo, setPseudo] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
+  const [pending, setPending] = useState(false)
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
+    setPending(true)
     try {
       await register(pseudo, password)
       navigate('/')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur.')
+    } finally {
+      setPending(false)
     }
   }
 
@@ -36,17 +40,24 @@ export default function Register() {
             {error && <p className="text-center text-sm text-rose-400">{error}</p>}
             <NeonInput
               placeholder="Pseudo (2-20 caractères)"
+              autoComplete="username"
+              required
+              minLength={2}
+              maxLength={20}
               value={pseudo}
               onChange={(e) => setPseudo(e.target.value)}
             />
             <NeonInput
               type="password"
               placeholder="Mot de passe (6 caractères min.)"
+              autoComplete="new-password"
+              required
+              minLength={6}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
-            <NeonButton type="submit" size="lg">
-              Créer mon compte
+            <NeonButton type="submit" size="lg" disabled={pending}>
+              {pending ? 'Création…' : 'Créer mon compte'}
             </NeonButton>
             <p className="text-center text-sm text-slate-400">
               Déjà un compte ?{' '}

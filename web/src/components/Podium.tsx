@@ -48,20 +48,20 @@ export default function Podium({ ranking }: { ranking: RankingEntry[] }) {
 
   return (
     <div className="flex flex-col items-center gap-8">
-      <div className="flex items-end justify-center gap-4">
+      <div className="flex w-full items-end justify-center gap-2 sm:gap-4">
         {bySlot.map((rank) => {
           if (rank === undefined) return null
           const group = groups.get(rank)!
           const cfg = STEP[Math.min(rank, 3) as 1 | 2 | 3]
           return (
-            <div key={rank} className="flex w-28 flex-col items-center gap-2 sm:w-36">
+            <div key={rank} className="flex min-w-0 w-20 flex-col items-center gap-2 sm:w-36">
               <motion.div
                 initial={{ opacity: 0, y: 16 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: cfg.delay + 0.35 }}
                 className="text-center"
               >
-                <div className="text-3xl">{cfg.medal}</div>
+                <div className="text-2xl sm:text-3xl">{cfg.medal}</div>
                 <div className="flex flex-wrap justify-center gap-x-2">
                   {group.map((entry) => (
                     <span

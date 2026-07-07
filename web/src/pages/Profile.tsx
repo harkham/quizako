@@ -4,6 +4,7 @@ import { api } from '../api'
 import { useAuth } from '../auth'
 import PageTransition from '../components/PageTransition'
 import GlassCard from '../components/GlassCard'
+import Loading from '../components/Loading'
 import AvatarWithLevel from '../components/AvatarWithLevel'
 import AvatarPicker from '../components/AvatarPicker'
 import WinStreak from '../components/WinStreak'
@@ -36,7 +37,7 @@ export default function Profile() {
   }, [])
 
   if (error) return <p className="mt-16 text-center text-rose-400">{error}</p>
-  if (!games) return <p className="mt-16 text-center text-slate-400">Chargement…</p>
+  if (!games) return <Loading className="mt-16" />
 
   const totalScore = games.reduce((s, g) => s + g.score, 0)
   const wins = games.filter((g) => g.rank === 1).length
@@ -71,7 +72,8 @@ export default function Profile() {
             transition={{ delay: i * 0.1 }}
           >
             <GlassCard glow={i === 1 ? 'violet' : 'none'} className="py-4 text-center">
-              <div className="font-display text-2xl font-black text-neon-cyan">
+              {/* Police de texte (pas Orbitron) : son zéro barré se lit comme un pictogramme. */}
+              <div className="text-3xl font-black text-neon-cyan tabular-nums">
                 {stat.value.toLocaleString('fr-FR')}
               </div>
               <div className="mt-1 text-xs tracking-widest text-slate-400 uppercase">{stat.label}</div>

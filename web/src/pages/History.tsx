@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'motion/react'
 import { api } from '../api'
 import PageTransition from '../components/PageTransition'
 import GlassCard from '../components/GlassCard'
+import Loading from '../components/Loading'
 import Avatar from '../components/Avatar'
 import WinStreak from '../components/WinStreak'
 
@@ -111,7 +112,7 @@ export default function History() {
   }, [])
 
   if (error) return <p className="mt-16 text-center text-rose-400">{error}</p>
-  if (!games) return <p className="mt-16 text-center text-slate-400">Chargement…</p>
+  if (!games) return <Loading className="mt-16" />
 
   return (
     <PageTransition>

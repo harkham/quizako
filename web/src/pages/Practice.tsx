@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api } from '../api'
 import GlassCard from '../components/GlassCard'
+import Loading from '../components/Loading'
 import NeonButton from '../components/NeonButton'
 import NeonInput from '../components/NeonInput'
 
@@ -96,7 +97,7 @@ export default function Practice() {
   }
 
   if (!overview) {
-    return <p className="mt-24 text-center text-slate-400">{error || 'Chargement…'}</p>
+    return error ? <p className="mt-24 text-center text-rose-400">{error}</p> : <Loading />
   }
 
   // Écran de fin
@@ -218,18 +219,32 @@ export default function Practice() {
           {mode === 'training' && (
             <label className="flex flex-col gap-1.5 text-sm text-slate-300">
               Thème :
-              <select
-                value={theme}
-                onChange={(e) => setTheme(e.target.value)}
-                className="w-full rounded-xl border border-white/10 bg-night-soft/80 px-4 py-3 text-slate-100 transition-all duration-200 focus:border-neon-cyan/60 focus:outline-none"
-              >
-                <option value="">Tous les thèmes</option>
-                {overview.themes.map((t) => (
-                  <option key={t.theme} value={t.theme}>
-                    {t.theme} ({t.count})
-                  </option>
-                ))}
-              </select>
+              <span className="relative">
+                <select
+                  value={theme}
+                  onChange={(e) => setTheme(e.target.value)}
+                  className="w-full cursor-pointer appearance-none rounded-xl border border-white/10 bg-night-soft/80 px-4 py-3 pr-10 text-slate-100 transition-all duration-200 focus:border-neon-cyan/60 focus:shadow-glow-cyan focus:outline-none"
+                >
+                  <option value="">Tous les thèmes</option>
+                  {overview.themes.map((t) => (
+                    <option key={t.theme} value={t.theme}>
+                      {t.theme} ({t.count})
+                    </option>
+                  ))}
+                </select>
+                <svg
+                  aria-hidden
+                  viewBox="0 0 12 12"
+                  className="pointer-events-none absolute top-1/2 right-4 h-3 w-3 -translate-y-1/2 text-slate-400"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M3 4.5 6 7.5 9 4.5" />
+                </svg>
+              </span>
             </label>
           )}
           {revisionEmpty && (

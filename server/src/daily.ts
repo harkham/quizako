@@ -62,6 +62,28 @@ function rankOf(leaderboard: LeaderboardRow[], userId: number): number | null {
   return i === -1 ? null : i + 1
 }
 
+// Correction complète du jour pour un joueur : chaque question avec sa réponse donnée (si le
+// joueur a joué ce jour-là, sinon champs absents).
+function reviewOf(db: DB, date: string, userId: number) {
+  return db
+    .prepare(
+      `SELECT q.idx, q.text, q.answer, a.text AS given, a.correct
+       FROM daily_questions q
+       LEFT JOIN daily_answers a ON a.question_id = q.id AND a.user_id = ?
+       WHERE q.date = ? ORDER BY q.idx`
+    )
+    .all(userId, date)
+    .map((r) => {
+      const row = r as { idx: number; text: string; answer: string; given: string | null; correct: number | null }
+      return {
+        idx: row.idx,
+        text: row.text,
+        answer: row.answer,
+        ...(row.given !== null && { given: row.given, correct: row.correct === 1 }),
+      }
+    })
+}
+
 // Génère et stocke le défi du jour au premier appel ; les appels suivants (ce jour-là) sortent
 // immédiatement. Un échec de génération nettoie la ligne pour autoriser une nouvelle tentative.
 async function ensureChallenge(db: DB, date: string): Promise<void> {
@@ -115,9 +137,7 @@ export function registerDailyRoutes(app: FastifyInstance, db: DB) {
       .prepare('SELECT correct_count AS correctCount, total_ms AS totalMs FROM daily_results WHERE date = ? AND user_id = ?')
       .get(date, user.id) as { correctCount: number; totalMs: number } | undefined
     if (result) {
-      const review = db
-        .prepare('SELECT idx, text, answer FROM daily_questions WHERE date = ? ORDER BY idx')
-        .all(date) as { idx: number; text: string; answer: string }[]
+      const review = reviewOf(db, date, user.id)
       return reply.send({
         date,
         theme,
@@ -131,12 +151,29 @@ export function registerDailyRoutes(app: FastifyInstance, db: DB) {
     const questions = db
       .prepare('SELECT id, idx, text FROM daily_questions WHERE date = ? ORDER BY idx')
       .all(date) as { id: number; idx: number; text: string }[]
-    return reply.send({ date, theme, alreadyPlayed: false, total: questions.length, questions, leaderboard })
+    // Réponses déjà enregistrées (partie interrompue) : le client reprend à la première question
+    // sans réponse, avec le chrono cumulé déjà écoulé.
+    const progress = db
+      .prepare(
+        'SELECT question_id AS questionId, response_ms AS responseMs FROM daily_answers WHERE date = ? AND user_id = ?'
+      )
+      .all(date, user.id) as { questionId: number; responseMs: number }[]
+    return reply.send({
+      date,
+      theme,
+      alreadyPlayed: false,
+      total: questions.length,
+      questions,
+      leaderboard,
+      answeredQuestionIds: progress.map((p) => p.questionId),
+      elapsedMs: progress.reduce((sum, p) => sum + p.responseMs, 0),
+    })
   })
 
-  // Soumission (une seule par jour) : le serveur valide chaque réponse et calcule le score, pour
-  // qu'un client ne puisse pas gonfler son résultat.
-  app.post('/api/daily/submit', async (req, reply) => {
+  // Réponse à une question (une seule par question, verrouillée dès réception) : le serveur
+  // valide et renvoie la correction immédiatement — sans risque de triche puisque la réponse du
+  // joueur est déjà enregistrée. À la dernière question, il calcule et fige le résultat du jour.
+  app.post('/api/daily/answer', async (req, reply) => {
     const user = userFromRequest(db, req)
     if (!user) return reply.code(401).send({ error: 'Non connecté.' })
     const date = todayString(db)
@@ -145,31 +182,43 @@ export function registerDailyRoutes(app: FastifyInstance, db: DB) {
     if (db.prepare('SELECT 1 FROM daily_results WHERE date = ? AND user_id = ?').get(date, user.id)) {
       return reply.code(409).send({ error: 'Tu as déjà joué le défi du jour.' })
     }
-    const body = (req.body ?? {}) as { answers?: { questionId?: unknown; text?: unknown; responseMs?: unknown }[] }
-    const submitted = Array.isArray(body.answers) ? body.answers : []
-    const questions = db
-      .prepare('SELECT id, idx, text, answer, accepted FROM daily_questions WHERE date = ? ORDER BY idx')
-      .all(date) as { id: number; idx: number; text: string; answer: string; accepted: string }[]
+    const body = (req.body ?? {}) as { questionId?: unknown; text?: unknown; responseMs?: unknown }
+    const question = db
+      .prepare('SELECT id, answer, accepted FROM daily_questions WHERE date = ? AND id = ?')
+      .get(date, Number(body.questionId)) as { id: number; answer: string; accepted: string } | undefined
+    if (!question) return reply.code(404).send({ error: 'Question introuvable.' })
+    if (
+      db.prepare('SELECT 1 FROM daily_answers WHERE date = ? AND user_id = ? AND question_id = ?').get(date, user.id, question.id)
+    ) {
+      return reply.code(409).send({ error: 'Tu as déjà répondu à cette question.' })
+    }
+    const given = typeof body.text === 'string' ? body.text : ''
+    const ms = Number(body.responseMs)
+    const clampedMs = Number.isFinite(ms) && ms > 0 ? Math.min(ms, MAX_QUESTION_MS) : 0
+    const correct = isMatch(given, question.answer, JSON.parse(question.accepted) as string[])
+    db.prepare(
+      'INSERT INTO daily_answers (date, user_id, question_id, text, response_ms, correct) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run(date, user.id, question.id, given, clampedMs, correct ? 1 : 0)
 
-    let correctCount = 0
-    let totalMs = 0
-    const review = questions.map((q) => {
-      const a = submitted.find((s) => Number(s.questionId) === q.id)
-      const given = typeof a?.text === 'string' ? a.text : ''
-      const ms = Number(a?.responseMs)
-      if (Number.isFinite(ms) && ms > 0) totalMs += Math.min(ms, MAX_QUESTION_MS)
-      const correct = isMatch(given, q.answer, JSON.parse(q.accepted) as string[])
-      if (correct) correctCount++
-      return { idx: q.idx, text: q.text, answer: q.answer, given, correct }
-    })
+    const total = (db.prepare('SELECT COUNT(*) AS n FROM daily_questions WHERE date = ?').get(date) as { n: number }).n
+    const answered = db
+      .prepare('SELECT COUNT(*) AS n, SUM(correct) AS ok, SUM(response_ms) AS ms FROM daily_answers WHERE date = ? AND user_id = ?')
+      .get(date, user.id) as { n: number; ok: number; ms: number }
+    if (answered.n < total) {
+      return reply.send({ correct, answer: question.answer, done: false })
+    }
+    // Dernière réponse : le résultat du jour est figé.
     db.prepare('INSERT INTO daily_results (date, user_id, correct_count, total_ms) VALUES (?, ?, ?, ?)').run(
-      date, user.id, correctCount, totalMs
+      date, user.id, answered.ok, answered.ms
     )
     const leaderboard = dailyLeaderboard(db, date)
     return reply.send({
-      total: questions.length,
-      result: { correctCount, totalMs, rank: rankOf(leaderboard, user.id) },
-      review,
+      correct,
+      answer: question.answer,
+      done: true,
+      total,
+      result: { correctCount: answered.ok, totalMs: answered.ms, rank: rankOf(leaderboard, user.id) },
+      review: reviewOf(db, date, user.id),
       leaderboard,
     })
   })
