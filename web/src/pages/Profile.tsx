@@ -8,6 +8,7 @@ import Loading from '../components/Loading'
 import AvatarWithLevel from '../components/AvatarWithLevel'
 import AvatarPicker from '../components/AvatarPicker'
 import WinStreak from '../components/WinStreak'
+import { levelFromXp } from '../level'
 
 type HistoryGame = { code: string; theme: string; date: string; score: number; rank: number }
 type AchievementDto = {
@@ -41,6 +42,7 @@ export default function Profile() {
 
   const totalScore = games.reduce((s, g) => s + g.score, 0)
   const wins = games.filter((g) => g.rank === 1).length
+  const { level, xpIntoLevel, xpForNextLevel, progress } = levelFromXp(totalScore)
 
   return (
     <PageTransition>
@@ -51,6 +53,26 @@ export default function Profile() {
           <WinStreak streak={user?.winStreak ?? 0} />
         </h1>
       </div>
+
+      <GlassCard className="mb-6">
+        <div className="mb-2 flex items-center justify-between gap-2 text-xs">
+          <span className="font-display font-bold tracking-widest text-neon-cyan uppercase">Niveau {level}</span>
+          <span className="text-slate-400 tabular-nums">
+            {xpIntoLevel.toLocaleString('fr-FR')} / {xpForNextLevel.toLocaleString('fr-FR')} XP
+          </span>
+        </div>
+        <div className="h-2.5 w-full overflow-hidden rounded-full bg-white/10">
+          <motion.div
+            className="h-full rounded-full bg-gradient-to-r from-neon-cyan to-neon-violet"
+            initial={{ width: 0 }}
+            animate={{ width: `${progress * 100}%` }}
+            transition={{ duration: 1, ease: 'easeOut' }}
+          />
+        </div>
+        <div className="mt-2 text-center text-xs text-slate-500">
+          Plus que {(xpForNextLevel - xpIntoLevel).toLocaleString('fr-FR')} XP jusqu'au niveau {level + 1}
+        </div>
+      </GlassCard>
 
       {user && (
         <GlassCard className="mb-6">
