@@ -76,10 +76,20 @@ const CALIBRATION_EXAMPLES = `- « Quelle ville est la plus peuplée du royaume 
 - « Quel nom de cinq lettres au singulier sert communément à désigner le chamois dans la chaîne des Pyrénées ? » → Isard
 - « Quel nom issu du latin signifiant "grand" désigne une bouteille en verre contenant 1,5 litre de liquide ? » → Magnum`
 
+// Mode plateau (« runs ») : les questions s'enchaînent en continu sans vote d'ambiguïté possible
+// (server/src/board.ts), donc réponse automatiquement validée ou comptée fausse — le style doit
+// donc privilégier la vitesse et l'absence totale d'ambiguïté plutôt que la richesse de l'énoncé.
+const FAST_MODE_RULES = `
+CONTRAINTE SUPPLÉMENTAIRE — MODE « PLATEAU » (règles impératives, en plus des précédentes) :
+- Énoncé COURT (une phrase, va droit au but, sans indice secondaire superflu) : le joueur doit lire et répondre en quelques secondes.
+- Réponse en 1 ou 2 mots maximum, totalement non ambiguë : aucune reformulation possible, un seul mot juste évident.
+- Il n'y a AUCUN repêchage humain : une réponse non reconnue automatiquement est comptée fausse. Bannis toute question dont la réponse pourrait s'écrire de plusieurs façons très différentes.`
+
 export function buildPrompt(
   theme: string | null,
   n: number,
-  exclude: ExcludeHistory = { factKeys: [], answers: [] }
+  exclude: ExcludeHistory = { factKeys: [], answers: [] },
+  fast = false
 ): string {
   const balanceHint =
     theme === null && exclude.overusedDomains?.length
@@ -108,6 +118,7 @@ NIVEAU DE DIFFICULTÉ ET STYLE (règles impératives) :
 - Chaque question est autoportante et enrichie d'un indice intégré (date, chiffre, précision, exemple, périphrase) qui permet de retrouver la réponse en réfléchissant.
 - La réponse est courte (1 à 4 mots), factuelle, non ambiguë, connue du grand public.
 - Interdit : questions à tiroirs, calculs, réponses obscures ou discutables, références à l'actualité récente ou datée (« hier soir », « cette année »...).
+${fast ? FAST_MODE_RULES : ''}
 
 ${examplesLabel}
 ${CALIBRATION_EXAMPLES}
@@ -234,22 +245,32 @@ export function splitIntoChunks(total: number, chunkSize: number): number[] {
 // appel), pour rester rapide et sous le timeout même pour de grosses parties. Un lot qui échoue
 // (timeout, JSON invalide…) ne fait pas échouer les autres : il contribue simplement 0 candidat,
 // et le manque éventuel est comblé par la passe de retry de `generateRound`.
-async function generateChunked(theme: string | null, total: number, exclude: ExcludeHistory): Promise<GeneratedQuestion[]> {
+async function generateChunked(
+  theme: string | null,
+  total: number,
+  exclude: ExcludeHistory,
+  fast = false
+): Promise<GeneratedQuestion[]> {
   const sizes = splitIntoChunks(total, CHUNK_SIZE)
   const results = await Promise.allSettled(
-    sizes.map((size) => runClaude(buildPrompt(theme, size, exclude)).then((out) => parseGenerationOutput(out, size)))
+    sizes.map((size) => runClaude(buildPrompt(theme, size, exclude, fast)).then((out) => parseGenerationOutput(out, size)))
   )
   return results.flatMap((r) => (r.status === 'fulfilled' ? r.value : []))
 }
 
-async function generateRound(theme: string | null, n: number, exclude: ExcludeHistory): Promise<GeneratedQuestion[]> {
+async function generateRound(
+  theme: string | null,
+  n: number,
+  exclude: ExcludeHistory,
+  fast = false
+): Promise<GeneratedQuestion[]> {
   const cappedExclude = {
     factKeys: exclude.factKeys.slice(0, MAX_PROMPT_EXCLUDE),
     answers: exclude.answers.slice(0, MAX_PROMPT_EXCLUDE),
     overusedDomains: exclude.overusedDomains,
   }
   const m = Math.max(n, Math.ceil(n * OVERSAMPLE_FACTOR), MIN_CANDIDATES)
-  const candidates = await generateChunked(theme, m, cappedExclude)
+  const candidates = await generateChunked(theme, m, cappedExclude, fast)
   let kept = filterUnseenQuestions(candidates, exclude)
   let allCandidates = candidates
   if (kept.length < n) {
@@ -264,7 +285,7 @@ async function generateRound(theme: string | null, n: number, exclude: ExcludeHi
       answers: retryExclude.answers.slice(0, MAX_PROMPT_EXCLUDE),
       overusedDomains: exclude.overusedDomains,
     }
-    const retryCandidates = await generateChunked(theme, missing, cappedRetryExclude)
+    const retryCandidates = await generateChunked(theme, missing, cappedRetryExclude, fast)
     allCandidates = [...candidates, ...retryCandidates]
     kept = [...kept, ...filterUnseenQuestions(retryCandidates, retryExclude)]
   }
@@ -288,9 +309,10 @@ async function generateRound(theme: string | null, n: number, exclude: ExcludeHi
 export function generateQuestions(
   theme: string | null,
   n: number,
-  exclude: ExcludeHistory = { factKeys: [], answers: [] }
+  exclude: ExcludeHistory = { factKeys: [], answers: [] },
+  fast = false
 ): Promise<GeneratedQuestion[]> {
-  return generateRound(theme, n, exclude)
+  return generateRound(theme, n, exclude, fast)
 }
 
 export type AwardsPlayerData = {

@@ -56,3 +56,52 @@ export const combo = (streak: number): void => {
     beep(523 * Math.pow(2, (i + steps - 2) / 4), 130, i * 65, 'triangle', 0.06)
   }
 }
+
+// --- Mode Plateau ------------------------------------------------------------------------
+
+// Petit cliquetis sec joué à chaque tumble visuel du dé 3D (rejoue le tirage serveur).
+export const diceTumble = (): void => beep(200 + Math.random() * 300, 45, 0, 'square', 0.03)
+
+// Pas du pion, un par case franchie pendant le déplacement.
+export const pawnStep = (): void => beep(340, 60, 0, 'square', 0.05)
+
+export const bonusChime = (): void => {
+  beep(880, 120)
+  beep(1320, 180, 90)
+}
+
+// Machine à sous : arpège rapide et brillant.
+export const jackpotChime = (): void => {
+  for (let i = 0; i < 6; i++) beep(660 + i * 110, 90, i * 55, 'triangle', 0.07)
+}
+
+export const trapBuzz = (): void => {
+  beep(180, 220, 0, 'sawtooth', 0.08)
+  beep(120, 260, 90, 'sawtooth', 0.07)
+}
+
+export const stealSwipe = (): void => {
+  beep(700, 80, 0, 'sawtooth', 0.05)
+  beep(300, 160, 70, 'sawtooth', 0.06)
+}
+
+export const rocketLaunch = (): void => {
+  for (let i = 0; i < 8; i++) beep(150 + i * 90, 70, i * 40, 'sawtooth', 0.05)
+}
+
+export const mysteryReveal = (): void => {
+  beep(440, 90, 0, 'triangle', 0.05)
+  beep(880, 220, 500, 'triangle', 0.07)
+}
+
+// Bip du décompte 3-2-1 avant un run (note plus aiguë sur le dernier "top départ").
+export const countdownBeep = (isLast = false): void => beep(isLast ? 990 : 660, isLast ? 260 : 140, 0, 'square', 0.06)
+
+// Réponse fausse en run (pas de "vote" dans ce mode : verdict immédiat).
+export const buzz = (): void => beep(220, 200, 0, 'sawtooth', 0.06)
+
+export const runEndHorn = (): void => {
+  beep(392, 220)
+  beep(392, 220, 240)
+  beep(523, 420, 480)
+}

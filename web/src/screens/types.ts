@@ -11,12 +11,37 @@ export type Player = {
 
 export type JokerId = 'first_letter' | 'extra_time' | 'lone_wolf'
 
+// Mode Plateau : types partagés avec le contrat serveur (server/src/board.ts / gameManager.ts).
+export type TileType = 'bonus_small' | 'bonus_big' | 'jackpot' | 'trap' | 'steal' | 'rocket' | 'mystery'
+
+export type BoardView = {
+  tiles: TileType[]
+  positions: Record<number, number>
+  timeBanks: Record<number, number>
+  turnOrder: number[]
+  currentTurnIdx: number
+  finishedOrder: number[]
+  deadline?: number
+}
+
+export type RunView = {
+  order: number[]
+  currentIdx: number
+  activeUserId: number
+  endsAt: number
+  paused: boolean
+  question?: { idx: number; text: string }
+  correctCount: Record<number, number>
+  bestStreak: Record<number, number>
+  currentStreak: number
+}
+
 export type GameState = {
   code: string
   theme: string
-  status: 'generating' | 'lobby' | 'question' | 'reveal' | 'finished' | 'failed'
+  status: 'generating' | 'lobby' | 'question' | 'reveal' | 'finished' | 'failed' | 'board' | 'run_intro' | 'run'
   hostUserId: number
-  mode: 'normal' | 'survival'
+  mode: 'normal' | 'survival' | 'board'
   numQuestions: number
   currentIndex: number
   players: Player[]
@@ -28,6 +53,8 @@ export type GameState = {
   votes?: VoteView[]
   error?: string
   jokerUsesLeft?: Partial<Record<JokerId, number>>
+  board?: BoardView
+  run?: RunView
 }
 
 export type VoteView = {

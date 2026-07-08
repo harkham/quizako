@@ -15,6 +15,13 @@ let clock: { t: number }
 const alice = { id: 0, pseudo: 'alice' }
 const bob = { id: 0, pseudo: 'bob' }
 const tick = () => new Promise((r) => setTimeout(r, 0))
+// Avance à la fois l'horloge injectée (clock.t, lue par this.now()) et les timers simulés de
+// vitest : nécessaire dès qu'un calcul serveur dépend de this.now() (armRunTimer, combo…), sinon
+// clock.t resterait figé pendant qu'un setTimeout simulé se déclenche « dans le futur ».
+async function advance(ms: number) {
+  clock.t += ms
+  await vi.advanceTimersByTimeAsync(ms)
+}
 
 beforeEach(() => {
   db = openDb(':memory:')
@@ -1638,6 +1645,209 @@ describe('combo — bonus de série', () => {
     m.submitAnswer(bob.id, code, 'R2')
     a = aliceResult(evts)
     expect([a.streak, a.bonus, a.points]).toEqual([0, 0, 0])
+  })
+})
+
+describe('mode plateau', () => {
+  // Fait tourner la phase plateau jusqu'à son terme en lançant le dé pour le joueur actif à
+  // chaque tour (sans se soucier des cases tirées) : synchrone, rollDice ne dépend d'aucun timer.
+  function rollBoardUntilDone(m: GameManager, code: string, anyUserId: number) {
+    for (let i = 0; i < 300; i++) {
+      const state = m.getState(code, anyUserId)
+      if (state.status !== 'board') return
+      const b = state.board!
+      m.rollBoard(b.turnOrder[b.currentTurnIdx], code)
+    }
+    throw new Error('Le plateau ne s’est pas terminé après 300 lancers.')
+  }
+
+  async function readyBoardGame(m: GameManager): Promise<string> {
+    const { code } = m.createGame(alice, 'x', 0, 'board')
+    m.joinGame(bob, code)
+    m.startGame(alice.id, code)
+    await tick()
+    return code
+  }
+
+  // Variante à utiliser quand les timers simulés doivent être actifs dès la création de la partie
+  // (le tout premier timer de tour/run, sinon, serait un vrai setTimeout hors de portée de
+  // vi.advanceTimersByTimeAsync). vi.useFakeTimers() doit avoir été appelé avant l'appel.
+  async function readyBoardGameFake(m: GameManager): Promise<string> {
+    const { code } = m.createGame(alice, 'x', 0, 'board')
+    m.joinGame(bob, code)
+    m.startGame(alice.id, code)
+    await vi.advanceTimersByTimeAsync(0) // laisse la génération (déjà résolue) se propager
+    return code
+  }
+
+  it('cycle complet lobby → plateau → runs → finished, combo et score persisté ×100', async () => {
+    const gen = vi.fn(async () =>
+      Array.from({ length: 5 }, (_, i) => ({ text: `Q${i}`, answer: `R${i}`, accepted: [] }))
+    )
+    const m = new GameManager(db, { generate: gen, now: () => clock.t })
+    const evts: ManagerEvent[] = []
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    const lastOf = (event: string) => [...evts].reverse().find((e) => e.event === event)
+
+    vi.useFakeTimers()
+    try {
+      const code = await readyBoardGameFake(m)
+      expect(m.getState(code, alice.id).status).toBe('board')
+      // Le premier lot de questions (5) est prêt avant même le début du plateau (spec : au moins
+      // un lot d'avance dès le lancement).
+      expect(gen).toHaveBeenCalledWith('x', 5, { factKeys: [], answers: [] }, true)
+
+      rollBoardUntilDone(m, code, alice.id)
+      const phaseEnd = lastOf('board:phase_end')!.payload as { runOrder: number[] }
+      // Ne pas trier en place : runOrder partage sa référence avec l'état interne du run (game.run.order).
+      expect([...phaseEnd.runOrder].sort()).toEqual([alice.id, bob.id].sort())
+      expect(m.getState(code, alice.id).status).toBe('run_intro')
+
+      // Le texte de chaque question suit le format Q{i} -> réponse R{i} : on répond toujours en
+      // fonction de la question réellement servie plutôt que de supposer un index fixe, car la
+      // file de questions est partagée et consommée en continu entre les runs des deux joueurs.
+      const answerFor = (text: string) => `R${text.slice(1)}`
+
+      // --- Run du 1er joueur (banque la plus faible) : 3 bonnes réponses -> combo +3 s ---
+      await advance(4_000) // RUN_INTRO_MS
+      let state = m.getState(code, alice.id)
+      expect(state.status).toBe('run')
+      const runnerA = state.run!.activeUserId
+      expect(state.run!.question).toBeDefined()
+
+      m.submitRunAnswer(runnerA, code, answerFor(state.run!.question!.text), false)
+      state = m.getState(code, alice.id)
+      m.submitRunAnswer(runnerA, code, answerFor(state.run!.question!.text), false)
+      const verdictBeforeCombo = lastOf('run:verdict')!.payload as { streak: number; comboBonusMs?: number }
+      expect(verdictBeforeCombo.comboBonusMs).toBeUndefined()
+      state = m.getState(code, alice.id)
+      m.submitRunAnswer(runnerA, code, answerFor(state.run!.question!.text), false) // 3e bonne réponse d'affilée -> combo
+      const comboVerdict = lastOf('run:verdict')!.payload as {
+        correctCount: number
+        streak: number
+        comboBonusMs?: number
+      }
+      expect(comboVerdict).toMatchObject({ correctCount: 3, streak: 3, comboBonusMs: 3_000 })
+      expect(lastOf('run:tick_sync')).toBeDefined()
+
+      state = m.getState(code, alice.id)
+      const remainingA = state.run!.endsAt - clock.t
+      await advance(remainingA) // chrono du 1er run à 0 -> endRun -> run_intro du 2e joueur
+      const endA = lastOf('run:end')!.payload as { userId: number; correctCount: number }
+      expect(endA).toMatchObject({ userId: runnerA, correctCount: 3 })
+
+      // --- Run du 2e joueur : 1 bonne réponse, puis fin de partie ---
+      expect(m.getState(code, alice.id).status).toBe('run_intro')
+      await advance(4_000)
+      state = m.getState(code, alice.id)
+      expect(state.status).toBe('run')
+      const runnerB = state.run!.activeUserId
+      expect(runnerB).not.toBe(runnerA)
+      m.submitRunAnswer(runnerB, code, answerFor(state.run!.question!.text), false)
+      state = m.getState(code, alice.id)
+      const remainingB = state.run!.endsAt - clock.t
+      await advance(remainingB)
+
+      const finished = lastOf('game:finished')!.payload as {
+        ranking: { userId: number; rank: number; score: number }[]
+        review: unknown[]
+      }
+      expect(finished.review).toEqual([])
+      const rankA = finished.ranking.find((r) => r.userId === runnerA)!
+      const rankB = finished.ranking.find((r) => r.userId === runnerB)!
+      expect(rankA.rank).toBe(1) // 3 bonnes réponses > 1
+      expect(rankA.score).toBe(300) // 3 × 100
+      expect(rankB.rank).toBe(2)
+      expect(rankB.score).toBe(100) // 1 × 100
+      expect(() => m.getState(code, alice.id)).toThrow('Partie introuvable.')
+
+      const gameId = (db.prepare('SELECT id FROM games WHERE code = ?').get(code) as { id: number }).id
+      const rows = db
+        .prepare('SELECT user_id AS userId, score, rank FROM game_players WHERE game_id = ?')
+        .all(gameId) as { userId: number; score: number; rank: number }[]
+      expect(rows.find((r) => r.userId === runnerA)).toMatchObject({ score: 300, rank: 1 })
+      expect(rows.find((r) => r.userId === runnerB)).toMatchObject({ score: 100, rank: 2 })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('anti-AFK : lance automatiquement le dé après 15 s d’inaction', async () => {
+    vi.useFakeTimers()
+    try {
+      const code = await readyBoardGameFake(manager)
+      const before = manager.getState(code, alice.id).board!
+      const activeUserId = before.turnOrder[before.currentTurnIdx]
+      await advance(15_000)
+      const rolled = last('board:rolled')!.payload as { userId: number; auto: boolean }
+      expect(rolled).toMatchObject({ userId: activeUserId, auto: true })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('déconnexion pendant son propre tour : lancer automatique immédiat, sans attendre 15 s', async () => {
+    const code = await readyBoardGame(manager)
+    const before = manager.getState(code, alice.id).board!
+    const activeUserId = before.turnOrder[before.currentTurnIdx]
+    manager.setConnected(activeUserId, code, false)
+    const rolled = last('board:rolled')!.payload as { userId: number; auto: boolean }
+    expect(rolled).toMatchObject({ userId: activeUserId, auto: true })
+  })
+
+  it('rejette board:roll si ce n’est pas le tour du joueur', async () => {
+    const code = await readyBoardGame(manager)
+    const state = manager.getState(code, alice.id)
+    const inactiveUserId = state.board!.turnOrder[(state.board!.currentTurnIdx + 1) % state.board!.turnOrder.length]
+    expect(() => manager.rollBoard(inactiveUserId, code)).toThrow(/tour/)
+  })
+
+  it('limite à 8 joueurs maximum', async () => {
+    const { code } = manager.createGame(alice, 'x', 0, 'board')
+    manager.joinGame(bob, code)
+    for (let i = 0; i < 6; i++) {
+      const r = db.prepare("INSERT INTO users (pseudo, password_hash) VALUES (?, 'h')").run(`p${i}`)
+      manager.joinGame({ id: Number(r.lastInsertRowid), pseudo: `p${i}` }, code)
+    }
+    expect(manager.getState(code, alice.id).players).toHaveLength(8)
+    const extra = db.prepare("INSERT INTO users (pseudo, password_hash) VALUES ('extra', 'h')").run()
+    expect(() => manager.joinGame({ id: Number(extra.lastInsertRowid), pseudo: 'extra' }, code)).toThrow(/complète/)
+  })
+
+  it('file de questions vide en plein run : chrono en pause puis reprise après génération', async () => {
+    let resolveExtra: ((qs: { text: string; answer: string; accepted: string[] }[]) => void) | undefined
+    let callCount = 0
+    const gen = vi.fn(async () => {
+      callCount += 1
+      if (callCount === 1) return [{ text: 'Q1', answer: 'R1', accepted: [] }, { text: 'Q2', answer: 'R2', accepted: [] }]
+      return new Promise<{ text: string; answer: string; accepted: string[] }[]>((r) => {
+        resolveExtra = r
+      })
+    })
+    const m = new GameManager(db, { generate: gen, now: () => clock.t })
+    const evts: ManagerEvent[] = []
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    const lastOf = (event: string) => [...evts].reverse().find((e) => e.event === event)
+
+    vi.useFakeTimers()
+    try {
+      const code = await readyBoardGameFake(m)
+      rollBoardUntilDone(m, code, alice.id)
+      await advance(4_000)
+      const activeUserId = m.getState(code, alice.id).run!.activeUserId
+      m.submitRunAnswer(activeUserId, code, 'R1', false) // consomme Q1
+      m.submitRunAnswer(activeUserId, code, 'R2', false) // consomme Q2 -> file vide -> pause
+      expect(m.getState(code, alice.id).run!.paused).toBe(true)
+      expect(lastOf('run:paused')).toBeDefined()
+      expect(m.getState(code, alice.id).status).toBe('run') // pas un échec, juste en pause
+
+      resolveExtra!([{ text: 'Q3', answer: 'R3', accepted: [] }])
+      await vi.advanceTimersByTimeAsync(0)
+      expect(m.getState(code, alice.id).run!.paused).toBe(false)
+      expect(lastOf('run:resumed')).toBeDefined()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

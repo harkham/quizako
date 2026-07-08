@@ -58,7 +58,7 @@ export function attachSockets(app: FastifyInstance, db: DB, manager: GameManager
           jokers,
         }: {
           theme: string
-          mode?: 'normal' | 'survival'
+          mode?: 'normal' | 'survival' | 'board'
           numQuestions?: number
           lives?: number
           jokers?: Partial<Record<JokerId, number>>
@@ -66,7 +66,7 @@ export function attachSockets(app: FastifyInstance, db: DB, manager: GameManager
         ack?: Ack
       ) =>
         safe(() => {
-          const m = mode === 'survival' ? 'survival' : 'normal'
+          const m = mode === 'survival' ? 'survival' : mode === 'board' ? 'board' : 'normal'
           const { code } = manager.createGame(
             user,
             theme,
@@ -108,6 +108,10 @@ export function attachSockets(app: FastifyInstance, db: DB, manager: GameManager
     )
     socket.on('host:next', ({ code }: { code: string }, ack?: Ack) => safe(() => manager.next(user.id, code))(ack))
     socket.on('game:retry', ({ code }: { code: string }, ack?: Ack) => safe(() => manager.retryGeneration(user.id, code))(ack))
+    socket.on('board:roll', ({ code }: { code: string }, ack?: Ack) => safe(() => manager.rollBoard(user.id, code))(ack))
+    socket.on('run:answer', ({ code, text, skip }: { code: string; text?: string; skip?: boolean }, ack?: Ack) =>
+      safe(() => manager.submitRunAnswer(user.id, code, String(text ?? ''), Boolean(skip)))(ack)
+    )
 
     socket.on('reaction:send', (payload: { code?: unknown; emoji?: unknown } | null, ack?: Ack) =>
       safe(() => {

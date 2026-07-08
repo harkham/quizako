@@ -7,10 +7,22 @@ import { checkNewlyUnlocked, type AchievementProgress } from './achievements.js'
 import { JOKERS, activateJoker, EXTRA_TIME_MS, type JokerId } from './jokers.js'
 import type { Award, AwardsPlayerData, ExcludeHistory, GeneratedQuestion } from './generation.js'
 import { normalizeText } from './generation.js'
+import {
+  BASE_TIME_MS,
+  FINISH_POS,
+  START_POS,
+  computeRunOrder,
+  finishBonus,
+  generateBoard,
+  rankBoardPlayers,
+  resolveTileEffect,
+  shuffle,
+  type TileType,
+} from './board.js'
 
 export type ManagerEvent = { code: string; event: string; payload: unknown; toUserId?: number }
-export type GameMode = 'normal' | 'survival'
-export type GameStatus = 'generating' | 'lobby' | 'question' | 'reveal' | 'finished' | 'failed'
+export type GameMode = 'normal' | 'survival' | 'board'
+export type GameStatus = 'generating' | 'lobby' | 'question' | 'reveal' | 'finished' | 'failed' | 'board' | 'run_intro' | 'run'
 export type PlayerView = {
   userId: number
   pseudo: string
@@ -33,6 +45,29 @@ export type VoteView = {
   no: number
   voted: boolean
 }
+// Projection publique de l'état du plateau (game:state) : mêmes données que LiveGame.board, sans
+// le timer, avec un deadline absolu (comme endsAt) pour la resynchronisation d'un client qui
+// rejoint en cours de partie.
+export type BoardView = {
+  tiles: TileType[]
+  positions: Record<number, number>
+  timeBanks: Record<number, number>
+  turnOrder: number[]
+  currentTurnIdx: number
+  finishedOrder: number[]
+  deadline?: number
+}
+export type RunView = {
+  order: number[]
+  currentIdx: number
+  activeUserId: number
+  endsAt: number
+  paused: boolean
+  question?: { idx: number; text: string }
+  correctCount: Record<number, number>
+  bestStreak: Record<number, number>
+  currentStreak: number
+}
 export type GameState = {
   code: string
   theme: string
@@ -50,6 +85,8 @@ export type GameState = {
   livesTotal?: number
   playerLives?: Record<number, number>
   jokerUsesLeft?: Partial<Record<JokerId, number>>
+  board?: BoardView
+  run?: RunView
 }
 
 type LiveAnswer = {
@@ -113,6 +150,32 @@ type LiveGame = {
   // Horodatage de la dernière action joueur (création, réponse, vote, next…), rafraîchi par
   // mustGet. Sert à la purge des parties abandonnées (cf. purgeIdleGames).
   lastActivityAt: number
+  // Mode 'board' uniquement : état de la phase plateau, puis état des runs (voir startBoardPhase /
+  // endBoardPhase). Absents dans les autres modes.
+  board?: {
+    tiles: TileType[]
+    positions: Map<number, number>
+    timeBanks: Map<number, number>
+    turnOrder: number[]
+    currentTurnIdx: number
+    finishedOrder: number[]
+    rollTimer?: ReturnType<typeof setTimeout>
+    rollDeadline?: number
+  }
+  run?: {
+    order: number[]
+    currentIdx: number
+    activeUserId: number
+    endsAt: number
+    timer?: ReturnType<typeof setTimeout>
+    paused: boolean
+    pausedRemainingMs?: number
+    correctCount: Map<number, number>
+    bestStreak: Map<number, number>
+    currentStreak: number
+    questionCursor: number
+    currentQuestion?: { idx: number; text: string }
+  }
 }
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -139,9 +202,21 @@ const OVERUSED_DOMAIN_THRESHOLD = 6
 // partie réellement en cours (25 s par question, votes de 15 s).
 const IDLE_GAME_TTL_MS = 60 * 60_000
 const PURGE_INTERVAL_MS = 10 * 60_000
+// Mode plateau : au-delà de 8 joueurs le plateau devient illisible (hypothèse de la spec).
+const BOARD_MAX_PLAYERS = 8
+// Anti-AFK : lancer automatique du dé par le serveur si le joueur actif ne joue pas sous 15 s.
+const BOARD_ROLL_TIMEOUT_MS = 15_000
+// Génération à la volée pendant la phase plateau : viser 3 lots d'avance (temps de génération
+// gratuit pendant que les joueurs lancent le dé).
+const BOARD_BATCHES_AHEAD = 3
+// Interlude avant un run (« Au tour de {pseudo}… » + décompte 3-2-1), durée fixe côté serveur.
+const RUN_INTRO_MS = 4_000
+// Combo : 3 bonnes réponses d'affilée (répétable tous les 3) ajoutent 3 s au chrono du run en cours.
+const COMBO_STREAK_STEP = 3
+const COMBO_BONUS_MS = 3_000
 
 export type ManagerOptions = {
-  generate: (theme: string | null, n: number, exclude: ExcludeHistory) => Promise<GeneratedQuestion[]>
+  generate: (theme: string | null, n: number, exclude: ExcludeHistory, fast?: boolean) => Promise<GeneratedQuestion[]>
   generateAwards?: (players: AwardsPlayerData[]) => Promise<Award[]>
   questionMs?: number
   voteMs?: number
@@ -171,6 +246,8 @@ export class GameManager extends EventEmitter {
     for (const game of this.games.values()) {
       if (game.lastActivityAt > cutoff) continue
       clearTimeout(game.timer)
+      clearTimeout(game.board?.rollTimer)
+      clearTimeout(game.run?.timer)
       for (const vote of game.activeVotes.values()) clearTimeout(vote.timer)
       this.games.delete(game.code)
     }
@@ -340,6 +417,9 @@ export class GameManager extends EventEmitter {
         throw new Error(`Nombre de vies entre ${SURVIVAL_MIN_LIVES} et ${SURVIVAL_MAX_LIVES}.`)
       }
       survivalLives = Math.floor(lives!)
+    } else if (mode === 'board') {
+      // Ni numQuestions ni lives ne s'appliquent au mode plateau (24 cases fixes, non
+      // configurable en V1) : ignorés silencieusement s'ils sont fournis.
     } else {
       n = Math.floor(numQuestions)
       if (!Number.isFinite(n) || n < 1 || n > 20) throw new Error('Nombre de questions entre 1 et 20.')
@@ -462,10 +542,10 @@ export class GameManager extends EventEmitter {
     game.error = undefined
     this.updateDbStatus(game, 'generating')
     this.send(game.code, 'generation:status', { status: 'generating' })
-    const n = game.mode === 'survival' ? SURVIVAL_BATCH_SIZE : game.numQuestions
+    const n = game.mode === 'survival' || game.mode === 'board' ? SURVIVAL_BATCH_SIZE : game.numQuestions
     const exclude = this.recentExclusions(game)
     this.opts
-      .generate(game.randomTheme ? null : game.theme, n, exclude)
+      .generate(game.randomTheme ? null : game.theme, n, exclude, ...(game.mode === 'board' ? [true] : []))
       .then((qs) => {
         if (!this.isLive(game)) return
         this.appendQuestions(game, qs)
@@ -488,11 +568,15 @@ export class GameManager extends EventEmitter {
     if (game.mode === 'survival') {
       for (const p of game.players.values()) game.lives.set(p.userId, game.livesTotal)
     }
+    if (game.mode === 'board') {
+      this.startBoardPhase(game)
+      return
+    }
     this.startQuestion(game, 0)
   }
 
   private appendQuestions(game: LiveGame, qs: GeneratedQuestion[]) {
-    if (game.mode !== 'survival') this.db.prepare('DELETE FROM questions WHERE game_id = ?').run(game.id)
+    if (game.mode !== 'survival' && game.mode !== 'board') this.db.prepare('DELETE FROM questions WHERE game_id = ?').run(game.id)
     const insert = this.db.prepare(
       'INSERT INTO questions (game_id, idx, text, answer, accepted, fact_key, answer_normalized, domain) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
     )
@@ -517,7 +601,7 @@ export class GameManager extends EventEmitter {
     if (game.pendingBatch) return game.pendingBatch
     const exclude = this.recentExclusions(game)
     const promise = this.opts
-      .generate(game.randomTheme ? null : game.theme, SURVIVAL_BATCH_SIZE, exclude)
+      .generate(game.randomTheme ? null : game.theme, SURVIVAL_BATCH_SIZE, exclude, ...(game.mode === 'board' ? [true] : []))
       .then((qs) => {
         this.appendQuestions(game, qs)
       })
@@ -554,6 +638,11 @@ export class GameManager extends EventEmitter {
     const game = this.mustGet(code)
     this.mustBeHost(game, userId)
     if (game.status !== 'failed') throw new Error('La génération n’a pas échoué.')
+    if (game.mode === 'board' && game.run) {
+      game.error = undefined
+      this.waitForRunBatch(game)
+      return
+    }
     if (game.mode === 'survival' && game.currentIndex >= 0) {
       this.awaitNextBatch(game, game.currentIndex + 1)
       return
@@ -571,6 +660,9 @@ export class GameManager extends EventEmitter {
     }
     if (game.status !== 'lobby' && game.status !== 'generating') {
       throw new Error('La partie a déjà commencé.')
+    }
+    if (game.mode === 'board' && game.players.size >= BOARD_MAX_PLAYERS) {
+      throw new Error(`Cette partie est complète (${BOARD_MAX_PLAYERS} joueurs max).`)
     }
     this.addPlayer(game, user)
   }
@@ -701,6 +793,17 @@ export class GameManager extends EventEmitter {
   // finalisation de la question comme pour toute réponse fausse.
   reportWindowLeft(userId: number, code: string) {
     const game = this.mustGet(code)
+    if (game.mode === 'board') {
+      if (game.status !== 'run') return
+      const r = game.run!
+      if (r.activeUserId !== userId || r.paused || !r.currentQuestion) return
+      const player = game.players.get(userId)
+      if (!player) return
+      this.send(code, 'player:forfeited', { userId, pseudo: player.pseudo, avatar: player.avatar, penalty: 'zero_points' })
+      const q = game.questions[r.currentQuestion.idx]
+      this.recordRunAnswer(game, q, '', false)
+      return
+    }
     if (game.status !== 'question') return
     const player = game.players.get(userId)
     if (!player) return
@@ -1070,7 +1173,9 @@ export class GameManager extends EventEmitter {
   private finishGame(game: LiveGame) {
     game.status = 'finished'
     const ranking = this.ranking(game)
-    const review = this.reviewOf(game)
+    // Mode plateau : reviewOf() relirait aussi les questions générées d'avance mais jamais
+    // servies (file commune, génération 3 lots en avance) — review vide, awards IA hors scope V1.
+    const review = game.mode === 'board' ? [] : this.reviewOf(game)
     const upd = this.db.prepare('UPDATE game_players SET score = ?, rank = ? WHERE game_id = ? AND user_id = ?')
     // Série de victoires consécutives : +1 pour le(s) gagnant(s) (y compris ex-aequo),
     // remise à 0 pour les autres. Une partie solo (aucun adversaire) ne modifie rien.
@@ -1089,7 +1194,7 @@ export class GameManager extends EventEmitter {
     // "finished"), c'est donc bien le total d'avant-partie recherché pour l'animation du podium.
     const rankingWithXp = ranking.map(({ totalScore, ...r }) => ({ ...r, xpBefore: totalScore, xpAfter: totalScore + r.score }))
     this.send(game.code, 'game:finished', { ranking: rankingWithXp, review })
-    this.runAwards(game)
+    if (game.mode !== 'board') this.runAwards(game)
     this.games.delete(game.code)
   }
 
@@ -1159,6 +1264,7 @@ export class GameManager extends EventEmitter {
 
   private ranking(game: LiveGame) {
     if (game.mode === 'survival') return this.survivalRanking(game)
+    if (game.mode === 'board') return this.boardRanking(game)
     const players = [...game.players.values()]
     return players
       .slice()
@@ -1206,6 +1312,327 @@ export class GameManager extends EventEmitter {
     if (!game || !p) return
     p.connected = connected
     this.send(game.code, 'lobby:update', { players: [...game.players.values()] })
+    // Déconnexion pendant son propre tour de plateau : lancer automatiquement, immédiatement
+    // (pas d'attente des 15 s d'anti-AFK), pour ne jamais bloquer la table.
+    if (!connected && game.status === 'board' && this.activeBoardPlayer(game) === userId) {
+      this.rollDice(game, userId, true)
+    }
+  }
+
+  // --- Mode plateau -----------------------------------------------------------------------
+
+  private startBoardPhase(game: LiveGame) {
+    const tiles = generateBoard()
+    const turnOrder = shuffle([...game.players.keys()])
+    game.board = {
+      tiles,
+      positions: new Map(turnOrder.map((id) => [id, START_POS])),
+      timeBanks: new Map(turnOrder.map((id) => [id, BASE_TIME_MS])),
+      turnOrder,
+      currentTurnIdx: 0,
+      finishedOrder: [],
+    }
+    game.status = 'board'
+    // Génération à la volée pendant que les joueurs lancent le dé : temps masqué, gratuit.
+    this.ensureBoardAhead(game, BOARD_BATCHES_AHEAD)
+    this.armTurn(game)
+  }
+
+  // Chaîne batchesAhead générations successives en tâche de fond (ensureNextBatch dédoublonne
+  // déjà les appels concurrents via pendingBatch). Best-effort : un échec ici n'interrompt rien,
+  // la vraie gestion d'erreur a lieu à la consommation (waitForRunBatch, cf. file vide en run).
+  private ensureBoardAhead(game: LiveGame, batchesAhead: number) {
+    if (batchesAhead <= 0) return
+    this.ensureNextBatch(game)
+      .then(() => {
+        if (!this.isLive(game)) return
+        this.ensureBoardAhead(game, batchesAhead - 1)
+      })
+      .catch(() => {})
+  }
+
+  private activeBoardPlayer(game: LiveGame): number {
+    const b = game.board!
+    return b.turnOrder[b.currentTurnIdx]
+  }
+
+  // Passe au prochain joueur non encore arrivé (les tours des joueurs arrivés sont sautés).
+  private advanceBoardTurn(game: LiveGame) {
+    const b = game.board!
+    const n = b.turnOrder.length
+    for (let i = 0; i < n; i++) {
+      b.currentTurnIdx = (b.currentTurnIdx + 1) % n
+      if (!b.finishedOrder.includes(b.turnOrder[b.currentTurnIdx])) return
+    }
+  }
+
+  private armTurn(game: LiveGame) {
+    const b = game.board!
+    clearTimeout(b.rollTimer)
+    const userId = this.activeBoardPlayer(game)
+    const player = game.players.get(userId)!
+    b.rollDeadline = this.now() + BOARD_ROLL_TIMEOUT_MS
+    this.send(game.code, 'board:turn', { userId, deadline: b.rollDeadline })
+    // Joueur déconnecté : lancer automatique immédiat, pas d'attente des 15 s.
+    if (!player.connected) {
+      this.rollDice(game, userId, true)
+      return
+    }
+    b.rollTimer = setTimeout(() => this.rollDice(game, userId, true), BOARD_ROLL_TIMEOUT_MS)
+    b.rollTimer.unref?.()
+  }
+
+  rollBoard(userId: number, code: string) {
+    const game = this.mustGet(code)
+    if (game.status !== 'board') throw new Error('Ce n’est pas la phase plateau.')
+    if (!game.players.has(userId)) throw new Error('Vous n’êtes pas dans cette partie.')
+    if (this.activeBoardPlayer(game) !== userId) throw new Error('Ce n’est pas votre tour.')
+    this.rollDice(game, userId, false)
+  }
+
+  private rollDice(game: LiveGame, userId: number, auto: boolean) {
+    const b = game.board!
+    clearTimeout(b.rollTimer)
+    const die = 1 + randomInt(6)
+    const from = b.positions.get(userId) ?? START_POS
+    const to = Math.min(from + die, FINISH_POS)
+    let tile: TileType | undefined
+    let effect: { type: TileType; deltaMs: number; targetUserId?: number; bounceTo?: number } | undefined
+    let finalPos = to
+    if (to < FINISH_POS) {
+      tile = b.tiles[to - 1]
+      const result = resolveTileEffect({ tiles: b.tiles, landingPos: to, userId, timeBanks: Object.fromEntries(b.timeBanks) })
+      for (const [id, ms] of Object.entries(result.timeBanks)) b.timeBanks.set(Number(id), ms)
+      finalPos = result.bounceTo !== undefined ? Math.min(result.bounceTo, FINISH_POS) : to
+      effect = { type: result.resolvedType, deltaMs: result.deltaMs, targetUserId: result.targetUserId, bounceTo: result.bounceTo }
+    }
+    b.positions.set(userId, finalPos)
+    this.send(game.code, 'board:rolled', {
+      userId,
+      die,
+      from,
+      to,
+      tile,
+      effect,
+      timeBanks: Object.fromEntries(b.timeBanks),
+      auto,
+    })
+    if (finalPos >= FINISH_POS) {
+      b.finishedOrder.push(userId)
+      const rank = b.finishedOrder.length - 1
+      const bonusMs = finishBonus(rank)
+      if (bonusMs > 0) b.timeBanks.set(userId, (b.timeBanks.get(userId) ?? 0) + bonusMs)
+      this.send(game.code, 'board:finished_player', { userId, rank: rank + 1, bonusMs })
+    }
+    if (b.finishedOrder.length === b.turnOrder.length) {
+      this.endBoardPhase(game)
+      return
+    }
+    this.advanceBoardTurn(game)
+    this.armTurn(game)
+  }
+
+  private endBoardPhase(game: LiveGame) {
+    const b = game.board!
+    clearTimeout(b.rollTimer)
+    const timeBanks = Object.fromEntries(b.timeBanks)
+    const order = computeRunOrder(timeBanks, b.turnOrder)
+    this.send(game.code, 'board:phase_end', { timeBanks, runOrder: order })
+    game.run = {
+      order,
+      currentIdx: -1,
+      activeUserId: order[0],
+      endsAt: 0,
+      paused: false,
+      correctCount: new Map(order.map((id) => [id, 0])),
+      bestStreak: new Map(order.map((id) => [id, 0])),
+      currentStreak: 0,
+      questionCursor: 0,
+    }
+    this.startNextRun(game)
+  }
+
+  private startNextRun(game: LiveGame) {
+    const r = game.run!
+    r.currentIdx += 1
+    if (r.currentIdx >= r.order.length) {
+      this.finishGame(game)
+      return
+    }
+    const userId = r.order[r.currentIdx]
+    r.activeUserId = userId
+    r.currentStreak = 0
+    const timeBankMs = game.board!.timeBanks.get(userId) ?? BASE_TIME_MS
+    game.status = 'run_intro'
+    this.send(game.code, 'run:intro', { userId, timeBankMs, position: r.currentIdx + 1, total: r.order.length })
+    clearTimeout(r.timer)
+    r.timer = setTimeout(() => {
+      if (!this.isLive(game)) return
+      this.beginRun(game, timeBankMs)
+    }, RUN_INTRO_MS)
+    r.timer.unref?.()
+  }
+
+  private beginRun(game: LiveGame, timeBankMs: number) {
+    const r = game.run!
+    game.status = 'run'
+    r.endsAt = this.now() + timeBankMs
+    r.paused = false
+    this.send(game.code, 'run:tick_sync', { endsAt: r.endsAt })
+    this.armRunTimer(game)
+    this.serveNextQuestion(game)
+  }
+
+  private armRunTimer(game: LiveGame) {
+    const r = game.run!
+    clearTimeout(r.timer)
+    const remaining = Math.max(0, r.endsAt - this.now())
+    r.timer = setTimeout(() => this.endRun(game), remaining)
+    r.timer.unref?.()
+  }
+
+  // File de questions commune et consommable : chaque question servie (à n'importe quel joueur,
+  // au fil des runs successifs) avance le curseur global, jamais réutilisée.
+  private serveNextQuestion(game: LiveGame) {
+    const r = game.run!
+    if (r.paused) return
+    if (r.questionCursor >= game.questions.length) {
+      this.pauseRun(game)
+      return
+    }
+    const idx = r.questionCursor
+    r.questionCursor += 1
+    const q = game.questions[idx]
+    r.currentQuestion = { idx, text: q.text }
+    this.send(game.code, 'run:question', { idx, text: q.text })
+    if (game.questions.length - r.questionCursor < SURVIVAL_BATCH_SIZE) {
+      this.ensureNextBatch(game).catch(() => {})
+    }
+  }
+
+  // Cas dégradé (ne doit presque jamais arriver) : la file de questions est vide en plein run.
+  // Le chrono est mis en pause (timer arrêté, temps restant mémorisé) le temps de générer un lot.
+  private pauseRun(game: LiveGame) {
+    const r = game.run!
+    if (r.paused) return
+    clearTimeout(r.timer)
+    r.paused = true
+    r.pausedRemainingMs = Math.max(0, r.endsAt - this.now())
+    this.send(game.code, 'run:paused', {})
+    this.waitForRunBatch(game)
+  }
+
+  private waitForRunBatch(game: LiveGame) {
+    this.ensureNextBatch(game)
+      .then(() => {
+        if (!this.isLive(game)) return
+        this.resumeRun(game)
+      })
+      .catch((err: unknown) => {
+        if (!this.isLive(game)) return
+        game.status = 'failed'
+        game.error = err instanceof Error ? err.message : String(err)
+        this.updateDbStatus(game, 'failed')
+        this.send(game.code, 'generation:status', { status: 'failed', error: game.error })
+      })
+  }
+
+  private resumeRun(game: LiveGame) {
+    const r = game.run!
+    if (!r.paused) return
+    r.paused = false
+    r.endsAt = this.now() + (r.pausedRemainingMs ?? 0)
+    r.pausedRemainingMs = undefined
+    this.send(game.code, 'run:resumed', { endsAt: r.endsAt })
+    this.armRunTimer(game)
+    this.serveNextQuestion(game)
+  }
+
+  submitRunAnswer(userId: number, code: string, text: string, skip: boolean) {
+    const game = this.mustGet(code)
+    if (game.status !== 'run') throw new Error('Pas de run en cours.')
+    const r = game.run!
+    if (r.activeUserId !== userId) throw new Error('Ce n’est pas votre run.')
+    if (r.paused) throw new Error('Le run est en pause (génération en cours).')
+    if (!r.currentQuestion) throw new Error('Pas de question en cours.')
+    const q = game.questions[r.currentQuestion.idx]
+    const correct = !skip && isMatch(text, q.answer, q.accepted)
+    this.recordRunAnswer(game, q, text, correct)
+  }
+
+  private recordRunAnswer(
+    game: LiveGame,
+    q: { id: number; text: string; answer: string; accepted: string[] },
+    text: string,
+    correct: boolean
+  ) {
+    const r = game.run!
+    const userId = r.activeUserId
+    this.db
+      .prepare('INSERT INTO answers (question_id, user_id, text, status, response_ms, points) VALUES (?, ?, ?, ?, 0, ?)')
+      .run(q.id, userId, text, correct ? 'auto_validated' : 'rejected', correct ? BASE_POINTS : 0)
+    const player = game.players.get(userId)!
+    let comboBonusMs: number | undefined
+    if (correct) {
+      player.score += BASE_POINTS
+      r.correctCount.set(userId, (r.correctCount.get(userId) ?? 0) + 1)
+      r.currentStreak += 1
+      if (r.currentStreak > (r.bestStreak.get(userId) ?? 0)) r.bestStreak.set(userId, r.currentStreak)
+      if (r.currentStreak % COMBO_STREAK_STEP === 0) {
+        comboBonusMs = COMBO_BONUS_MS
+        r.endsAt += COMBO_BONUS_MS
+        this.armRunTimer(game)
+      }
+    } else {
+      r.currentStreak = 0
+    }
+    // Pas de responseMs pertinent (chrono continu, pas de mesure par question) : fast_correct ne
+    // se déclenchera jamais ici, mais first_correct/streak_3/total_correct_10 fonctionnent normalement.
+    this.applyAchievementResult(game, userId, correct)
+    this.send(game.code, 'run:verdict', {
+      userId,
+      text,
+      correct,
+      correctAnswer: correct ? undefined : q.answer,
+      correctCount: r.correctCount.get(userId) ?? 0,
+      streak: r.currentStreak,
+      comboBonusMs,
+    })
+    if (comboBonusMs) this.send(game.code, 'run:tick_sync', { endsAt: r.endsAt })
+    this.serveNextQuestion(game)
+  }
+
+  private endRun(game: LiveGame) {
+    const r = game.run!
+    clearTimeout(r.timer)
+    const userId = r.activeUserId
+    this.send(game.code, 'run:end', {
+      userId,
+      correctCount: r.correctCount.get(userId) ?? 0,
+      bestStreak: r.bestStreak.get(userId) ?? 0,
+    })
+    r.currentQuestion = undefined
+    this.startNextRun(game)
+  }
+
+  private boardRanking(game: LiveGame) {
+    const r = game.run!
+    const players = [...game.players.values()].map((p) => ({
+      userId: p.userId,
+      correctCount: r.correctCount.get(p.userId) ?? 0,
+      bestStreak: r.bestStreak.get(p.userId) ?? 0,
+    }))
+    const rankByUser = new Map(rankBoardPlayers(players).map((x) => [x.userId, x.rank]))
+    return [...game.players.values()].map((p) => ({
+      userId: p.userId,
+      pseudo: p.pseudo,
+      avatar: p.avatar,
+      score: p.score,
+      rank: rankByUser.get(p.userId)!,
+      winStreak: p.winStreak,
+      totalScore: p.totalScore,
+      streak: p.streak,
+    }))
   }
 
   getState(code: string, userId: number): GameState {
@@ -1256,6 +1683,32 @@ export class GameManager extends EventEmitter {
       state.survivors = this.livingIds(game)
       state.livesTotal = game.livesTotal
       state.playerLives = this.playerLivesView(game)
+    }
+    if (game.board) {
+      const b = game.board
+      state.board = {
+        tiles: b.tiles,
+        positions: Object.fromEntries(b.positions),
+        timeBanks: Object.fromEntries(b.timeBanks),
+        turnOrder: b.turnOrder,
+        currentTurnIdx: b.currentTurnIdx,
+        finishedOrder: b.finishedOrder,
+        deadline: b.rollDeadline,
+      }
+    }
+    if (game.run) {
+      const r = game.run
+      state.run = {
+        order: r.order,
+        currentIdx: r.currentIdx,
+        activeUserId: r.activeUserId,
+        endsAt: r.paused ? this.now() + (r.pausedRemainingMs ?? 0) : r.endsAt,
+        paused: r.paused,
+        question: r.currentQuestion,
+        correctCount: Object.fromEntries(r.correctCount),
+        bestStreak: Object.fromEntries(r.bestStreak),
+        currentStreak: r.currentStreak,
+      }
     }
     if (userId !== undefined) {
       const uses = game.jokerUses.get(userId) ?? {}

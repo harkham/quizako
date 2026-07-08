@@ -80,7 +80,7 @@ function BonusRow({
 
 export default function Home() {
   const navigate = useNavigate()
-  const [mode, setMode] = useState<'normal' | 'survival'>('normal')
+  const [mode, setMode] = useState<'normal' | 'survival' | 'board'>('normal')
   const [theme, setTheme] = useState('')
   const [numQuestions, setNumQuestions] = useState(10)
   const [lives, setLives] = useState(3)
@@ -97,18 +97,25 @@ export default function Home() {
     setError('')
     setCreating(true)
     try {
-      const jokers = bonusesEnabled
-        ? {
-            first_letter: firstLetterUses,
-            extra_time: extraTimeUses,
-            ...(mode === 'normal' ? { lone_wolf: loneWolfUses } : {}),
-          }
-        : {}
+      // Mode Plateau : pas de jokers (les bonus de temps du plateau en tiennent lieu) — il faut
+      // envoyer explicitement {} sinon le serveur applique sa config de jokers par défaut.
+      const jokers =
+        mode === 'board'
+          ? {}
+          : bonusesEnabled
+            ? {
+                first_letter: firstLetterUses,
+                extra_time: extraTimeUses,
+                ...(mode === 'normal' ? { lone_wolf: loneWolfUses } : {}),
+              }
+            : {}
       const res = await emitAck<{ ok: boolean; code: string }>(
         'game:create',
         mode === 'survival'
           ? { theme, mode: 'survival', lives, jokers }
-          : { theme, numQuestions, jokers }
+          : mode === 'board'
+            ? { theme, mode: 'board', jokers }
+            : { theme, numQuestions, jokers }
       )
       navigate(`/game/${res.code}`)
     } catch (err) {
@@ -181,6 +188,15 @@ export default function Home() {
               >
                 Survie
               </button>
+              <button
+                type="button"
+                onClick={() => setMode('board')}
+                className={`flex-1 rounded-md py-1.5 transition-colors ${
+                  mode === 'board' ? 'bg-neon-violet/20 text-violet-200' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Plateau
+              </button>
             </div>
             <p className="text-sm text-slate-400">
               Choisis un thème — ou laisse vide pour un quiz surprise.
@@ -190,7 +206,7 @@ export default function Home() {
               value={theme}
               onChange={(e) => setTheme(e.target.value)}
             />
-            {mode === 'normal' ? (
+            {mode === 'normal' && (
               <label className="flex items-center gap-3 text-sm text-slate-300">
                 <span className="whitespace-nowrap">Questions :</span>
                 <NeonInput
@@ -202,7 +218,8 @@ export default function Home() {
                   onChange={(e) => setNumQuestions(Number(e.target.value))}
                 />
               </label>
-            ) : (
+            )}
+            {mode === 'survival' && (
               <label className="flex items-center gap-3 text-sm text-slate-300">
                 <span className="whitespace-nowrap">Vies par joueur :</span>
                 <NeonInput
@@ -215,49 +232,58 @@ export default function Home() {
                 />
               </label>
             )}
-            <div className="flex gap-2 rounded-lg border border-white/10 bg-white/5 p-1 text-sm font-medium">
-              <button
-                type="button"
-                onClick={() => setBonusesEnabled(true)}
-                className={`flex-1 rounded-md py-1.5 transition-colors ${
-                  bonusesEnabled ? 'bg-neon-violet/20 text-violet-200' : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                Bonus activés
-              </button>
-              <button
-                type="button"
-                onClick={() => setBonusesEnabled(false)}
-                className={`flex-1 rounded-md py-1.5 transition-colors ${
-                  !bonusesEnabled ? 'bg-neon-violet/20 text-violet-200' : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                Bonus désactivés
-              </button>
-            </div>
-            {bonusesEnabled && (
-              <div className="flex flex-col gap-3">
-                <BonusRow
-                  label="💡 Première lettre"
-                  hint="Révèle la première lettre de la réponse (−50 pts si tu rates quand même)."
-                  value={firstLetterUses}
-                  onChange={setFirstLetterUses}
-                />
-                <BonusRow
-                  label="⏳ +30 secondes"
-                  hint="Prolonge le chrono de 30 s pour toute la table."
-                  value={extraTimeUses}
-                  onChange={setExtraTimeUses}
-                />
-                {mode === 'normal' && (
-                  <BonusRow
-                    label="🐺 Cavalier seul"
-                    hint="Parie que tu seras seul à trouver : +100 pts seul, +50 pts à deux."
-                    value={loneWolfUses}
-                    onChange={setLoneWolfUses}
-                  />
+            {mode === 'board' && (
+              <p className="text-xs text-slate-500">
+                🎲 Chaque joueur avance sur le plateau puis part en course de questions solo contre son propre chrono. Pas de jokers dans ce mode.
+              </p>
+            )}
+            {mode !== 'board' && (
+              <>
+                <div className="flex gap-2 rounded-lg border border-white/10 bg-white/5 p-1 text-sm font-medium">
+                  <button
+                    type="button"
+                    onClick={() => setBonusesEnabled(true)}
+                    className={`flex-1 rounded-md py-1.5 transition-colors ${
+                      bonusesEnabled ? 'bg-neon-violet/20 text-violet-200' : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    Bonus activés
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBonusesEnabled(false)}
+                    className={`flex-1 rounded-md py-1.5 transition-colors ${
+                      !bonusesEnabled ? 'bg-neon-violet/20 text-violet-200' : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    Bonus désactivés
+                  </button>
+                </div>
+                {bonusesEnabled && (
+                  <div className="flex flex-col gap-3">
+                    <BonusRow
+                      label="💡 Première lettre"
+                      hint="Révèle la première lettre de la réponse (−50 pts si tu rates quand même)."
+                      value={firstLetterUses}
+                      onChange={setFirstLetterUses}
+                    />
+                    <BonusRow
+                      label="⏳ +30 secondes"
+                      hint="Prolonge le chrono de 30 s pour toute la table."
+                      value={extraTimeUses}
+                      onChange={setExtraTimeUses}
+                    />
+                    {mode === 'normal' && (
+                      <BonusRow
+                        label="🐺 Cavalier seul"
+                        hint="Parie que tu seras seul à trouver : +100 pts seul, +50 pts à deux."
+                        value={loneWolfUses}
+                        onChange={setLoneWolfUses}
+                      />
+                    )}
+                  </div>
                 )}
-              </div>
+              </>
             )}
             <div className="flex-1" />
             <NeonButton type="submit" size="lg" disabled={creating}>
