@@ -41,6 +41,13 @@ type AnswerResponse = {
 
 // Durée d'affichage de la correction entre deux questions.
 const FEEDBACK_MS = 1600
+// Anti-triche : chaque question doit être répondue en 20 s (empêche d'aller chercher la réponse
+// ailleurs). Passé ce délai, ou si l'onglet est masqué / perd le focus, la question est marquée
+// fausse. Le serveur reste seul juge (il horodate le début via /start).
+const QUESTION_LIMIT_MS = 20_000
+// Petit délai avant de sanctionner une perte de focus, annulé si le focus revient aussitôt : évite
+// les faux positifs (notification transitoire, clic dans la barre d'adresse).
+const CHEAT_HIDDEN_DELAY_MS = 1500
 
 type HistoryDay = {
   date: string
@@ -96,14 +103,20 @@ export default function Daily() {
   const [playing, setPlaying] = useState(false)
   const [queue, setQueue] = useState<PlayQuestion[]>([])
   const [input, setInput] = useState('')
-  const [feedback, setFeedback] = useState<{ correct: boolean; answer: string } | null>(null)
+  const [feedback, setFeedback] = useState<{ correct: boolean; answer: string; reason?: 'timeout' | 'cheat' } | null>(null)
   const [outcome, setOutcome] = useState<{ result: Result; review: ReviewRow[]; leaderboard: LeaderRow[] } | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [elapsedMs, setElapsedMs] = useState(0)
   const [displayMs, setDisplayMs] = useState(0)
+  // Compte à rebours de la question en cours (anti-triche). Échéance calculée sur l'horloge locale
+  // mais initialisée avec le temps restant renvoyé par le serveur (/start), seule référence.
+  const [remainingMs, setRemainingMs] = useState(QUESTION_LIMIT_MS)
+  const deadlineRef = useRef(0)
   const startRef = useRef(0)
   const feedbackTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const inputRef = useRef<HTMLInputElement>(null)
+  // Verrou de soumission : évite qu'expiration, détection de triche et clic manuel ne partent en double.
+  const inFlightRef = useRef(false)
 
   useEffect(() => () => clearTimeout(feedbackTimer.current), [])
 
@@ -130,32 +143,56 @@ export default function Daily() {
 
   useEffect(load, [])
 
+  // Démarre le chrono serveur d'une question et amorce le compte à rebours local avec le temps
+  // restant renvoyé. Idempotent côté serveur : reprendre une question déjà commencée ne redonne
+  // pas 20 s (remainingMs peut valoir 0 → la réponse sera marquée fausse à l'envoi).
+  const beginQuestionTimer = async (questionId: number) => {
+    startRef.current = Date.now()
+    deadlineRef.current = Date.now() + QUESTION_LIMIT_MS
+    setRemainingMs(QUESTION_LIMIT_MS)
+    setTimeout(() => inputRef.current?.focus(), 0)
+    try {
+      const { remainingMs: left } = await api<{ remainingMs: number }>('/api/daily/start', {
+        method: 'POST',
+        body: JSON.stringify({ questionId }),
+      })
+      deadlineRef.current = Date.now() + left
+      setRemainingMs(left)
+    } catch {
+      // Si /start échoue, on garde le plein temps localement ; le serveur reste seul juge à l'envoi.
+    }
+  }
+
   const begin = () => {
     if (!today || today.alreadyPlayed) return
+    const remaining = today.questions.filter((q) => !today.answeredQuestionIds.includes(q.id))
     setPlaying(true)
-    setQueue(today.questions.filter((q) => !today.answeredQuestionIds.includes(q.id)))
+    setQueue(remaining)
     setElapsedMs(today.elapsedMs)
     setDisplayMs(today.elapsedMs)
     setInput('')
     setFeedback(null)
     setOutcome(null)
-    startRef.current = Date.now()
-    setTimeout(() => inputRef.current?.focus(), 0)
+    if (remaining[0]) beginQuestionTimer(remaining[0].id)
   }
 
-  const answerCurrent = async (e: FormEvent) => {
-    e.preventDefault()
+  // Envoi d'une réponse : manuelle, ou forcée fausse (forfeit) par l'expiration du timer ou la
+  // détection de triche. Le serveur verrouille la question et renvoie la correction ; à la dernière
+  // il fige le résultat du jour.
+  const submit = async (text: string, forfeit: boolean, reason?: 'timeout' | 'cheat') => {
     const q = queue[0]
-    if (!q || submitting || feedback) return
+    if (!q || inFlightRef.current || feedback) return
+    inFlightRef.current = true
+    const next = queue[1]
     const responseMs = Date.now() - startRef.current
     setSubmitting(true)
     try {
       const res = await api<AnswerResponse>('/api/daily/answer', {
         method: 'POST',
-        body: JSON.stringify({ questionId: q.id, text: input.trim(), responseMs }),
+        body: JSON.stringify({ questionId: q.id, text: text.trim(), responseMs, forfeit }),
       })
-      setElapsedMs((ms) => ms + responseMs)
-      setFeedback({ correct: res.correct, answer: res.answer })
+      setElapsedMs((ms) => ms + Math.min(responseMs, QUESTION_LIMIT_MS))
+      setFeedback({ correct: res.correct, answer: res.answer, reason })
       feedbackTimer.current = setTimeout(() => {
         setFeedback(null)
         if (res.done && res.result && res.review && res.leaderboard) {
@@ -167,8 +204,7 @@ export default function Daily() {
         } else {
           setQueue((qs) => qs.slice(1))
           setInput('')
-          startRef.current = Date.now()
-          setTimeout(() => inputRef.current?.focus(), 0)
+          if (next) beginQuestionTimer(next.id)
         }
       }, FEEDBACK_MS)
     } catch (err) {
@@ -178,8 +214,49 @@ export default function Daily() {
       load()
     } finally {
       setSubmitting(false)
+      inFlightRef.current = false
     }
   }
+
+  const answerCurrent = (e: FormEvent) => {
+    e.preventDefault()
+    submit(input, false)
+  }
+
+  // Compte à rebours anti-triche : à 0, la question en cours est marquée fausse (« temps écoulé »).
+  useEffect(() => {
+    if (!playing || feedback || !queue[0]) return
+    const id = setInterval(() => {
+      const left = Math.max(0, deadlineRef.current - Date.now())
+      setRemainingMs(left)
+      if (left <= 0) submit('', true, 'timeout')
+    }, 200)
+    return () => clearInterval(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing, feedback, queue])
+
+  // Anti-triche : onglet masqué ou fenêtre qui perd le focus pendant une question → question annulée
+  // (marquée fausse). Court délai annulable si le focus revient, pour éviter les faux positifs.
+  useEffect(() => {
+    if (!playing || feedback || !queue[0]) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const schedule = () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => submit('', true, 'cheat'), CHEAT_HIDDEN_DELAY_MS)
+    }
+    const cancel = () => clearTimeout(timer)
+    const onVisibility = () => (document.hidden ? schedule() : cancel())
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('blur', schedule)
+    window.addEventListener('focus', cancel)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('blur', schedule)
+      window.removeEventListener('focus', cancel)
+      clearTimeout(timer)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing, feedback, queue])
 
   if (error && !today) return <p className="mt-16 text-center text-rose-400">{error}</p>
   if (!today) return <Loading className="mt-16" label="Préparation du défi du jour… (ça peut prendre quelques secondes)" />
@@ -197,7 +274,14 @@ export default function Daily() {
         <GlassCard glow="cyan" className="flex flex-col gap-4">
           <div className="flex items-center justify-between text-sm text-slate-400">
             <span>Question {Math.min(today.total - queue.length + 1, today.total)} / {today.total}</span>
-            <span className="font-medium tabular-nums text-slate-300">⏱ {fmtSeconds(displayMs)}</span>
+            <span className="flex items-center gap-3">
+              {!feedback && (
+                <span className={`font-bold tabular-nums ${remainingMs <= 5000 ? 'text-rose-400' : 'text-neon-cyan'}`}>
+                  ⏳ {Math.ceil(remainingMs / 1000)} s
+                </span>
+              )}
+              <span className="font-medium tabular-nums text-slate-300">⏱ {fmtSeconds(displayMs)}</span>
+            </span>
           </div>
           <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
             <div
@@ -213,7 +297,13 @@ export default function Daily() {
               }`}
             >
               <p className={`font-semibold ${feedback.correct ? 'text-emerald-300' : 'text-rose-300'}`}>
-                {feedback.correct ? '✅ Bonne réponse !' : '❌ Raté…'}
+                {feedback.correct
+                  ? '✅ Bonne réponse !'
+                  : feedback.reason === 'timeout'
+                    ? '⏱ Temps écoulé !'
+                    : feedback.reason === 'cheat'
+                      ? '🚫 Question annulée (tu as quitté l’écran)'
+                      : '❌ Raté…'}
               </p>
               {!feedback.correct && (
                 <p className="mt-1 text-sm text-slate-300">
@@ -231,7 +321,7 @@ export default function Daily() {
               </div>
             </form>
           )}
-          <p className="text-center text-xs text-slate-500">Une seule tentative — pas de retour en arrière. Réponds vite : le temps départage les ex æquo.</p>
+          <p className="text-center text-xs text-slate-500">Une seule tentative, 20 s par question — ne quitte pas l’écran, la question serait annulée. Réponds vite : le temps départage les ex æquo.</p>
         </GlassCard>
       </div>
     )

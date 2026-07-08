@@ -102,6 +102,13 @@ CREATE TABLE IF NOT EXISTS daily_results (
   played_at TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (date, user_id)
 );
+CREATE TABLE IF NOT EXISTS daily_question_starts (
+  date TEXT NOT NULL REFERENCES daily_challenges(date),
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  question_id INTEGER NOT NULL REFERENCES daily_questions(id),
+  started_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (date, user_id, question_id)
+);
 `
 
 export function openDb(path: string): DB {

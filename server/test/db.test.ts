@@ -17,6 +17,7 @@ describe('openDb', () => {
       'answers',
       'daily_answers',
       'daily_challenges',
+      'daily_question_starts',
       'daily_questions',
       'daily_results',
       'game_players',

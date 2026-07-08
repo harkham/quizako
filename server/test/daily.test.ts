@@ -172,6 +172,38 @@ describe('POST /api/daily/answer', () => {
     expect((await answer(q2, 'autre', 1000)).statusCode).toBe(409) // résultat déjà figé
   })
 
+  const start = (questionId: number) =>
+    app.inject({ method: 'POST', url: '/api/daily/start', headers: { cookie }, payload: { questionId } })
+
+  it('marque la question fausse si le forfait est signalé (triche détectée), même réponse juste', async () => {
+    const r = await app.inject({
+      method: 'POST', url: '/api/daily/answer', headers: { cookie },
+      payload: { questionId: q1, text: 'paris', responseMs: 1000, forfeit: true },
+    })
+    expect(r.statusCode).toBe(200)
+    expect(r.json()).toMatchObject({ correct: false, answer: 'Paris', done: false })
+  })
+
+  it('marque la question fausse si la réponse arrive après le délai serveur (20 s + marge)', async () => {
+    // /start horodate le début ; on recule le timestamp pour simuler une réponse tardive.
+    await start(q1)
+    db.prepare('UPDATE daily_question_starts SET started_at_ms = started_at_ms - ? WHERE question_id = ?').run(25_000, q1)
+    const r = await answer(q1, 'paris', 1000)
+    expect(r.json()).toMatchObject({ correct: false, answer: 'Paris' })
+  })
+
+  it('accepte la réponse juste dans le délai après /start, et /start est idempotent', async () => {
+    const first = await start(q1)
+    expect(first.statusCode).toBe(200)
+    expect((first.json() as { remainingMs: number }).remainingMs).toBeGreaterThan(0)
+    // Second /start (rechargement) : ne réinitialise pas le chrono.
+    const before = (db.prepare('SELECT started_at_ms AS ms FROM daily_question_starts WHERE question_id = ?').get(q1) as { ms: number }).ms
+    await start(q1)
+    const after = (db.prepare('SELECT started_at_ms AS ms FROM daily_question_starts WHERE question_id = ?').get(q1) as { ms: number }).ms
+    expect(after).toBe(before)
+    expect((await answer(q1, 'paris', 1000)).json()).toMatchObject({ correct: true })
+  })
+
   it('404 si le défi n’est pas prêt ou si la question n’est pas celle du jour', async () => {
     expect((await answer(999_999, 'x', 1000)).statusCode).toBe(404)
     const fresh = openDb(':memory:')

@@ -9,8 +9,12 @@ const DEFAULT_THEME = 'Culture générale'
 // Fenêtre d'anti-répétition : on interdit au défi du jour de retomber sur des faits/réponses
 // déjà servis par les défis précédents ou par les parties classiques récentes.
 const EXCLUDE_LIMIT = 200
-// Garde-fou par question sur le temps envoyé par le client (30 s = durée d'une question de partie).
-const MAX_QUESTION_MS = 30_000
+// Timer par question : anti-triche pour empêcher d'aller chercher la réponse ailleurs (téléphone…).
+// Le client affiche un compte à rebours de 20 s ; passé ce délai la question est marquée fausse.
+const QUESTION_LIMIT_MS = 20_000
+// Marge de tolérance côté serveur : couvre la latence réseau et le décalage de rendu entre le
+// moment où le serveur horodate le début (POST /start) et l'affichage réel côté client.
+const SERVER_GRACE_MS = 2_000
 
 type LeaderboardRow = { userId: number; pseudo: string; avatar: string; correctCount: number; totalMs: number }
 
@@ -170,6 +174,28 @@ export function registerDailyRoutes(app: FastifyInstance, db: DB) {
     })
   })
 
+  // Démarre le chrono d'une question : le client l'appelle juste avant d'afficher la question.
+  // Le serveur horodate le début avec sa propre horloge (seule référence anti-triche) de façon
+  // idempotente — un rechargement de page ne réinitialise pas le compte à rebours. Renvoie le temps
+  // restant pour que le client affiche un compte à rebours cohérent (0 = question déjà expirée).
+  app.post('/api/daily/start', async (req, reply) => {
+    const user = userFromRequest(db, req)
+    if (!user) return reply.code(401).send({ error: 'Non connecté.' })
+    const date = todayString(db)
+    const ready = db.prepare("SELECT 1 FROM daily_challenges WHERE date = ? AND status = 'ready'").get(date)
+    if (!ready) return reply.code(404).send({ error: "Le défi du jour n'est pas prêt." })
+    const questionId = Number((req.body as { questionId?: unknown })?.questionId)
+    const question = db.prepare('SELECT id FROM daily_questions WHERE date = ? AND id = ?').get(date, questionId)
+    if (!question) return reply.code(404).send({ error: 'Question introuvable.' })
+    db.prepare(
+      'INSERT OR IGNORE INTO daily_question_starts (date, user_id, question_id, started_at_ms) VALUES (?, ?, ?, ?)'
+    ).run(date, user.id, questionId, Date.now())
+    const start = db
+      .prepare('SELECT started_at_ms AS ms FROM daily_question_starts WHERE date = ? AND user_id = ? AND question_id = ?')
+      .get(date, user.id, questionId) as { ms: number }
+    return reply.send({ remainingMs: Math.max(0, QUESTION_LIMIT_MS - (Date.now() - start.ms)) })
+  })
+
   // Réponse à une question (une seule par question, verrouillée dès réception) : le serveur
   // valide et renvoie la correction immédiatement — sans risque de triche puisque la réponse du
   // joueur est déjà enregistrée. À la dernière question, il calcule et fige le résultat du jour.
@@ -182,7 +208,7 @@ export function registerDailyRoutes(app: FastifyInstance, db: DB) {
     if (db.prepare('SELECT 1 FROM daily_results WHERE date = ? AND user_id = ?').get(date, user.id)) {
       return reply.code(409).send({ error: 'Tu as déjà joué le défi du jour.' })
     }
-    const body = (req.body ?? {}) as { questionId?: unknown; text?: unknown; responseMs?: unknown }
+    const body = (req.body ?? {}) as { questionId?: unknown; text?: unknown; responseMs?: unknown; forfeit?: unknown }
     const question = db
       .prepare('SELECT id, answer, accepted FROM daily_questions WHERE date = ? AND id = ?')
       .get(date, Number(body.questionId)) as { id: number; answer: string; accepted: string } | undefined
@@ -194,8 +220,16 @@ export function registerDailyRoutes(app: FastifyInstance, db: DB) {
     }
     const given = typeof body.text === 'string' ? body.text : ''
     const ms = Number(body.responseMs)
-    const clampedMs = Number.isFinite(ms) && ms > 0 ? Math.min(ms, MAX_QUESTION_MS) : 0
-    const correct = isMatch(given, question.answer, JSON.parse(question.accepted) as string[])
+    const clampedMs = Number.isFinite(ms) && ms > 0 ? Math.min(ms, QUESTION_LIMIT_MS) : 0
+    // Anti-triche : forfait signalé par le client (onglet masqué / perte de focus) OU expiration
+    // tranchée par l'horloge serveur (jamais celle du client) à partir du début enregistré via
+    // /start. Sans début enregistré (le client honnête l'appelle toujours) on ne pénalise pas.
+    const forfeit = body.forfeit === true
+    const start = db
+      .prepare('SELECT started_at_ms AS ms FROM daily_question_starts WHERE date = ? AND user_id = ? AND question_id = ?')
+      .get(date, user.id, question.id) as { ms: number } | undefined
+    const expired = start ? Date.now() - start.ms > QUESTION_LIMIT_MS + SERVER_GRACE_MS : false
+    const correct = !forfeit && !expired && isMatch(given, question.answer, JSON.parse(question.accepted) as string[])
     db.prepare(
       'INSERT INTO daily_answers (date, user_id, question_id, text, response_ms, correct) VALUES (?, ?, ?, ?, ?, ?)'
     ).run(date, user.id, question.id, given, clampedMs, correct ? 1 : 0)
