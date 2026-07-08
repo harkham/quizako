@@ -61,6 +61,30 @@ function dailyLeaderboard(db: DB, date: string): LeaderboardRow[] {
     .all(date) as LeaderboardRow[]
 }
 
+// Lundi de la semaine du défi courant : (jour de la semaine, dim=0…sam=6) → recule jusqu'au lundi.
+function weekStart(db: DB, date: string): string {
+  return (
+    db
+      .prepare("SELECT date(?, '-' || ((strftime('%w', ?) + 6) % 7) || ' days') AS d")
+      .get(date, date) as { d: string }
+  ).d
+}
+
+// Classement provisoire de la semaine : cumul des résultats quotidiens (points puis temps en
+// départage) depuis le lundi jusqu'au défi courant inclus.
+function weeklyLeaderboard(db: DB, date: string): LeaderboardRow[] {
+  return db
+    .prepare(
+      `SELECT r.user_id AS userId, u.pseudo, COALESCE(u.avatar, u.pseudo) AS avatar,
+              SUM(r.correct_count) AS correctCount, SUM(r.total_ms) AS totalMs
+       FROM daily_results r JOIN users u ON u.id = r.user_id
+       WHERE r.date >= ? AND r.date <= ?
+       GROUP BY r.user_id
+       ORDER BY correctCount DESC, totalMs ASC, MIN(r.played_at) ASC`
+    )
+    .all(weekStart(db, date), date) as LeaderboardRow[]
+}
+
 function rankOf(leaderboard: LeaderboardRow[], userId: number): number | null {
   const i = leaderboard.findIndex((p) => p.userId === userId)
   return i === -1 ? null : i + 1
@@ -137,6 +161,7 @@ export function registerDailyRoutes(app: FastifyInstance, db: DB) {
     }
     const theme = (db.prepare('SELECT theme FROM daily_challenges WHERE date = ?').get(date) as { theme: string }).theme
     const leaderboard = dailyLeaderboard(db, date)
+    const weekly = weeklyLeaderboard(db, date)
     const result = db
       .prepare('SELECT correct_count AS correctCount, total_ms AS totalMs FROM daily_results WHERE date = ? AND user_id = ?')
       .get(date, user.id) as { correctCount: number; totalMs: number } | undefined
@@ -150,6 +175,7 @@ export function registerDailyRoutes(app: FastifyInstance, db: DB) {
         result: { ...result, rank: rankOf(leaderboard, user.id) },
         review,
         leaderboard,
+        weekly,
       })
     }
     const questions = db
@@ -169,6 +195,7 @@ export function registerDailyRoutes(app: FastifyInstance, db: DB) {
       total: questions.length,
       questions,
       leaderboard,
+      weekly,
       answeredQuestionIds: progress.map((p) => p.questionId),
       elapsedMs: progress.reduce((sum, p) => sum + p.responseMs, 0),
     })
@@ -254,6 +281,7 @@ export function registerDailyRoutes(app: FastifyInstance, db: DB) {
       result: { correctCount: answered.ok, totalMs: answered.ms, rank: rankOf(leaderboard, user.id) },
       review: reviewOf(db, date, user.id),
       leaderboard,
+      weekly: weeklyLeaderboard(db, date),
     })
   })
 

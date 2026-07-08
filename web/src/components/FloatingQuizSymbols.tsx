@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { motion, useMotionValue, useReducedMotion, useSpring, useTransform, type MotionValue } from 'motion/react'
+import { motion, useMotionValue, useReducedMotion, useSpring, useTime, useTransform, type MotionValue } from 'motion/react'
 
 type Kind = 'q' | 'bang' | 'bulb' | 'bolt' | 'spark'
 type Depth = 'far' | 'mid' | 'near'
@@ -48,6 +48,9 @@ const DEPTH_CLASS: Record<Depth, string> = {
 
 // Facteur de parallaxe : les plans proches bougent plus, à l'opposé du curseur.
 const DEPTH_PARALLAX: Record<Depth, number> = { far: -8, mid: -18, near: -32 }
+
+// Poids du curseur dans la dérive : léger, pour rester subtil.
+const MOUSE_WEIGHT = 0.5
 
 const DEPTH_GLOW: Record<Depth, number> = { far: 4, mid: 7, near: 11 }
 
@@ -120,28 +123,37 @@ function Layer({ depth, x, y }: { depth: Depth; x: MotionValue<number>; y: Motio
 
 export default function FloatingQuizSymbols() {
   const reduced = useReducedMotion()
-  const mx = useMotionValue(0)
-  const my = useMotionValue(0)
+  const time = useTime()
+
+  // Position du curseur normalisée [-1, 1] par rapport au centre du viewport,
+  // lissée par un ressort pour un suivi doux plutôt qu'un collage instantané.
+  const pointerX = useMotionValue(0)
+  const pointerY = useMotionValue(0)
+  const mx = useSpring(pointerX, { stiffness: 60, damping: 20 })
+  const my = useSpring(pointerY, { stiffness: 60, damping: 20 })
 
   useEffect(() => {
     if (reduced) return
     const onMove = (e: PointerEvent) => {
-      mx.set(e.clientX / window.innerWidth - 0.5)
-      my.set(e.clientY / window.innerHeight - 0.5)
+      pointerX.set((e.clientX / window.innerWidth) * 2 - 1)
+      pointerY.set((e.clientY / window.innerHeight) * 2 - 1)
     }
     window.addEventListener('pointermove', onMove)
     return () => window.removeEventListener('pointermove', onMove)
-  }, [reduced, mx, my])
+  }, [reduced, pointerX, pointerY])
 
-  const sx = useSpring(mx, { stiffness: 40, damping: 18 })
-  const sy = useSpring(my, { stiffness: 40, damping: 18 })
+  // Dérive autonome et lente : deux sinusoïdes de périodes différentes en X/Y
+  // tracent une courbe de Lissajous, pour un flottement organique en apesanteur.
+  const sx = useTransform(time, (t) => (reduced ? 0 : Math.sin(t / 6500) * 0.8))
+  const sy = useTransform(time, (t) => (reduced ? 0 : Math.cos(t / 8500) * 0.8))
 
-  const farX = useTransform(sx, (v) => v * DEPTH_PARALLAX.far)
-  const farY = useTransform(sy, (v) => v * DEPTH_PARALLAX.far)
-  const midX = useTransform(sx, (v) => v * DEPTH_PARALLAX.mid)
-  const midY = useTransform(sy, (v) => v * DEPTH_PARALLAX.mid)
-  const nearX = useTransform(sx, (v) => v * DEPTH_PARALLAX.near)
-  const nearY = useTransform(sy, (v) => v * DEPTH_PARALLAX.near)
+  // Chaque plan combine la dérive autonome et un léger décalage lié au curseur.
+  const farX = useTransform([sx, mx], ([s, m]: number[]) => s * DEPTH_PARALLAX.far + m * DEPTH_PARALLAX.far * MOUSE_WEIGHT)
+  const farY = useTransform([sy, my], ([s, m]: number[]) => s * DEPTH_PARALLAX.far + m * DEPTH_PARALLAX.far * MOUSE_WEIGHT)
+  const midX = useTransform([sx, mx], ([s, m]: number[]) => s * DEPTH_PARALLAX.mid + m * DEPTH_PARALLAX.mid * MOUSE_WEIGHT)
+  const midY = useTransform([sy, my], ([s, m]: number[]) => s * DEPTH_PARALLAX.mid + m * DEPTH_PARALLAX.mid * MOUSE_WEIGHT)
+  const nearX = useTransform([sx, mx], ([s, m]: number[]) => s * DEPTH_PARALLAX.near + m * DEPTH_PARALLAX.near * MOUSE_WEIGHT)
+  const nearY = useTransform([sy, my], ([s, m]: number[]) => s * DEPTH_PARALLAX.near + m * DEPTH_PARALLAX.near * MOUSE_WEIGHT)
 
   return (
     <div aria-hidden className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">

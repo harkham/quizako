@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api } from '../api'
+import { useAuth } from '../auth'
 import PageTransition from '../components/PageTransition'
 import GlassCard from '../components/GlassCard'
 import Loading from '../components/Loading'
@@ -18,6 +19,7 @@ type Today = {
   theme: string
   total: number
   leaderboard: LeaderRow[]
+  weekly: LeaderRow[]
 } & (
   | { alreadyPlayed: true; result: Result; review: ReviewRow[]; questions?: undefined }
   | {
@@ -38,6 +40,7 @@ type AnswerResponse = {
   result?: Result
   review?: ReviewRow[]
   leaderboard?: LeaderRow[]
+  weekly?: LeaderRow[]
 }
 
 // Durée d'affichage de la correction entre deux questions.
@@ -68,9 +71,17 @@ const fmtSeconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`
 const fmtDate = (iso: string) =>
   new Date(`${iso}T00:00:00`).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })
 
-function Leaderboard({ rows, meId }: { rows: LeaderRow[]; meId?: number }) {
+function Leaderboard({
+  rows,
+  meId,
+  emptyLabel = 'Personne n’a encore joué aujourd’hui. À toi de lancer les hostilités ! ⚡',
+}: {
+  rows: LeaderRow[]
+  meId?: number
+  emptyLabel?: string
+}) {
   if (rows.length === 0) {
-    return <p className="text-center text-sm text-slate-400">Personne n’a encore joué aujourd’hui. À toi de lancer les hostilités ! ⚡</p>
+    return <p className="text-center text-sm text-slate-400">{emptyLabel}</p>
   }
   return (
     <div className="flex flex-col gap-1.5">
@@ -95,6 +106,7 @@ function Leaderboard({ rows, meId }: { rows: LeaderRow[]; meId?: number }) {
 }
 
 export default function Daily() {
+  const { user } = useAuth()
   const [today, setToday] = useState<Today | null>(null)
   const [history, setHistory] = useState<HistoryDay[] | null>(null)
   const [error, setError] = useState('')
@@ -105,7 +117,7 @@ export default function Daily() {
   const [queue, setQueue] = useState<PlayQuestion[]>([])
   const [input, setInput] = useState('')
   const [feedback, setFeedback] = useState<{ correct: boolean; answer: string; reason?: 'timeout' | 'cheat' } | null>(null)
-  const [outcome, setOutcome] = useState<{ result: Result; review: ReviewRow[]; leaderboard: LeaderRow[] } | null>(null)
+  const [outcome, setOutcome] = useState<{ result: Result; review: ReviewRow[]; leaderboard: LeaderRow[]; weekly: LeaderRow[] } | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [elapsedMs, setElapsedMs] = useState(0)
   const [displayMs, setDisplayMs] = useState(0)
@@ -197,7 +209,7 @@ export default function Daily() {
       feedbackTimer.current = setTimeout(() => {
         setFeedback(null)
         if (res.done && res.result && res.review && res.leaderboard) {
-          setOutcome({ result: res.result, review: res.review, leaderboard: res.leaderboard })
+          setOutcome({ result: res.result, review: res.review, leaderboard: res.leaderboard, weekly: res.weekly ?? [] })
           setPlaying(false)
           api<{ days: HistoryDay[] }>('/api/daily/history')
             .then((r) => setHistory(r.days))
@@ -263,7 +275,7 @@ export default function Daily() {
   if (!today) return <Loading className="mt-16" label="Préparation du défi du jour… (ça peut prendre quelques secondes)" />
 
   // Résultat final (juste après avoir joué) ou récap si déjà joué aujourd'hui
-  const finished = outcome ?? (today.alreadyPlayed ? { result: today.result, review: today.review, leaderboard: today.leaderboard } : null)
+  const finished = outcome ?? (today.alreadyPlayed ? { result: today.result, review: today.review, leaderboard: today.leaderboard, weekly: today.weekly } : null)
   const meId = finished?.result.rank ? finished.leaderboard[finished.result.rank - 1]?.userId : undefined
 
   // Écran de jeu
@@ -344,6 +356,10 @@ export default function Daily() {
             <p className="text-sm tracking-widest text-slate-400 uppercase">Classement du jour</p>
             <Leaderboard rows={finished.leaderboard} meId={meId} />
           </GlassCard>
+          <GlassCard className="flex flex-col gap-3">
+            <p className="text-sm tracking-widest text-slate-400 uppercase">Classement de la semaine (provisoire)</p>
+            <Leaderboard rows={finished.weekly} meId={user?.id} emptyLabel="Aucun défi joué cette semaine pour l’instant." />
+          </GlassCard>
           <GlassCard className="flex flex-col gap-2">
             <p className="text-sm tracking-widest text-slate-400 uppercase">Correction</p>
             {finished.review.map((r) => (
@@ -373,6 +389,12 @@ export default function Daily() {
             <GlassCard className="mt-4 flex flex-col gap-3">
               <p className="text-sm tracking-widest text-slate-400 uppercase">Classement du jour</p>
               <Leaderboard rows={today.leaderboard} />
+            </GlassCard>
+          )}
+          {today.weekly.length > 0 && (
+            <GlassCard className="mt-4 flex flex-col gap-3">
+              <p className="text-sm tracking-widest text-slate-400 uppercase">Classement de la semaine (provisoire)</p>
+              <Leaderboard rows={today.weekly} meId={user?.id} emptyLabel="Aucun défi joué cette semaine pour l’instant." />
             </GlassCard>
           )}
         </div>
