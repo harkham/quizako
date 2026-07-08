@@ -6,6 +6,7 @@ import Loading from '../components/Loading'
 import NeonButton from '../components/NeonButton'
 import NeonInput from '../components/NeonInput'
 import Avatar from '../components/Avatar'
+import CircularTimer from '../components/CircularTimer'
 
 type LeaderRow = { userId: number; pseudo: string; avatar: string; correctCount: number; totalMs: number }
 type ReviewRow = { idx: number; text: string; answer: string; given?: string; correct?: boolean }
@@ -275,11 +276,7 @@ export default function Daily() {
           <div className="flex items-center justify-between text-sm text-slate-400">
             <span>Question {Math.min(today.total - queue.length + 1, today.total)} / {today.total}</span>
             <span className="flex items-center gap-3">
-              {!feedback && (
-                <span className={`font-bold tabular-nums ${remainingMs <= 5000 ? 'text-rose-400' : 'text-neon-cyan'}`}>
-                  ⏳ {Math.ceil(remainingMs / 1000)} s
-                </span>
-              )}
+              {!feedback && <CircularTimer remainingMs={remainingMs} totalMs={QUESTION_LIMIT_MS} size="sm" />}
               <span className="font-medium tabular-nums text-slate-300">⏱ {fmtSeconds(displayMs)}</span>
             </span>
           </div>
