@@ -6,6 +6,7 @@ services:
     environment:
       - CLAUDE_CODE_OAUTH_TOKEN=${CLAUDE_CODE_OAUTH_TOKEN}
       - SESSION_SECRET=${SESSION_SECRET}
+      - QUIZ_CLAUDE_MODEL=${QUIZ_CLAUDE_MODEL:-}
     volumes:
       - quiz-data:/data
     restart: unless-stopped

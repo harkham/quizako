@@ -41,8 +41,15 @@ const FALLBACK_RECENT_ANSWERS = 40
 // questions) prend trop de temps à produire par le modèle et risque le timeout/la troncature.
 const CHUNK_SIZE = 10
 // Process `claude` simultanés autorisés sur tout le serveur (remplace l'ancienne sérialisation
-// stricte, qui forçait un seul appel à la fois même entre parties différentes).
-const MAX_CONCURRENT_CLAUDE = 4
+// stricte, qui forçait un seul appel à la fois même entre parties différentes). Le lancement
+// d'une partie plateau déclenche 6 appels d'un coup (5 pools de thème + 1 lot de runs) : la
+// limite doit les couvrir pour éviter une seconde vague qui double le temps de préparation.
+const MAX_CONCURRENT_CLAUDE = 6
+
+// Modèle imposé à la CLI : sans --model, elle utilise le modèle par défaut de la config
+// utilisateur (potentiellement le plus puissant/lent, ex. Fable) — inadapté à la génération de
+// questions, où Sonnet suffit largement et répond en ~15 s au lieu de plusieurs minutes.
+const CLAUDE_MODEL = process.env.QUIZ_CLAUDE_MODEL || 'claude-sonnet-5'
 
 // Normalise pour comparaison (accents/casse/espaces), sans toucher à la ponctuation
 // interne (ex. les "|" et "_" d'un factKey restent intacts).
@@ -208,7 +215,7 @@ function spawnClaude(prompt: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(
       'claude',
-      ['-p', prompt, '--output-format', 'json', '--safe-mode', '--tools', '', '--no-session-persistence'],
+      ['-p', prompt, '--model', CLAUDE_MODEL, '--output-format', 'json', '--safe-mode', '--tools', '', '--no-session-persistence'],
       {
         shell: false,
         timeout: TIMEOUT_MS,

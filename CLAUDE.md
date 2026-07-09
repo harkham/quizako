@@ -2,6 +2,10 @@
 
 Monorepo : `server/` (Fastify + better-sqlite3, génération de questions via la CLI `claude`) et `web/` (React + Vite, port 5174). Modes de jeu : normal, survie, plateau (`mode: 'board'`), défi quotidien, révision.
 
+## Génération : modèle et latence
+
+La CLI `claude` est appelée avec `--model` explicite (`QUIZ_CLAUDE_MODEL`, défaut `claude-sonnet-5`) : sans ce flag elle prendrait le modèle par défaut de la config utilisateur (ex. Fable, ~2× plus lent pour cette tâche ; Haiku s'est révélé erratique via la CLI — ne pas y revenir sans re-benchmarker). Le lancement d'une partie plateau déclenche 6 générations en parallèle (5 pools de thème + 1 lot de runs) : `MAX_CONCURRENT_CLAUDE` doit rester ≥ 6, et les pools sont préchauffés dès la création du lobby (`createGame` → `fillBoardPools`) pour que l'attente au lancement soit absorbée par la phase lobby.
+
 ## Anti-répétition : contrat GLOBAL, tous modes confondus
 
 Le système anti-répétition des questions englobe **tous** les modes (normal, survie, plateau — pools de thème et runs inclus —, défi quotidien). Une question/réponse sortie dans un mode ne doit pas ressortir dans un autre : une réponse vue en mode standard ne doit pas réapparaître en mode plateau, et inversement.

@@ -539,9 +539,15 @@ export class GameManager extends EventEmitter {
     }
     this.games.set(code, game)
     this.addPlayer(game, user)
-    // La génération n'est PAS déclenchée ici : le lobby (avec code partageable) s'affiche
-    // immédiatement, et c'est startGame — quand l'hôte lance — qui la lance, pour que
-    // l'écran d'attente soit partagé par tous les joueurs présents.
+    // La génération n'est PAS déclenchée ici (le lobby s'affiche immédiatement, l'écran
+    // d'attente de startGame est partagé par tous les joueurs)… sauf en mode plateau, où les
+    // pools de thème sont préchauffés en arrière-plan dès le lobby : le temps que les joueurs
+    // rejoignent couvre tout ou partie de la génération, et le lancement n'attend que le
+    // reliquat. Best-effort : un échec ici est retenté par runGeneration au lancement.
+    if (mode === 'board') {
+      this.ensureNextBatch(game).catch(() => {})
+      for (const p of this.fillBoardPools(game)) p.catch(() => {})
+    }
     return { code }
   }
 
@@ -628,10 +634,12 @@ export class GameManager extends EventEmitter {
     if (game.mode === 'board') {
       // Les pools de thème sont indispensables dès les premiers tours : le lancement attend leur
       // remplissage initial (un pool en échec = questions de ce thème sautées, réassort retenté
-      // en cours de partie). Le premier lot de runs n'est consommé qu'en fin de partie : généré
-      // en parallèle sans bloquer (la pause de run couvre une file encore vide).
+      // en cours de partie). Grâce au préchauffage lancé à la création du lobby (createGame),
+      // fillBoardPools ne relance que les pools encore vides ou en cours — souvent rien à
+      // attendre. Le premier lot de runs n'est consommé qu'en fin de partie : généré en
+      // parallèle sans bloquer (la pause de run couvre une file encore vide).
       this.ensureNextBatch(game).catch(() => {})
-      Promise.allSettled(BOARD_THEMES.map((t) => this.refillThemePool(game, t, BOARD_THEME_POOL_INITIAL))).then(
+      Promise.allSettled(this.fillBoardPools(game)).then(
         (results) => {
           if (!this.isLive(game)) return
           if (results.every((r) => r.status === 'rejected')) {
@@ -714,6 +722,17 @@ export class GameManager extends EventEmitter {
       added.push({ id: Number(r.lastInsertRowid), ...q })
     }
     return added
+  }
+
+  // Remplissage initial des pools de thème, appelé à la création du lobby (préchauffage) puis au
+  // lancement : un pool déjà au niveau n'est pas régénéré, un pool en cours de remplissage est
+  // attendu (refillThemePool dédoublonne via boardThemePending), un pool vide est (re)lancé.
+  private fillBoardPools(game: LiveGame): Promise<void>[] {
+    return BOARD_THEMES.map((t) =>
+      game.boardThemePools!.get(t)!.length >= BOARD_THEME_POOL_INITIAL
+        ? Promise.resolve()
+        : this.refillThemePool(game, t, BOARD_THEME_POOL_INITIAL)
+    )
   }
 
   // Réassort (ou remplissage initial) du pool de questions d'un thème de case, dédoublonné par
