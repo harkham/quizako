@@ -35,16 +35,17 @@ export type BoardView = {
   question?: { theme: BoardTheme; text: string; activeUserId: number; attemptedUserIds: number[] }
 }
 
+// Quiz final simultané : questionnaire commun à tous les joueurs, chacun avec son propre chrono.
+// `question` est TOUJOURS celle du joueur courant (le serveur cible les envois) — jamais celle
+// d'un adversaire.
 export type RunView = {
-  order: number[]
-  currentIdx: number
-  activeUserId: number
-  endsAt: number
-  paused: boolean
+  endsAt: Record<number, number>
+  pausedUserIds: number[]
+  finishedUserIds: number[]
   question?: { idx: number; text: string }
   correctCount: Record<number, number>
   bestStreak: Record<number, number>
-  currentStreak: number
+  currentStreak: Record<number, number>
 }
 
 export type GameState = {

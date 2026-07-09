@@ -213,17 +213,6 @@ export function finishBonus(rankIndex: number): number {
   return 0
 }
 
-// Ordre de passage des runs : banque de temps croissante (le moins bien loti passe en premier).
-// Égalité → ordre de la phase plateau (position dans turnOrder).
-export function computeRunOrder(timeBanks: Record<number, number>, turnOrder: number[]): number[] {
-  const posInTurnOrder = new Map(turnOrder.map((id, i) => [id, i]))
-  return [...turnOrder].sort((a, b) => {
-    const diff = (timeBanks[a] ?? 0) - (timeBanks[b] ?? 0)
-    if (diff !== 0) return diff
-    return (posInTurnOrder.get(a) ?? 0) - (posInTurnOrder.get(b) ?? 0)
-  })
-}
-
 // Classement final : nombre de bonnes réponses décroissant, égalité départagée par la plus longue
 // série (bestStreak) ; ex æquo au-delà (même rang, comme survivalRanking pour les éliminations
 // simultanées).

@@ -1717,7 +1717,7 @@ describe('mode plateau', () => {
     return code
   }
 
-  it('cycle complet lobby → plateau → runs → finished, combo et score persisté ×100', async () => {
+  it('cycle complet lobby → plateau → quiz final simultané → finished, questionnaire commun', async () => {
     const gen = vi.fn(async () =>
       Array.from({ length: 5 }, (_, i) => ({ text: `Q${i}`, answer: `R${i}`, accepted: [] }))
     )
@@ -1735,63 +1735,68 @@ describe('mode plateau', () => {
       expect(gen).toHaveBeenCalledWith('x', 5, { factKeys: [], answers: [] }, true)
 
       rollBoardUntilDone(m, code, alice.id)
-      const phaseEnd = lastOf('board:phase_end')!.payload as { runOrder: number[] }
-      // Ne pas trier en place : runOrder partage sa référence avec l'état interne du run (game.run.order).
-      expect([...phaseEnd.runOrder].sort()).toEqual([alice.id, bob.id].sort())
+      const phaseEnd = lastOf('board:phase_end')!.payload as { timeBanks: Record<number, number> }
+      expect(
+        Object.keys(phaseEnd.timeBanks)
+          .map(Number)
+          .sort((a, b) => a - b)
+      ).toEqual([alice.id, bob.id].sort((a, b) => a - b))
       expect(m.getState(code, alice.id).status).toBe('run_intro')
+      expect(lastOf('run:intro')).toBeDefined()
+
+      // --- Départ simultané : les DEUX joueurs démarrent sur la même première question ---
+      await advance(4_000) // RUN_INTRO_MS
+      let stateA = m.getState(code, alice.id)
+      let stateB = m.getState(code, bob.id)
+      expect(stateA.status).toBe('run')
+      expect(stateA.run!.question).toMatchObject({ idx: 0, text: 'Q0' })
+      expect(stateB.run!.question).toMatchObject({ idx: 0, text: 'Q0' })
+      // Questionnaire commun oblige : les questions sont toujours envoyées en ciblé (toUserId),
+      // jamais broadcastées, sinon un joueur verrait les questions qu'il n'a pas encore atteintes.
+      const questionEvents = evts.filter((e) => e.event === 'run:question')
+      expect(questionEvents.length).toBeGreaterThan(0)
+      expect(questionEvents.every((e) => e.toUserId !== undefined)).toBe(true)
 
       // Le texte de chaque question suit le format Q{i} -> réponse R{i} : on répond toujours en
-      // fonction de la question réellement servie plutôt que de supposer un index fixe, car la
-      // file de questions est partagée et consommée en continu entre les runs des deux joueurs.
+      // fonction de la question réellement servie au joueur (curseur propre à chacun).
       const answerFor = (text: string) => `R${text.slice(1)}`
 
-      // --- Run du 1er joueur (banque la plus faible) : 3 bonnes réponses -> combo +3 s ---
-      await advance(4_000) // RUN_INTRO_MS
-      let state = m.getState(code, alice.id)
-      expect(state.status).toBe('run')
-      const runnerA = state.run!.activeUserId
-      expect(state.run!.question).toBeDefined()
-
-      m.submitRunAnswer(runnerA, code, answerFor(state.run!.question!.text), false)
-      state = m.getState(code, alice.id)
-      m.submitRunAnswer(runnerA, code, answerFor(state.run!.question!.text), false)
+      // --- Alice : 3 bonnes réponses -> combo +3 s sur SON chrono ---
+      m.submitRunAnswer(alice.id, code, answerFor(stateA.run!.question!.text), false)
+      stateA = m.getState(code, alice.id)
+      m.submitRunAnswer(alice.id, code, answerFor(stateA.run!.question!.text), false)
       const verdictBeforeCombo = lastOf('run:verdict')!.payload as { streak: number; comboBonusMs?: number }
       expect(verdictBeforeCombo.comboBonusMs).toBeUndefined()
-      state = m.getState(code, alice.id)
-      m.submitRunAnswer(runnerA, code, answerFor(state.run!.question!.text), false) // 3e bonne réponse d'affilée -> combo
-      const comboVerdict = lastOf('run:verdict')!.payload as {
-        correctCount: number
-        streak: number
-        comboBonusMs?: number
-      }
-      expect(comboVerdict).toMatchObject({ correctCount: 3, streak: 3, comboBonusMs: 3_000 })
+      stateA = m.getState(code, alice.id)
+      m.submitRunAnswer(alice.id, code, answerFor(stateA.run!.question!.text), false) // 3e d'affilée -> combo
+      const comboVerdict = lastOf('run:verdict')!
+      expect(comboVerdict.toUserId).toBe(alice.id) // verdict ciblé (contient la réponse en cas d'échec)
+      expect(comboVerdict.payload).toMatchObject({ correctCount: 3, streak: 3, comboBonusMs: 3_000 })
       expect(lastOf('run:tick_sync')).toBeDefined()
 
-      state = m.getState(code, alice.id)
-      const remainingA = state.run!.endsAt - clock.t
-      await advance(remainingA) // chrono du 1er run à 0 -> endRun -> run_intro du 2e joueur
-      const endA = lastOf('run:end')!.payload as { userId: number; correctCount: number }
-      expect(endA).toMatchObject({ userId: runnerA, correctCount: 3 })
+      // --- Bob joue en même temps : alice a déjà consommé Q0..Q2 pour elle, bob reste sur Q0 ---
+      expect(stateB.run!.question).toMatchObject({ idx: 0, text: 'Q0' })
+      m.submitRunAnswer(bob.id, code, answerFor(stateB.run!.question!.text), false)
+      const progress = lastOf('run:progress')!
+      expect(progress.toUserId).toBeUndefined() // progression broadcastée (sans contenu de question)
+      expect(progress.payload).toMatchObject({ userId: bob.id, correctCount: 1 })
+      stateB = m.getState(code, bob.id)
+      expect(stateB.run!.question).toMatchObject({ idx: 1, text: 'Q1' })
 
-      // --- Run du 2e joueur : 1 bonne réponse, puis fin de partie ---
-      expect(m.getState(code, alice.id).status).toBe('run_intro')
-      await advance(4_000)
-      state = m.getState(code, alice.id)
-      expect(state.status).toBe('run')
-      const runnerB = state.run!.activeUserId
-      expect(runnerB).not.toBe(runnerA)
-      m.submitRunAnswer(runnerB, code, answerFor(state.run!.question!.text), false)
-      state = m.getState(code, alice.id)
-      const remainingB = state.run!.endsAt - clock.t
-      await advance(remainingB)
+      // --- Fin des deux chronos -> run:end ×2 -> game:finished ---
+      stateA = m.getState(code, alice.id)
+      const remainingMax = Math.max(stateA.run!.endsAt[alice.id], stateA.run!.endsAt[bob.id]) - clock.t
+      await advance(remainingMax)
+      const ends = evts.filter((e) => e.event === 'run:end').map((e) => (e.payload as { userId: number }).userId)
+      expect(ends.sort((a, b) => a - b)).toEqual([alice.id, bob.id].sort((a, b) => a - b))
 
       const finished = lastOf('game:finished')!.payload as {
         ranking: { userId: number; rank: number; score: number }[]
         review: unknown[]
       }
       expect(finished.review).toEqual([])
-      const rankA = finished.ranking.find((r) => r.userId === runnerA)!
-      const rankB = finished.ranking.find((r) => r.userId === runnerB)!
+      const rankA = finished.ranking.find((r) => r.userId === alice.id)!
+      const rankB = finished.ranking.find((r) => r.userId === bob.id)!
       expect(rankA.rank).toBe(1) // 3 bonnes réponses > 1
       expect(rankA.score).toBe(300) // 3 × 100
       expect(rankB.rank).toBe(2)
@@ -1802,8 +1807,8 @@ describe('mode plateau', () => {
       const rows = db
         .prepare('SELECT user_id AS userId, score, rank FROM game_players WHERE game_id = ?')
         .all(gameId) as { userId: number; score: number; rank: number }[]
-      expect(rows.find((r) => r.userId === runnerA)).toMatchObject({ score: 300, rank: 1 })
-      expect(rows.find((r) => r.userId === runnerB)).toMatchObject({ score: 100, rank: 2 })
+      expect(rows.find((r) => r.userId === alice.id)).toMatchObject({ score: 300, rank: 1 })
+      expect(rows.find((r) => r.userId === bob.id)).toMatchObject({ score: 100, rank: 2 })
     } finally {
       vi.useRealTimers()
     }
@@ -1851,7 +1856,7 @@ describe('mode plateau', () => {
     expect(() => manager.joinGame({ id: Number(extra.lastInsertRowid), pseudo: 'extra' }, code)).toThrow(/complète/)
   })
 
-  it('file de questions vide en plein run : chrono en pause puis reprise après génération', async () => {
+  it('file de questions épuisée en plein quiz final : seul le joueur en tête est mis en pause', async () => {
     let resolveExtra: ((qs: { text: string; answer: string; accepted: string[] }[]) => void) | undefined
     let runCallCount = 0
     // Les remplissages de pools de thème (le lancement les attend) répondent vides ; le premier
@@ -1874,17 +1879,23 @@ describe('mode plateau', () => {
       const code = await readyBoardGameFake(m)
       rollBoardUntilDone(m, code, alice.id)
       await advance(4_000)
-      const activeUserId = m.getState(code, alice.id).run!.activeUserId
-      m.submitRunAnswer(activeUserId, code, 'R1', false) // consomme Q1
-      m.submitRunAnswer(activeUserId, code, 'R2', false) // consomme Q2 -> file vide -> pause
-      expect(m.getState(code, alice.id).run!.paused).toBe(true)
-      expect(lastOf('run:paused')).toBeDefined()
+      m.submitRunAnswer(alice.id, code, 'R1', false) // alice consomme Q1
+      m.submitRunAnswer(alice.id, code, 'R2', false) // alice consomme Q2 -> bout de la file -> pause
+      let run = m.getState(code, alice.id).run!
+      expect(run.pausedUserIds).toEqual([alice.id]) // bob, moins avancé, continue
+      expect(lastOf('run:paused')!.toUserId).toBe(alice.id)
       expect(m.getState(code, alice.id).status).toBe('run') // pas un échec, juste en pause
+
+      // Bob n'est pas bloqué par la pause d'alice : son curseur est plus loin du bout de la file.
+      m.submitRunAnswer(bob.id, code, 'R1', false)
+      expect(() => m.submitRunAnswer(alice.id, code, 'R3', false)).toThrow(/pause/)
 
       resolveExtra!([{ text: 'Q3', answer: 'R3', accepted: [] }])
       await vi.advanceTimersByTimeAsync(0)
-      expect(m.getState(code, alice.id).run!.paused).toBe(false)
-      expect(lastOf('run:resumed')).toBeDefined()
+      run = m.getState(code, alice.id).run!
+      expect(run.pausedUserIds).toEqual([])
+      expect(lastOf('run:resumed')!.toUserId).toBe(alice.id)
+      expect(m.getState(code, alice.id).run!.question).toMatchObject({ idx: 2, text: 'Q3' })
     } finally {
       vi.useRealTimers()
     }

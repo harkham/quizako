@@ -1,6 +1,6 @@
 // Page temporaire de prévisualisation visuelle du Mode Plateau — NE PAS COMMITTER.
-import { useState } from 'react'
-import BoardScreen, { type BoardQuiz } from '../screens/BoardScreen'
+import { useEffect, useState } from 'react'
+import BoardScreen, { type BoardQuiz, type RolledEvent } from '../screens/BoardScreen'
 import Background from '../components/Background'
 import type { BoardView, Player, TileType } from '../screens/types'
 
@@ -81,14 +81,36 @@ const quizStates: Record<string, BoardQuiz | null> = {
   },
 }
 
+// Scénarios de lancer pour prévisualiser l'overlay d'effet des cases non-question (le lancer
+// complet est rejoué : dé, déplacement, puis carte d'effet).
+const effectEvents: Record<string, RolledEvent> = {
+  '💩 piège': { userId: 1, die: 2, from: 7, to: 9, tile: 'trap', effect: { type: 'trap', deltaMs: -5_000 }, timeBanks: board.timeBanks, auto: false },
+  '💎 jackpot': { userId: 1, die: 4, from: 7, to: 11, tile: 'jackpot', effect: { type: 'jackpot', deltaMs: 15_000 }, timeBanks: board.timeBanks, auto: false },
+  '🦝 vol': { userId: 1, die: 5, from: 7, to: 12, tile: 'steal', effect: { type: 'steal', deltaMs: 5_000, targetUserId: 3 }, timeBanks: board.timeBanks, auto: false },
+  '🦝 vol raté': { userId: 1, die: 5, from: 7, to: 12, tile: 'steal', effect: { type: 'steal', deltaMs: 0 }, timeBanks: board.timeBanks, auto: false },
+  '🚀 fusée → piège': { userId: 1, die: 6, from: 7, to: 13, tile: 'rocket', effect: { type: 'trap', deltaMs: -5_000, bounceTo: 15 }, timeBanks: board.timeBanks, auto: false },
+  '🚀 bloquée': { userId: 1, die: 6, from: 7, to: 13, tile: 'rocket', effect: { type: 'rocket', deltaMs: 0 }, timeBanks: board.timeBanks, auto: false },
+  '❓ mystère': { userId: 1, die: 3, from: 7, to: 10, tile: 'mystery', effect: { type: 'bonus_big', deltaMs: 10_000 }, timeBanks: board.timeBanks, auto: false },
+}
+
 export default function BoardPreview() {
   const [quizKey, setQuizKey] = useState('plateau')
   const [answerText, setAnswerText] = useState('')
+  const [pendingRoll, setPendingRoll] = useState<RolledEvent | null>(null)
+
+  // `?effect=piège` (recherche partielle sur les clés) : déclenche le scénario au chargement,
+  // pratique pour les captures d'écran automatisées.
+  useEffect(() => {
+    const wanted = new URLSearchParams(window.location.search).get('effect')
+    if (!wanted) return
+    const key = Object.keys(effectEvents).find((k) => k.includes(wanted))
+    if (key) setPendingRoll(effectEvents[key])
+  }, [])
   return (
     <>
       <Background />
       <div className="mx-auto max-w-5xl px-4 pt-4 pb-16">
-        <div className="mb-4 flex flex-wrap justify-center gap-2">
+        <div className="mb-2 flex flex-wrap justify-center gap-2">
           {Object.keys(quizStates).map((k) => (
             <button
               key={k}
@@ -102,18 +124,34 @@ export default function BoardPreview() {
             </button>
           ))}
         </div>
+        <div className="mb-4 flex flex-wrap justify-center gap-2">
+          {Object.entries(effectEvents).map(([k, ev]) => (
+            <button
+              key={k}
+              type="button"
+              disabled={pendingRoll !== null}
+              onClick={() => {
+                setQuizKey('plateau')
+                setPendingRoll(ev)
+              }}
+              className="cursor-pointer rounded-lg border border-white/15 px-3 py-1 text-sm text-slate-400 disabled:opacity-40"
+            >
+              {k}
+            </button>
+          ))}
+        </div>
         <BoardScreen
           board={board}
           players={players}
           myUserId={1}
           displayPositions={board.positions}
           displayTimeBanks={board.timeBanks}
-          pendingRoll={null}
+          pendingRoll={pendingRoll}
           quiz={quizStates[quizKey]}
           answerText={answerText}
           onAnswerText={setAnswerText}
           onRoll={() => {}}
-          onRollProcessed={() => {}}
+          onRollProcessed={() => setPendingRoll(null)}
           onAnswer={() => setQuizKey('résultat +10s')}
           onStealAnswer={() => setQuizKey('résultat vol')}
         />

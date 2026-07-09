@@ -15,7 +15,6 @@ import {
   QUESTION_BONUS_MS,
   START_POS,
   applyQuestionSteal,
-  computeRunOrder,
   finishBonus,
   generateBoard,
   rankBoardPlayers,
@@ -68,16 +67,17 @@ export type BoardView = {
   // Question de case en cours (jamais la réponse : elle n'est révélée qu'à la résolution).
   question?: { theme: BoardTheme; text: string; activeUserId: number; attemptedUserIds: number[] }
 }
+// Projection publique du quiz final (simultané). `question` est la question du joueur qui demande
+// l'état, jamais celles des autres : le questionnaire est commun à tous (équité), diffuser une
+// question la révélerait aux joueurs qui n'y sont pas encore.
 export type RunView = {
-  order: number[]
-  currentIdx: number
-  activeUserId: number
-  endsAt: number
-  paused: boolean
+  endsAt: Record<number, number>
+  pausedUserIds: number[]
+  finishedUserIds: number[]
   question?: { idx: number; text: string }
   correctCount: Record<number, number>
   bestStreak: Record<number, number>
-  currentStreak: number
+  currentStreak: Record<number, number>
 }
 export type GameState = {
   code: string
@@ -195,19 +195,23 @@ type LiveGame = {
   boardSeenAnswers?: Set<string>
   // Prochain idx de question persistée (les pools et la file runs partagent la même séquence).
   nextQuestionIdx: number
+  // Quiz final SIMULTANÉ : tous les joueurs jouent en même temps, chacun avec son propre chrono
+  // (= sa banque de temps du plateau), sur un questionnaire COMMUN — la même liste game.questions
+  // remontée depuis l'index 0 par chaque joueur (curseur par joueur). C'est ce qui rend le quiz
+  // final équitable : mêmes questions, dans le même ordre, pour tout le monde. Corollaire :
+  // questions et verdicts sont envoyés en ciblé (toUserId), jamais broadcastés.
   run?: {
-    order: number[]
-    currentIdx: number
-    activeUserId: number
-    endsAt: number
-    timer?: ReturnType<typeof setTimeout>
-    paused: boolean
-    pausedRemainingMs?: number
+    cursor: Map<number, number>
+    endsAt: Map<number, number>
+    timers: Map<number, ReturnType<typeof setTimeout>>
+    introTimer?: ReturnType<typeof setTimeout>
+    paused: Set<number>
+    pausedRemainingMs: Map<number, number>
+    currentQuestion: Map<number, { idx: number; text: string }>
     correctCount: Map<number, number>
     bestStreak: Map<number, number>
-    currentStreak: number
-    questionCursor: number
-    currentQuestion?: { idx: number; text: string }
+    currentStreak: Map<number, number>
+    finished: Set<number>
   }
 }
 
@@ -259,9 +263,9 @@ const BOARD_THEME_LABELS: Record<BoardTheme, string> = {
 // Génération à la volée pendant la phase plateau : viser 3 lots d'avance (temps de génération
 // gratuit pendant que les joueurs lancent le dé).
 const BOARD_BATCHES_AHEAD = 3
-// Interlude avant un run (« Au tour de {pseudo}… » + décompte 3-2-1), durée fixe côté serveur.
+// Interlude avant le quiz final (« Quiz final ! » + décompte 3-2-1), durée fixe côté serveur.
 const RUN_INTRO_MS = 4_000
-// Combo : 3 bonnes réponses d'affilée (répétable tous les 3) ajoutent 3 s au chrono du run en cours.
+// Combo : 3 bonnes réponses d'affilée (répétable tous les 3) ajoutent 3 s au chrono du joueur.
 const COMBO_STREAK_STEP = 3
 const COMBO_BONUS_MS = 3_000
 
@@ -303,7 +307,8 @@ export class GameManager extends EventEmitter {
       clearTimeout(game.timer)
       clearTimeout(game.board?.rollTimer)
       clearTimeout(game.board?.phaseTimer)
-      clearTimeout(game.run?.timer)
+      clearTimeout(game.run?.introTimer)
+      for (const t of game.run?.timers.values() ?? []) clearTimeout(t)
       for (const vote of game.activeVotes.values()) clearTimeout(vote.timer)
       this.games.delete(game.code)
     }
@@ -930,12 +935,13 @@ export class GameManager extends EventEmitter {
     if (game.mode === 'board') {
       if (game.status !== 'run') return
       const r = game.run!
-      if (r.activeUserId !== userId || r.paused || !r.currentQuestion) return
+      const cq = r.currentQuestion.get(userId)
+      if (!cq || r.paused.has(userId) || r.finished.has(userId)) return
       const player = game.players.get(userId)
       if (!player) return
       this.send(code, 'player:forfeited', { userId, pseudo: player.pseudo, avatar: player.avatar, penalty: 'zero_points' })
-      const q = game.questions[r.currentQuestion.idx]
-      this.recordRunAnswer(game, q, '', false)
+      const q = game.questions[cq.idx]
+      this.recordRunAnswer(game, userId, q, '', false)
       return
     }
     if (game.status !== 'question') return
@@ -1738,89 +1744,85 @@ export class GameManager extends EventEmitter {
     clearTimeout(b.rollTimer)
     clearTimeout(b.phaseTimer)
     const timeBanks = Object.fromEntries(b.timeBanks)
-    const order = computeRunOrder(timeBanks, b.turnOrder)
-    this.send(game.code, 'board:phase_end', { timeBanks, runOrder: order })
+    this.send(game.code, 'board:phase_end', { timeBanks })
+    const ids = b.turnOrder
     game.run = {
-      order,
-      currentIdx: -1,
-      activeUserId: order[0],
-      endsAt: 0,
-      paused: false,
-      correctCount: new Map(order.map((id) => [id, 0])),
-      bestStreak: new Map(order.map((id) => [id, 0])),
-      currentStreak: 0,
-      questionCursor: 0,
+      cursor: new Map(ids.map((id) => [id, 0])),
+      endsAt: new Map(),
+      timers: new Map(),
+      paused: new Set(),
+      pausedRemainingMs: new Map(),
+      currentQuestion: new Map(),
+      correctCount: new Map(ids.map((id) => [id, 0])),
+      bestStreak: new Map(ids.map((id) => [id, 0])),
+      currentStreak: new Map(ids.map((id) => [id, 0])),
+      finished: new Set(),
     }
-    this.startNextRun(game)
-  }
-
-  private startNextRun(game: LiveGame) {
-    const r = game.run!
-    r.currentIdx += 1
-    if (r.currentIdx >= r.order.length) {
-      this.finishGame(game)
-      return
-    }
-    const userId = r.order[r.currentIdx]
-    r.activeUserId = userId
-    r.currentStreak = 0
-    const timeBankMs = game.board!.timeBanks.get(userId) ?? BASE_TIME_MS
     game.status = 'run_intro'
-    this.send(game.code, 'run:intro', { userId, timeBankMs, position: r.currentIdx + 1, total: r.order.length })
-    clearTimeout(r.timer)
-    r.timer = setTimeout(() => {
+    this.send(game.code, 'run:intro', { timeBanks })
+    game.run.introTimer = setTimeout(() => {
       if (!this.isLive(game)) return
-      this.beginRun(game, timeBankMs)
+      this.beginRuns(game)
     }, RUN_INTRO_MS)
-    r.timer.unref?.()
+    game.run.introTimer.unref?.()
   }
 
-  private beginRun(game: LiveGame, timeBankMs: number) {
+  // Départ simultané : chaque joueur reçoit son deadline (banque de temps du plateau) et sa
+  // première question — la même pour tous, c'est le début du questionnaire commun.
+  private beginRuns(game: LiveGame) {
     const r = game.run!
     game.status = 'run'
-    r.endsAt = this.now() + timeBankMs
-    r.paused = false
-    this.send(game.code, 'run:tick_sync', { endsAt: r.endsAt })
-    this.armRunTimer(game)
-    this.serveNextQuestion(game)
+    for (const userId of game.board!.turnOrder) {
+      const endsAt = this.now() + (game.board!.timeBanks.get(userId) ?? BASE_TIME_MS)
+      r.endsAt.set(userId, endsAt)
+      this.send(game.code, 'run:tick_sync', { endsAt }, userId)
+      this.armRunTimer(game, userId)
+      this.serveNextQuestion(game, userId)
+    }
   }
 
-  private armRunTimer(game: LiveGame) {
+  private armRunTimer(game: LiveGame, userId: number) {
     const r = game.run!
-    clearTimeout(r.timer)
-    const remaining = Math.max(0, r.endsAt - this.now())
-    r.timer = setTimeout(() => this.endRun(game), remaining)
-    r.timer.unref?.()
+    clearTimeout(r.timers.get(userId))
+    const remaining = Math.max(0, (r.endsAt.get(userId) ?? 0) - this.now())
+    const timer = setTimeout(() => {
+      if (!this.isLive(game)) return
+      this.endRun(game, userId)
+    }, remaining)
+    timer.unref?.()
+    r.timers.set(userId, timer)
   }
 
-  // File de questions commune et consommable : chaque question servie (à n'importe quel joueur,
-  // au fil des runs successifs) avance le curseur global, jamais réutilisée.
-  private serveNextQuestion(game: LiveGame) {
+  // Questionnaire commun : chaque joueur remonte la MÊME liste game.questions depuis l'index 0,
+  // avec son propre curseur. Une question générée sert donc à tous les joueurs (jamais deux fois
+  // au même) ; seul le joueur le plus avancé déclenche le réassort de la file.
+  private serveNextQuestion(game: LiveGame, userId: number) {
     const r = game.run!
-    if (r.paused) return
-    if (r.questionCursor >= game.questions.length) {
-      this.pauseRun(game)
+    if (r.paused.has(userId) || r.finished.has(userId)) return
+    const cursor = r.cursor.get(userId) ?? 0
+    if (cursor >= game.questions.length) {
+      this.pauseRun(game, userId)
       return
     }
-    const idx = r.questionCursor
-    r.questionCursor += 1
-    const q = game.questions[idx]
-    r.currentQuestion = { idx, text: q.text }
-    this.send(game.code, 'run:question', { idx, text: q.text })
-    if (game.questions.length - r.questionCursor < SURVIVAL_BATCH_SIZE) {
+    r.cursor.set(userId, cursor + 1)
+    const q = game.questions[cursor]
+    r.currentQuestion.set(userId, { idx: cursor, text: q.text })
+    this.send(game.code, 'run:question', { idx: cursor, text: q.text }, userId)
+    if (game.questions.length - (cursor + 1) < SURVIVAL_BATCH_SIZE) {
       this.ensureNextBatch(game).catch(() => {})
     }
   }
 
-  // Cas dégradé (ne doit presque jamais arriver) : la file de questions est vide en plein run.
-  // Le chrono est mis en pause (timer arrêté, temps restant mémorisé) le temps de générer un lot.
-  private pauseRun(game: LiveGame) {
+  // Cas dégradé (ne doit presque jamais arriver) : le joueur le plus avancé a épuisé la file de
+  // questions. SON chrono est mis en pause (timer arrêté, temps restant mémorisé) le temps de
+  // générer un lot ; les autres joueurs continuent, ils sont plus loin du bout de la file.
+  private pauseRun(game: LiveGame, userId: number) {
     const r = game.run!
-    if (r.paused) return
-    clearTimeout(r.timer)
-    r.paused = true
-    r.pausedRemainingMs = Math.max(0, r.endsAt - this.now())
-    this.send(game.code, 'run:paused', {})
+    if (r.paused.has(userId)) return
+    clearTimeout(r.timers.get(userId))
+    r.paused.add(userId)
+    r.pausedRemainingMs.set(userId, Math.max(0, (r.endsAt.get(userId) ?? 0) - this.now()))
+    this.send(game.code, 'run:paused', {}, userId)
     this.waitForRunBatch(game)
   }
 
@@ -1828,7 +1830,7 @@ export class GameManager extends EventEmitter {
     this.ensureNextBatch(game)
       .then(() => {
         if (!this.isLive(game)) return
-        this.resumeRun(game)
+        this.resumePausedRuns(game)
       })
       .catch((err: unknown) => {
         if (!this.isLive(game)) return
@@ -1839,82 +1841,99 @@ export class GameManager extends EventEmitter {
       })
   }
 
-  private resumeRun(game: LiveGame) {
+  // Reprise de tous les joueurs en pause (plusieurs peuvent avoir atteint le bout de la file
+  // pendant la même génération). Idempotent : un second réveil sur le même lot ne fait rien.
+  private resumePausedRuns(game: LiveGame) {
     const r = game.run!
-    if (!r.paused) return
-    r.paused = false
-    r.endsAt = this.now() + (r.pausedRemainingMs ?? 0)
-    r.pausedRemainingMs = undefined
-    this.send(game.code, 'run:resumed', { endsAt: r.endsAt })
-    this.armRunTimer(game)
-    this.serveNextQuestion(game)
+    for (const userId of [...r.paused]) {
+      r.paused.delete(userId)
+      const endsAt = this.now() + (r.pausedRemainingMs.get(userId) ?? 0)
+      r.pausedRemainingMs.delete(userId)
+      r.endsAt.set(userId, endsAt)
+      this.send(game.code, 'run:resumed', { endsAt }, userId)
+      this.armRunTimer(game, userId)
+      this.serveNextQuestion(game, userId)
+    }
   }
 
   submitRunAnswer(userId: number, code: string, text: string, skip: boolean) {
     const game = this.mustGet(code)
-    if (game.status !== 'run') throw new Error('Pas de run en cours.')
+    if (game.status !== 'run') throw new Error('Pas de quiz final en cours.')
     const r = game.run!
-    if (r.activeUserId !== userId) throw new Error('Ce n’est pas votre run.')
-    if (r.paused) throw new Error('Le run est en pause (génération en cours).')
-    if (!r.currentQuestion) throw new Error('Pas de question en cours.')
-    const q = game.questions[r.currentQuestion.idx]
+    if (!r.cursor.has(userId)) throw new Error('Vous n’êtes pas dans cette partie.')
+    if (r.finished.has(userId)) throw new Error('Votre chrono est écoulé.')
+    if (r.paused.has(userId)) throw new Error('Votre quiz est en pause (génération en cours).')
+    const cq = r.currentQuestion.get(userId)
+    if (!cq) throw new Error('Pas de question en cours.')
+    const q = game.questions[cq.idx]
     const correct = !skip && isMatch(text, q.answer, q.accepted, getAnswerTolerance(this.db))
-    this.recordRunAnswer(game, q, text, correct)
+    this.recordRunAnswer(game, userId, q, text, correct)
   }
 
   private recordRunAnswer(
     game: LiveGame,
+    userId: number,
     q: { id: number; text: string; answer: string; accepted: string[] },
     text: string,
     correct: boolean
   ) {
     const r = game.run!
-    const userId = r.activeUserId
     this.db
       .prepare('INSERT INTO answers (question_id, user_id, text, status, response_ms, points) VALUES (?, ?, ?, ?, 0, ?)')
       .run(q.id, userId, text, correct ? 'auto_validated' : 'rejected', correct ? BASE_POINTS : 0)
     const player = game.players.get(userId)!
     let comboBonusMs: number | undefined
+    let streak = 0
     if (correct) {
       player.score += BASE_POINTS
       r.correctCount.set(userId, (r.correctCount.get(userId) ?? 0) + 1)
-      r.currentStreak += 1
-      if (r.currentStreak > (r.bestStreak.get(userId) ?? 0)) r.bestStreak.set(userId, r.currentStreak)
-      if (r.currentStreak % COMBO_STREAK_STEP === 0) {
+      streak = (r.currentStreak.get(userId) ?? 0) + 1
+      if (streak > (r.bestStreak.get(userId) ?? 0)) r.bestStreak.set(userId, streak)
+      if (streak % COMBO_STREAK_STEP === 0) {
         comboBonusMs = COMBO_BONUS_MS
-        r.endsAt += COMBO_BONUS_MS
-        this.armRunTimer(game)
+        r.endsAt.set(userId, (r.endsAt.get(userId) ?? this.now()) + COMBO_BONUS_MS)
+        this.armRunTimer(game, userId)
       }
-    } else {
-      r.currentStreak = 0
     }
+    r.currentStreak.set(userId, streak)
     // Pas de responseMs pertinent (chrono continu, pas de mesure par question) : fast_correct ne
     // se déclenchera jamais ici, mais first_correct/streak_3/total_correct_10 fonctionnent normalement.
     this.applyAchievementResult(game, userId, correct)
-    this.send(game.code, 'run:verdict', {
-      userId,
-      text,
-      correct,
-      correctAnswer: correct ? undefined : q.answer,
-      correctCount: r.correctCount.get(userId) ?? 0,
-      streak: r.currentStreak,
-      comboBonusMs,
-    })
-    if (comboBonusMs) this.send(game.code, 'run:tick_sync', { endsAt: r.endsAt })
-    this.serveNextQuestion(game)
+    // Verdict ciblé : il contient le texte de la question du joueur et la réponse correcte en cas
+    // d'échec — le broadcast les révélerait aux joueurs pas encore arrivés à cette question.
+    this.send(
+      game.code,
+      'run:verdict',
+      {
+        userId,
+        text,
+        correct,
+        correctAnswer: correct ? undefined : q.answer,
+        correctCount: r.correctCount.get(userId) ?? 0,
+        streak,
+        comboBonusMs,
+      },
+      userId
+    )
+    if (comboBonusMs) this.send(game.code, 'run:tick_sync', { endsAt: r.endsAt.get(userId) }, userId)
+    // Progression diffusée à tous, sans contenu de question : alimente les jauges des adversaires.
+    this.send(game.code, 'run:progress', { userId, correctCount: r.correctCount.get(userId) ?? 0, streak })
+    this.serveNextQuestion(game, userId)
   }
 
-  private endRun(game: LiveGame) {
+  private endRun(game: LiveGame, userId: number) {
     const r = game.run!
-    clearTimeout(r.timer)
-    const userId = r.activeUserId
+    if (r.finished.has(userId)) return
+    clearTimeout(r.timers.get(userId))
+    r.timers.delete(userId)
+    r.finished.add(userId)
+    r.currentQuestion.delete(userId)
     this.send(game.code, 'run:end', {
       userId,
       correctCount: r.correctCount.get(userId) ?? 0,
       bestStreak: r.bestStreak.get(userId) ?? 0,
     })
-    r.currentQuestion = undefined
-    this.startNextRun(game)
+    if (r.finished.size === game.board!.turnOrder.length) this.finishGame(game)
   }
 
   private boardRanking(game: LiveGame) {
@@ -2009,16 +2028,18 @@ export class GameManager extends EventEmitter {
     }
     if (game.run) {
       const r = game.run
+      const endsAt: Record<number, number> = {}
+      for (const [id, v] of r.endsAt) {
+        endsAt[id] = r.paused.has(id) ? this.now() + (r.pausedRemainingMs.get(id) ?? 0) : v
+      }
       state.run = {
-        order: r.order,
-        currentIdx: r.currentIdx,
-        activeUserId: r.activeUserId,
-        endsAt: r.paused ? this.now() + (r.pausedRemainingMs ?? 0) : r.endsAt,
-        paused: r.paused,
-        question: r.currentQuestion,
+        endsAt,
+        pausedUserIds: [...r.paused],
+        finishedUserIds: [...r.finished],
+        question: userId !== undefined ? r.currentQuestion.get(userId) : undefined,
         correctCount: Object.fromEntries(r.correctCount),
         bestStreak: Object.fromEntries(r.bestStreak),
-        currentStreak: r.currentStreak,
+        currentStreak: Object.fromEntries(r.currentStreak),
       }
     }
     if (userId !== undefined) {

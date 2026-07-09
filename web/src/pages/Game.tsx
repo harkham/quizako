@@ -72,13 +72,13 @@ export default function Game() {
   const quizResultTimerRef = useRef<ReturnType<typeof setTimeout>>()
   const finishedBonusRef = useRef<Record<number, { rank: number; bonusMs: number }>>({})
   const [lastVerdict, setLastVerdict] = useState<VerdictEvent | null>(null)
-  const [verdictFeed, setVerdictFeed] = useState<VerdictEvent[]>([])
   const [finishedRuns, setFinishedRuns] = useState<FinishedRun[]>([])
   const [runRecap, setRunRecap] = useState<FinishedRun | null>(null)
   const [runEndsAt, setRunEndsAt] = useState<number | null>(null)
   const [runRemaining, setRunRemaining] = useState(0)
   const [runPaused, setRunPaused] = useState(false)
   const playersRef = useRef<Player[]>([])
+  const userIdRef = useRef<number | null>(null)
   const rollBusyRef = useRef(false)
   const recapBusyRef = useRef(false)
   const deferredActionRef = useRef<(() => void) | null>(null)
@@ -87,6 +87,7 @@ export default function Game() {
 
   const isHost = state !== null && user !== null && state.hostUserId === user.id
   playersRef.current = state?.players ?? []
+  userIdRef.current = user?.id ?? null
   rollBusyRef.current = pendingRoll !== null || rollQueue.length > 0
   recapBusyRef.current = runRecap !== null
   modeRef.current = state?.mode
@@ -319,33 +320,37 @@ export default function Game() {
       finishedBonusRef.current[p.userId] = { rank: p.rank, bonusMs: p.bonusMs }
       setState((s) => (s && s.board ? { ...s, board: { ...s.board, finishedOrder: [...s.board.finishedOrder, p.userId] } } : s))
     }
-    const onBoardPhaseEnd = (p: { timeBanks: Record<number, number>; runOrder: number[] }) => {
+    const onBoardPhaseEnd = (p: { timeBanks: Record<number, number> }) => {
       setBoardDisplay((d) => (d ? { ...d, timeBanks: p.timeBanks } : d))
       setState((s) => (s && s.board ? { ...s, board: { ...s.board, timeBanks: p.timeBanks } } : s))
     }
 
-    // --- Mode Plateau : phase run ----------------------------------------------------------
-    const onRunIntro = (p: { userId: number; timeBankMs: number; position: number; total: number }) => {
+    // --- Mode Plateau : quiz final simultané -------------------------------------------------
+    // Un seul run:intro pour tout le monde, puis chaque joueur reçoit SES événements en ciblé
+    // (run:question / run:verdict / run:tick_sync / run:paused / run:resumed) — le questionnaire
+    // est commun, le serveur ne broadcast jamais son contenu. Seuls run:progress et run:end
+    // (sans contenu de question) sont diffusés à tous pour suivre les adversaires.
+    const onRunIntro = (p: { timeBanks: Record<number, number> }) => {
       const apply = () => {
         setAnswerText('')
         setLastVerdict(null)
         setRunPaused(false)
         setRunEndsAt(null)
+        setFinishedRuns([])
         setState((s) =>
           s
             ? {
                 ...s,
                 status: 'run_intro',
+                board: s.board ? { ...s.board, timeBanks: p.timeBanks } : s.board,
                 run: {
-                  order: s.run?.order ?? [],
-                  currentIdx: p.position - 1,
-                  activeUserId: p.userId,
-                  endsAt: 0,
-                  paused: false,
+                  endsAt: {},
+                  pausedUserIds: [],
+                  finishedUserIds: [],
                   question: undefined,
-                  correctCount: s.run?.correctCount ?? {},
-                  bestStreak: s.run?.bestStreak ?? {},
-                  currentStreak: 0,
+                  correctCount: {},
+                  bestStreak: {},
+                  currentStreak: {},
                 },
               }
             : s
@@ -363,6 +368,7 @@ export default function Game() {
       setState((s) => (s && s.run ? { ...s, run: { ...s.run, question: { idx: p.idx, text: p.text } } } : s))
       setTimeout(() => inputRef.current?.focus(), 50)
     }
+    // Verdict ciblé : toujours le mien (le serveur ne l'envoie qu'à l'auteur de la réponse).
     const onRunVerdict = (p: VerdictEvent) => {
       if (p.correct) {
         ding()
@@ -371,7 +377,6 @@ export default function Game() {
         buzz()
       }
       setLastVerdict(p)
-      setVerdictFeed((f) => [p, ...f].slice(0, 6))
       setState((s) =>
         s && s.run
           ? {
@@ -380,7 +385,23 @@ export default function Game() {
                 ...s.run,
                 correctCount: { ...s.run.correctCount, [p.userId]: p.correctCount },
                 bestStreak: { ...s.run.bestStreak, [p.userId]: Math.max(s.run.bestStreak[p.userId] ?? 0, p.streak) },
-                currentStreak: p.streak,
+                currentStreak: { ...s.run.currentStreak, [p.userId]: p.streak },
+              },
+            }
+          : s
+      )
+    }
+    // Progression broadcastée (sans contenu) : alimente les jauges des adversaires.
+    const onRunProgress = (p: { userId: number; correctCount: number; streak: number }) => {
+      setState((s) =>
+        s && s.run
+          ? {
+              ...s,
+              run: {
+                ...s.run,
+                correctCount: { ...s.run.correctCount, [p.userId]: p.correctCount },
+                bestStreak: { ...s.run.bestStreak, [p.userId]: Math.max(s.run.bestStreak[p.userId] ?? 0, p.streak) },
+                currentStreak: { ...s.run.currentStreak, [p.userId]: p.streak },
               },
             }
           : s
@@ -400,8 +421,26 @@ export default function Game() {
         correctCount: p.correctCount,
         bestStreak: p.bestStreak,
       }
+      setFinishedRuns((fr) => (fr.some((f) => f.userId === p.userId) ? fr : [...fr, entry]))
+      setState((s) =>
+        s && s.run
+          ? {
+              ...s,
+              run: {
+                ...s.run,
+                finishedUserIds: s.run.finishedUserIds.includes(p.userId)
+                  ? s.run.finishedUserIds
+                  : [...s.run.finishedUserIds, p.userId],
+                // Chrono écoulé : ma question en cours ne doit plus s'afficher ni être forfaitable.
+                question: p.userId === userIdRef.current ? undefined : s.run.question,
+              },
+            }
+          : s
+      )
+      // Le récap plein écran (et son klaxon) ne concerne que MA fin de chrono : les adversaires
+      // jouent encore sur leur propre quiz, pas question de le leur masquer.
+      if (p.userId !== userIdRef.current) return
       runEndHorn()
-      setFinishedRuns((fr) => [...fr, entry])
       setRunRecap(entry)
       clearTimeout(recapTimerRef.current)
       recapTimerRef.current = setTimeout(() => {
@@ -441,6 +480,7 @@ export default function Game() {
     socket.on('run:tick_sync', onRunTickSync)
     socket.on('run:question', onRunQuestion)
     socket.on('run:verdict', onRunVerdict)
+    socket.on('run:progress', onRunProgress)
     socket.on('run:paused', onRunPaused)
     socket.on('run:resumed', onRunResumed)
     socket.on('run:end', onRunEnd)
@@ -493,8 +533,24 @@ export default function Game() {
             }
           }
           if (res.state.run) {
-            setRunEndsAt(res.state.run.endsAt > 0 ? res.state.run.endsAt : null)
-            setRunPaused(res.state.run.paused)
+            // Reconnexion en plein quiz final : ne resynchronise que MON chrono/pause (les
+            // événements ciblés manqués ne concernent que moi) et reconstruit les fins de course.
+            const me = userIdRef.current
+            const myEndsAt = me !== null ? res.state.run.endsAt[me] : undefined
+            setRunEndsAt(myEndsAt !== undefined && myEndsAt > 0 ? myEndsAt : null)
+            setRunPaused(me !== null && res.state.run.pausedUserIds.includes(me))
+            setFinishedRuns(
+              res.state.run.finishedUserIds.map((id) => {
+                const pl = res.state.players.find((x) => x.userId === id)
+                return {
+                  userId: id,
+                  pseudo: pl?.pseudo ?? '?',
+                  avatar: pl?.avatar ?? '',
+                  correctCount: res.state.run!.correctCount[id] ?? 0,
+                  bestStreak: res.state.run!.bestStreak[id] ?? 0,
+                }
+              })
+            )
           } else {
             setRunEndsAt(null)
           }
@@ -547,6 +603,7 @@ export default function Game() {
       socket.off('run:tick_sync', onRunTickSync)
       socket.off('run:question', onRunQuestion)
       socket.off('run:verdict', onRunVerdict)
+      socket.off('run:progress', onRunProgress)
       socket.off('run:paused', onRunPaused)
       socket.off('run:resumed', onRunResumed)
       socket.off('run:end', onRunEnd)
@@ -624,8 +681,10 @@ export default function Game() {
   const answeredRef = useRef(answered)
   answeredRef.current = answered
   const questionActiveRef = useRef(false)
+  // En quiz final, `state.run.question` est toujours la mienne (envois ciblés) : sa présence
+  // suffit à dire que je suis en train de courir (ni terminé, ni spectateur).
   questionActiveRef.current =
-    state?.status === 'question' || (state?.status === 'run' && user !== null && state.run?.activeUserId === user.id)
+    state?.status === 'question' || (state?.status === 'run' && state.run?.question !== undefined)
   const eliminatedRef = useRef(false)
   eliminatedRef.current =
     state?.mode === 'survival' && state.survivors !== undefined && user !== null && !state.survivors.includes(user.id)
@@ -856,13 +915,11 @@ export default function Game() {
             />
           )}
 
-          {state.status === 'run_intro' && state.run && (
+          {state.status === 'run_intro' && state.run && user !== null && (
             <RunIntroScreen
-              player={state.players.find((p) => p.userId === state.run!.activeUserId) ?? state.players[0]}
-              timeBankMs={state.board?.timeBanks[state.run.activeUserId] ?? 20_000}
-              position={state.run.currentIdx + 1}
-              total={state.run.order.length}
-              isMe={user !== null && state.run.activeUserId === user.id}
+              players={state.players}
+              timeBanks={state.board?.timeBanks ?? {}}
+              myUserId={user.id}
             />
           )}
 
@@ -872,14 +929,14 @@ export default function Game() {
               players={state.players}
               myUserId={user.id}
               remainingMs={runRemaining}
-              totalMs={state.board?.timeBanks[state.run.activeUserId] ?? 20_000}
+              totalMs={state.board?.timeBanks[user.id] ?? 20_000}
+              paused={runPaused}
               answerText={answerText}
               onAnswerText={setAnswerText}
               onSubmit={submitRunAnswer}
               onSkip={skipRunAnswer}
               inputRef={inputRef}
               lastVerdict={lastVerdict}
-              verdictFeed={verdictFeed}
               finishedRuns={finishedRuns}
               recap={runRecap}
             />

@@ -8,7 +8,6 @@ import {
   TILE_COUNTS,
   applyQuestionSteal,
   clampBank,
-  computeRunOrder,
   finishBonus,
   generateBoard,
   rankBoardPlayers,
@@ -247,17 +246,6 @@ describe('resolveTileEffect — mystery', () => {
       })
       expect(r.resolvedType).not.toBe('mystery')
     }
-  })
-})
-
-describe('computeRunOrder', () => {
-  it('trie par banque croissante', () => {
-    const order = computeRunOrder({ 1: 30_000, 2: 10_000, 3: 20_000 }, [1, 2, 3])
-    expect(order).toEqual([2, 3, 1])
-  })
-  it('égalité de banque → ordre de la phase plateau (turnOrder)', () => {
-    const order = computeRunOrder({ 1: 20_000, 2: 20_000, 3: 10_000 }, [2, 1, 3])
-    expect(order).toEqual([3, 2, 1]) // 3 (10s) d'abord, puis 2 avant 1 car turnOrder = [2,1,3]
   })
 })
 

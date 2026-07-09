@@ -4,7 +4,7 @@ import GlassCard from '../components/GlassCard'
 import NeonButton from '../components/NeonButton'
 import NeonInput from '../components/NeonInput'
 import Dice3D from '../components/Dice3D'
-import BoardTrack, { COLS, ROWS, THEME_META, TILE_META, type PendingRoll } from '../components/BoardTrack'
+import BoardTrack, { COLS, ROWS, THEME_META, TILE_META, tileCenter, type PendingRoll } from '../components/BoardTrack'
 import TimeBankGauge from '../components/TimeBankGauge'
 import Avatar from '../components/Avatar'
 import {
@@ -70,7 +70,7 @@ type Props = {
 }
 
 const MYSTERY_SUSPENSE_MS = 1000
-const EFFECT_DURATION_MS = 1400
+const EFFECT_DURATION_MS = 2600
 const FRAME_PADDING = 18
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
@@ -147,7 +147,7 @@ function GoldRain({ show }: { show: boolean }) {
   const reduced = useReducedMotion()
   if (!show || reduced) return null
   return (
-    <div className="pointer-events-none absolute inset-0 z-30 overflow-hidden" aria-hidden>
+    <div className="pointer-events-none absolute inset-0 z-50 overflow-hidden" aria-hidden>
       {Array.from({ length: 16 }, (_, i) => (
         <motion.span
           key={i}
@@ -168,7 +168,7 @@ function ParticleBurst({ show, color }: { show: boolean; color: string }) {
   const reduced = useReducedMotion()
   if (!show || reduced) return null
   return (
-    <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center" aria-hidden>
+    <div className="pointer-events-none absolute inset-0 z-50 flex items-center justify-center" aria-hidden>
       {Array.from({ length: 10 }, (_, i) => {
         const angle = (i / 10) * Math.PI * 2
         return (
@@ -183,6 +183,147 @@ function ParticleBurst({ show, color }: { show: boolean; color: string }) {
         )
       })}
     </div>
+  )
+}
+
+// Grande carte d'effet centrée sur le plateau : icône en grand, delta de temps en énorme et
+// phrase explicite (qui gagne/perd quoi), avec la chaîne Mystère/Fusée → effet résolu et un
+// projecteur sur la case atterrie. Remplace l'ancienne pastille discrète que les joueurs
+// comprenaient mal.
+function EffectOverlay({ ev, players, cell }: { ev: RolledEvent; players: Player[]; cell: number }) {
+  const effect = ev.effect
+  if (!effect) return null
+  const meta = TILE_META[effect.type]
+  const player = players.find((p) => p.userId === ev.userId)
+  const victim = effect.targetUserId !== undefined ? players.find((p) => p.userId === effect.targetUserId) : undefined
+  const wasMystery = ev.tile === 'mystery'
+  const viaRocket = effect.bounceTo !== undefined && effect.type !== 'rocket'
+  const stealNoEffect = effect.type === 'steal' && effect.targetUserId === undefined
+  const rocketBlocked = effect.type === 'rocket' && effect.deltaMs === 0 && effect.bounceTo === undefined
+  const rocketToFinish = effect.type === 'rocket' && effect.bounceTo !== undefined
+  const trapAtFloor = effect.type === 'trap' && effect.deltaMs === 0
+  const secs = Math.round(Math.abs(effect.deltaMs) / 1000)
+  const gain = effect.deltaMs > 0
+  const showDelta = effect.deltaMs !== 0
+  const deltaColor = gain ? '#34d399' : '#fb7185'
+
+  // Étapes traversées avant l'effet final (case mystère révélée, rebond de fusée).
+  const chain: string[] = []
+  if (wasMystery) chain.push('❓ Mystère')
+  if (viaRocket) chain.push('🚀 Fusée +3 cases')
+
+  const spotlightPos = effect.bounceTo ?? ev.to
+  const spot = tileCenter(spotlightPos, cell)
+  const ring = cell * 1.18
+
+  const name = (p?: Player, color = '#e2e8f0') =>
+    p ? (
+      <span className="inline-flex items-center gap-1 align-middle">
+        <Avatar seed={p.avatar} size={20} />
+        <b style={{ color }}>{p.pseudo}</b>
+      </span>
+    ) : (
+      <b>?</b>
+    )
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      className="pointer-events-none absolute inset-0 z-40"
+    >
+      <div className="absolute inset-0" style={{ background: 'rgba(10,10,20,0.6)', backdropFilter: 'blur(3px)' }} />
+
+      <motion.div
+        aria-hidden
+        className="absolute border-2"
+        style={{
+          left: spot.x - ring / 2,
+          top: spot.y - ring / 2,
+          width: ring,
+          height: ring,
+          borderRadius: ring * 0.24,
+          borderColor: meta.color,
+          boxShadow: `0 0 24px ${meta.glow}, inset 0 0 20px ${meta.glow}`,
+        }}
+        animate={{ scale: [1, 1.12, 1], opacity: [0.95, 0.55, 0.95] }}
+        transition={{ duration: 1.1, repeat: Infinity, ease: 'easeInOut' }}
+      />
+
+      <div className="absolute inset-0 flex items-center justify-center p-3">
+        <motion.div
+          initial={{ scale: 0.7, y: 16, opacity: 0 }}
+          animate={{ scale: 1, y: 0, opacity: 1 }}
+          transition={{ type: 'spring', stiffness: 300, damping: 20 }}
+          className="flex w-fit max-w-md flex-col items-center gap-1 rounded-2xl border px-6 py-4 text-center backdrop-blur-xl sm:px-8 sm:py-5"
+          style={{
+            borderColor: `${meta.color}70`,
+            background: `linear-gradient(160deg, ${meta.color}26, rgba(10,10,20,0.92))`,
+            boxShadow: `0 18px 50px rgba(0,0,0,0.55), 0 0 34px ${meta.glow}`,
+          }}
+        >
+          {chain.length > 0 && (
+            <div className="flex items-center gap-2 font-display text-xs font-bold tracking-widest text-slate-300 uppercase">
+              {chain.map((c) => (
+                <span key={c} className="inline-flex items-center gap-2">
+                  {c} <span aria-hidden>→</span>
+                </span>
+              ))}
+            </div>
+          )}
+
+          <motion.span
+            className="text-5xl sm:text-6xl"
+            style={{ filter: `drop-shadow(0 0 14px ${meta.glow})` }}
+            initial={{ scale: 0, rotate: -20 }}
+            animate={{ scale: [0, 1.25, 1], rotate: 0 }}
+            transition={{ duration: 0.45, ease: 'easeOut' }}
+            role="img"
+            aria-label={meta.label}
+          >
+            {meta.icon}
+          </motion.span>
+
+          <span className="font-display text-sm font-bold tracking-widest uppercase" style={{ color: meta.color }}>
+            {meta.label}
+          </span>
+
+          {showDelta && (
+            <motion.span
+              className="font-display text-4xl font-bold sm:text-5xl"
+              style={{ color: deltaColor, textShadow: `0 0 18px ${deltaColor}` }}
+              initial={{ scale: 0.4, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ type: 'spring', stiffness: 300, damping: 16, delay: 0.15 }}
+            >
+              {gain ? '+' : '−'}
+              {secs}s
+            </motion.span>
+          )}
+
+          <p className="mt-1 flex flex-wrap items-center justify-center gap-1.5 text-sm text-slate-200 sm:text-base">
+            {stealNoEffect ? (
+              <>{name(player, '#22d3ee')} est déjà en tête — personne à voler !</>
+            ) : rocketBlocked ? (
+              <>Fusée bloquée — pas de second rebond.</>
+            ) : rocketToFinish ? (
+              <>{name(player, '#22d3ee')} est propulsé jusqu’à l’Arrivée ! 🏆</>
+            ) : trapAtFloor ? (
+              <>{name(player, '#22d3ee')} est déjà au minimum — rien à perdre !</>
+            ) : victim ? (
+              <>
+                {name(player, '#22d3ee')} vole {secs}s de temps à {name(victim, '#fb7185')}
+              </>
+            ) : gain ? (
+              <>{name(player, '#22d3ee')} gagne {secs} secondes de temps de jeu</>
+            ) : (
+              <>{name(player, '#22d3ee')} perd {secs} secondes de temps de jeu</>
+            )}
+          </p>
+        </motion.div>
+      </div>
+    </motion.div>
   )
 }
 
@@ -463,12 +604,6 @@ export default function BoardScreen({
 
   const maxMs = Math.max(60_000, ...Object.values(displayTimeBanks))
   const activePlayer = players.find((p) => p.userId === activeUserId)
-  const stealVictim = activeEffect?.effect?.targetUserId
-  const stealNoEffect = activeEffect?.effect?.type === 'steal' && !activeEffect.effect.targetUserId
-  const rocketBlocked =
-    activeEffect?.effect?.type === 'rocket' && activeEffect.effect.deltaMs === 0 && activeEffect.effect.bounceTo === undefined
-
-  const meta = activeEffect?.effect ? TILE_META[activeEffect.effect.type] : undefined
 
   return (
     <div className="xl:-mx-28 2xl:-mx-52">
@@ -565,30 +700,8 @@ export default function BoardScreen({
             </AnimatePresence>
 
             <AnimatePresence>
-              {stage === 'effect' && activeEffect?.effect && meta && (
-                <motion.div
-                  initial={{ opacity: 0, y: 10, scale: 0.9 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -10, scale: 0.9 }}
-                  className="absolute inset-x-0 top-1 z-40 mx-auto flex w-fit items-center gap-2 rounded-full border px-4 py-1.5 text-sm font-semibold backdrop-blur-xl sm:px-5 sm:py-2 sm:text-base"
-                  style={{ borderColor: `${meta.color}70`, background: `${meta.color}22`, color: meta.color, boxShadow: `0 0 20px ${meta.glow}` }}
-                >
-                  <span className="text-xl sm:text-2xl">{meta.icon}</span>
-                  {stealNoEffect ? (
-                    <span>Déjà en tête — rien à voler !</span>
-                  ) : rocketBlocked ? (
-                    <span>Fusée bloquée — pas de second rebond</span>
-                  ) : stealVictim !== undefined ? (
-                    <span>
-                      vole 5s à {players.find((p) => p.userId === stealVictim)?.pseudo ?? '?'}
-                    </span>
-                  ) : (
-                    <span>
-                      {meta.label} {activeEffect.effect.deltaMs > 0 ? '+' : ''}
-                      {Math.round(activeEffect.effect.deltaMs / 1000)}s
-                    </span>
-                  )}
-                </motion.div>
+              {stage === 'effect' && activeEffect?.effect && (
+                <EffectOverlay ev={activeEffect} players={players} cell={cell} />
               )}
             </AnimatePresence>
           </div>
