@@ -26,6 +26,7 @@ describe('openDb', () => {
       'questions',
       'revision_clears',
       'sessions',
+      'settings',
       'users',
     ])
   })

@@ -2,8 +2,29 @@ import type { FastifyInstance } from 'fastify'
 import type { DB } from './db.js'
 import { userFromRequest } from './auth.js'
 import { normalizeText } from './generation.js'
+import { getAnswerTolerance, setAnswerTolerance } from './settings.js'
 
 const SEARCH_LIMIT = 100
+const DB_ROWS_LIMIT_MAX = 200
+const DB_ROWS_LIMIT_DEFAULT = 50
+
+// Colonnes jamais renvoyées en clair par le navigateur de base (secrets d'authentification).
+const MASKED_COLUMNS = new Set(['password_hash', 'token'])
+
+// Tables réelles du schéma : sert aussi de liste blanche pour le paramètre :table
+// (les noms sont interpolés dans le SQL, jamais ceux fournis par le client).
+function listTables(db: DB): string[] {
+  return (
+    db
+      .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
+      .all() as { name: string }[]
+  ).map((t) => t.name)
+}
+
+function tableColumns(db: DB, table: string): { name: string; type: string; pk: boolean }[] {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string; type: string; pk: number }[]
+  return cols.map((c) => ({ name: c.name, type: c.type, pk: c.pk > 0 }))
+}
 
 // Une question à plat avec son contexte (partie ou défi du jour), pour la recherche et la
 // détection de doublons sur la page de debug.
@@ -190,10 +211,64 @@ export function registerAdminRoutes(app: FastifyInstance, db: DB) {
     return reply.code(204).send()
   })
 
-  // Doublons vis-à-vis du contrat anti-répétition : même factKey (interdit globalement) ou même
-  // réponse au sein d'un même thème. Les fenêtres d'exclusion étant bornées (800 factKeys, 100
-  // réponses/thème), un doublon très espacé dans le temps peut être « normal » : les dates
-  // affichées permettent d'en juger.
+  // Réglages globaux. La tolérance orthographique s'applique à toute validation automatique
+  // (défi du jour, révision, plateau, survie/run, validation auto du multijoueur).
+  app.get('/api/admin/settings', async (req, reply) => {
+    const user = userFromRequest(db, req)
+    if (!user) return reply.code(401).send({ error: 'Non connecté.' })
+    return reply.send({ answerTolerance: getAnswerTolerance(db) })
+  })
+
+  app.put('/api/admin/settings', async (req, reply) => {
+    const user = userFromRequest(db, req)
+    if (!user) return reply.code(401).send({ error: 'Non connecté.' })
+    const body = (req.body ?? {}) as { answerTolerance?: number }
+    const level = body.answerTolerance
+    if (level !== 0 && level !== 1 && level !== 2)
+      return reply.code(400).send({ error: 'Tolérance invalide (0, 1 ou 2 attendu).' })
+    setAnswerTolerance(db, level)
+    return reply.send({ answerTolerance: getAnswerTolerance(db) })
+  })
+
+  // Navigateur de base de données : liste des tables avec leur schéma et leur volumétrie.
+  app.get('/api/admin/db', async (req, reply) => {
+    const user = userFromRequest(db, req)
+    if (!user) return reply.code(401).send({ error: 'Non connecté.' })
+    const tables = listTables(db).map((name) => ({
+      name,
+      rowCount: (db.prepare(`SELECT COUNT(*) AS n FROM ${name}`).get() as { n: number }).n,
+      columns: tableColumns(db, name),
+    }))
+    return reply.send({ tables })
+  })
+
+  // Contenu paginé d'une table, lignes les plus récentes d'abord (rowid décroissant).
+  app.get('/api/admin/db/:table', async (req, reply) => {
+    const user = userFromRequest(db, req)
+    if (!user) return reply.code(401).send({ error: 'Non connecté.' })
+    const { table } = req.params as { table: string }
+    if (!listTables(db).includes(table)) return reply.code(404).send({ error: 'Table inconnue.' })
+    const query = req.query as { limit?: string; offset?: string }
+    const limit = Math.min(Math.max(Number(query.limit) || DB_ROWS_LIMIT_DEFAULT, 1), DB_ROWS_LIMIT_MAX)
+    const offset = Math.max(Number(query.offset) || 0, 0)
+    const columns = tableColumns(db, table)
+    const total = (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n
+    const rows = db
+      .prepare(`SELECT * FROM ${table} ORDER BY rowid DESC LIMIT ? OFFSET ?`)
+      .all(limit, offset) as Record<string, unknown>[]
+    for (const row of rows) {
+      for (const column of MASKED_COLUMNS) {
+        if (row[column] != null) row[column] = '•••'
+      }
+    }
+    return reply.send({ columns, rows, total, limit, offset })
+  })
+
+  // Doublons vis-à-vis du contrat anti-répétition : même factKey ou même réponse, interdits
+  // globalement tous modes confondus (normal, survie, plateau, défi quotidien). Les fenêtres
+  // d'exclusion étant bornées (800 factKeys, réponses fenêtrées par domaine et par thème), un
+  // doublon très espacé dans le temps peut être « normal » : les dates affichées permettent
+  // d'en juger.
   app.get('/api/admin/duplicates', async (req, reply) => {
     const user = userFromRequest(db, req)
     if (!user) return reply.code(401).send({ error: 'Non connecté.' })
@@ -206,8 +281,8 @@ export function registerAdminRoutes(app: FastifyInstance, db: DB) {
       ),
       answers: groupDuplicates(
         entries,
-        (e) => (normalizeText(e.answer) ? `${e.themeNormalized}|${normalizeText(e.answer)}` : ''),
-        (group) => `${group[0].theme} · ${group[0].answer}`
+        (e) => normalizeText(e.answer),
+        (group) => group[0].answer
       ),
     })
   })

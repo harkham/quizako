@@ -8,6 +8,18 @@ import { GameManager } from './gameManager.js'
 import { attachSockets } from './sockets.js'
 import { generateQuestions, generateAwards } from './generation.js'
 
+// Filet de sécurité : une promesse rejetée non gérée (génération, timers de partie…) ne doit pas
+// tuer le serveur en silence — on logge la stack et on continue. Une exception synchrone non
+// rattrapée laisse l'état potentiellement corrompu : on logge puis on sort (tsx watch/le
+// superviseur relance).
+process.on('unhandledRejection', (reason) => {
+  console.error(`[${new Date().toISOString()}] Promesse rejetée non gérée :`, reason)
+})
+process.on('uncaughtException', (err) => {
+  console.error(`[${new Date().toISOString()}] Exception non rattrapée :`, err)
+  process.exit(1)
+})
+
 const db = openDb(process.env.DB_PATH ?? './quiz.db')
 const app = buildApp(db)
 const manager = new GameManager(db, { generate: generateQuestions, generateAwards })

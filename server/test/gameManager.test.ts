@@ -120,7 +120,7 @@ describe('anti-répétition — historique par thème', () => {
     expect(calls[1].exclude.factKeys).toEqual(['titanic|realisateur|james_cameron'])
     expect(calls[1].exclude.answers).toEqual(['james cameron', 'cameron']) // variantes acceptées incluses
   })
-  it('exclut un fait déjà posé même sur un autre thème, mais pas sa réponse', async () => {
+  it('exclut un fait déjà posé même sur un autre thème, et sa réponse via la fenêtre globale', async () => {
     const calls: { exclude: { factKeys: string[]; answers: string[] } }[] = []
     const gen = vi.fn(async (_theme: string | null, _n: number, exclude: { factKeys: string[]; answers: string[] }) => {
       calls.push({ exclude })
@@ -129,7 +129,44 @@ describe('anti-répétition — historique par thème', () => {
     const m = new GameManager(db, { generate: gen, now: () => clock.t })
     await playThemeGame(m, 'cinéma')
     await playThemeGame(m, 'sport')
-    expect(calls[1].exclude).toEqual({ factKeys: ['q|r'], answers: [] })
+    expect(calls[1].exclude).toEqual({ factKeys: ['q|r'], answers: ['r'] })
+  })
+  it('décloisonnement standard ↔ plateau : chaque mode exclut les réponses récentes de l’autre', async () => {
+    const calls: { theme: string | null; exclude: { factKeys: string[]; answers: string[] } }[] = []
+    const gen = vi.fn(async (theme: string | null, n: number, exclude: { factKeys: string[]; answers: string[] }) => {
+      calls.push({ theme, exclude })
+      if (calls.length === 1) {
+        return [
+          { text: 'Qui a réalisé Titanic ?', answer: 'James Cameron', accepted: ['Cameron'], factKey: 'titanic|realisateur|james_cameron', domain: 'cinema' },
+        ]
+      }
+      return Array.from({ length: n }, (_, i) => ({
+        text: `${theme} Q${i}`,
+        answer: `${theme} A${i}`,
+        accepted: [],
+        factKey: `${theme}|${i}`,
+      }))
+    })
+    const m = new GameManager(db, { generate: gen, now: () => clock.t })
+    // Standard puis plateau : les pools de thème du plateau excluent la réponse (et ses
+    // variantes acceptées) sortie en mode standard, bien que les thèmes soient différents.
+    await playThemeGame(m, 'cinéma')
+    const { code } = m.createGame(alice, 'x', 0, 'board')
+    m.joinGame(bob, code)
+    m.startGame(alice.id, code)
+    await tick()
+    const poolCalls = calls.filter((c) => c.theme === 'Histoire')
+    expect(poolCalls.length).toBeGreaterThan(0)
+    for (const c of poolCalls) {
+      expect(c.exclude.answers).toContain('james cameron')
+      expect(c.exclude.answers).toContain('cameron')
+    }
+    // Sens inverse : une partie standard lancée ensuite exclut les réponses persistées par les
+    // pools du plateau (thème différent → seule la fenêtre globale peut les porter).
+    await playThemeGame(m, 'la peinture')
+    const last = calls[calls.length - 1]
+    expect(last.theme).toBe('la peinture')
+    expect(last.exclude.answers).toContain('histoire a0')
   })
   it('culture générale : exclut les réponses récentes de tous les thèmes, fenêtrées par domaine', async () => {
     const calls: { exclude: { factKeys: string[]; answers: string[] } }[] = []
@@ -655,7 +692,7 @@ describe('vote sur réponse ambiguë', () => {
     const carol = addCarol(manager, code)
     manager.startGame(alice.id, code)
     await tick()
-    manager.submitAnswer(bob.id, code, 'pariss') // ambigu
+    manager.submitAnswer(bob.id, code, 'parisse') // ambigu
     manager.submitAnswer(alice.id, code, 'Paris')
     manager.submitAnswer(carol.id, code, 'Paris')
     manager.castVote(alice.id, code, bob.id, true)
@@ -670,7 +707,7 @@ describe('vote sur réponse ambiguë', () => {
     const carol = addCarol(manager, code)
     manager.startGame(alice.id, code)
     await tick()
-    manager.submitAnswer(bob.id, code, 'pariss') // ambigu
+    manager.submitAnswer(bob.id, code, 'parisse') // ambigu
     manager.submitAnswer(carol.id, code, 'paname') // ambigu aussi
     manager.submitAnswer(alice.id, code, 'Paris')
     expect(manager.getState(code, alice.id).votes).toHaveLength(2)
@@ -692,7 +729,7 @@ describe('vote sur réponse ambiguë', () => {
     manager.startGame(alice.id, code)
     await tick()
     clock.t += 10_000
-    manager.submitAnswer(bob.id, code, 'pariss') // ambigu, répond à 10s
+    manager.submitAnswer(bob.id, code, 'parisse') // ambigu, répond à 10s
     manager.submitAnswer(alice.id, code, 'Paris')
     manager.submitAnswer(carol.id, code, 'Paris')
     manager.castVote(alice.id, code, bob.id, true)
@@ -713,7 +750,7 @@ describe('vote sur réponse ambiguë', () => {
     const carol = addCarol(manager, code)
     manager.startGame(alice.id, code)
     await tick()
-    manager.submitAnswer(bob.id, code, 'pariss')
+    manager.submitAnswer(bob.id, code, 'parisse')
     manager.submitAnswer(alice.id, code, 'Paris')
     manager.submitAnswer(carol.id, code, 'Paris')
     manager.castVote(alice.id, code, bob.id, false)
@@ -727,7 +764,7 @@ describe('vote sur réponse ambiguë', () => {
     const carol = addCarol(manager, code)
     manager.startGame(alice.id, code)
     await tick()
-    manager.submitAnswer(bob.id, code, 'pariss')
+    manager.submitAnswer(bob.id, code, 'parisse')
     manager.submitAnswer(alice.id, code, 'Paris')
     manager.submitAnswer(carol.id, code, 'Paris')
     manager.castVote(alice.id, code, bob.id, true)
@@ -743,7 +780,7 @@ describe('vote sur réponse ambiguë', () => {
     await tick() // génération terminée avant de basculer sur les timers simulés
     vi.useFakeTimers()
     try {
-      manager.submitAnswer(bob.id, code, 'pariss')
+      manager.submitAnswer(bob.id, code, 'parisse')
       manager.submitAnswer(alice.id, code, 'Paris')
       manager.submitAnswer(carol.id, code, 'Paris')
       manager.castVote(alice.id, code, bob.id, true) // carol s'abstient
@@ -763,7 +800,7 @@ describe('vote sur réponse ambiguë', () => {
     const carol = addCarol(manager, code)
     manager.startGame(alice.id, code)
     await tick()
-    manager.submitAnswer(bob.id, code, 'pariss')
+    manager.submitAnswer(bob.id, code, 'parisse')
     manager.submitAnswer(alice.id, code, 'Paris')
     manager.submitAnswer(carol.id, code, 'Paris')
     expect(() => manager.castVote(bob.id, code, bob.id, true)).toThrow(/propre réponse/)
@@ -774,7 +811,7 @@ describe('vote sur réponse ambiguë', () => {
     const carol = addCarol(manager, code)
     manager.startGame(alice.id, code)
     await tick()
-    manager.submitAnswer(bob.id, code, 'pariss')
+    manager.submitAnswer(bob.id, code, 'parisse')
     manager.submitAnswer(alice.id, code, 'Paris')
     manager.submitAnswer(carol.id, code, 'Paris')
     manager.castVote(alice.id, code, bob.id, true)
@@ -790,7 +827,7 @@ describe('vote sur réponse ambiguë', () => {
     manager.submitAnswer(bob.id, code, 'Paris')
     manager.submitAnswer(carol.id, code, 'Paris')
     manager.next(alice.id, code)
-    manager.submitAnswer(bob.id, code, 'victor hugot') // ambigu, dernière question
+    manager.submitAnswer(bob.id, code, 'victor hugotte') // ambigu, dernière question
     manager.submitAnswer(alice.id, code, 'Hugo')
     manager.submitAnswer(carol.id, code, 'Hugo')
     expect(() => manager.next(alice.id, code)).toThrow(/votes sont encore en cours/)
@@ -942,7 +979,7 @@ describe('jokers', () => {
     manager.startGame(alice.id, code)
     await tick()
     manager.useJoker(alice.id, code, 'first_letter')
-    manager.submitAnswer(alice.id, code, 'pariss') // ambigu, en attente de vote
+    manager.submitAnswer(alice.id, code, 'parisse') // ambigu, en attente de vote
     manager.submitAnswer(bob.id, code, 'Paris')
     manager.castVote(bob.id, code, alice.id, false) // seul votant -> résolution immédiate
     const result = last('vote:result')!.payload as { accepted: boolean; points: number }
@@ -954,7 +991,7 @@ describe('jokers', () => {
     manager.startGame(alice.id, code)
     await tick()
     manager.useJoker(alice.id, code, 'first_letter')
-    manager.submitAnswer(alice.id, code, 'pariss') // ambigu, en attente de vote
+    manager.submitAnswer(alice.id, code, 'parisse') // ambigu, en attente de vote
     manager.submitAnswer(bob.id, code, 'Paris')
     manager.castVote(bob.id, code, alice.id, true) // seul votant -> résolution immédiate
     const result = last('vote:result')!.payload as { accepted: boolean; points: number }
@@ -1199,7 +1236,7 @@ describe('hauts faits', () => {
     const code = await readyGame()
     manager.startGame(alice.id, code)
     await tick()
-    manager.submitAnswer(alice.id, code, 'pariss') // ambigu, en attente de vote
+    manager.submitAnswer(alice.id, code, 'parisse') // ambigu, en attente de vote
     manager.submitAnswer(bob.id, code, 'Paris')
     manager.castVote(bob.id, code, alice.id, true) // seul votant -> résolution immédiate
     const unlocked = events.filter((e) => e.event === 'achievement:unlocked').map((e) => e.payload as any)

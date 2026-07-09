@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events'
 import { randomInt } from 'node:crypto'
 import type { DB } from './db.js'
 import { isMatch } from './matching.js'
+import { getAnswerTolerance } from './settings.js'
 import { BASE_POINTS, computePoints, FORFEIT_PENALTY, loneWolfBonus, streakBonus } from './scoring.js'
 import { checkNewlyUnlocked, type AchievementProgress } from './achievements.js'
 import { JOKERS, activateJoker, EXTRA_TIME_MS, type JokerId } from './jokers.js'
@@ -214,11 +215,12 @@ const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const SURVIVAL_MIN_LIVES = 1
 const SURVIVAL_MAX_LIVES = 99
 const SURVIVAL_BATCH_SIZE = 5
-// Fenêtres anti-répétition : un fait (factKey) déjà posé est une répétition quel que soit le
-// thème, donc exclu globalement mais sur une fenêtre bornée — jamais à vie. Une réponse déjà
-// utilisée peut resservir pour un fait différent : elle n'est exclue que sur une fenêtre courte
-// (par thème, ou par domaine pour « Culture générale »), sinon le stock de réponses « grand
-// public » s'épuise et la génération échoue.
+// Fenêtres anti-répétition : le contrat est GLOBAL, tous modes confondus (normal, survie,
+// plateau, défi quotidien). Un fait (factKey) déjà posé est une répétition quel que soit le
+// thème ou le mode, donc exclu globalement mais sur une fenêtre bornée — jamais à vie. Une
+// réponse déjà utilisée peut resservir pour un fait différent : elle n'est exclue que sur une
+// fenêtre courte (par domaine tous modes confondus, plus une fenêtre par thème quand un thème
+// est imposé), sinon le stock de réponses « grand public » s'épuise et la génération échoue.
 const FACT_EXCLUDE_WINDOW = 800
 const ANSWER_THEME_WINDOW = 100
 const ANSWER_SCAN_WINDOW = 800
@@ -553,22 +555,11 @@ export class GameManager extends EventEmitter {
         .prepare(`SELECT answer, accepted FROM daily_questions ORDER BY id DESC LIMIT ?`)
         .all(DAILY_ANSWER_WINDOW) as { answer: string; accepted: string }[]
     ).flatMap((r) => [r.answer, ...(JSON.parse(r.accepted) as string[])].map(normalizeText))
-    if (!game.randomTheme) {
-      const rows = this.db
-        .prepare(
-          `SELECT q.answer_normalized AS answer, q.accepted AS accepted
-           FROM questions q JOIN games g ON g.id = q.game_id
-           WHERE g.theme_normalized = ? AND q.answer_normalized != ''
-           ORDER BY q.id DESC LIMIT ?`
-        )
-        .all(game.themeNormalized, ANSWER_THEME_WINDOW) as { answer: string; accepted: string }[]
-      // Réponse canonique + variantes acceptées : « Corse » compte comme doublon de « La Corse ».
-      const themeAnswers = rows.flatMap((r) => [r.answer, ...(JSON.parse(r.accepted) as string[]).map(normalizeText)])
-      return { factKeys, answers: [...new Set([...themeAnswers, ...dailyAnswers])] }
-    }
-    // Culture générale : fenêtre de réponses par domaine (un domaine très joué ne doit pas
-    // monopoliser le budget d'exclusion), plus détection des domaines surreprésentés pour
-    // demander au modèle d'équilibrer.
+    // Fenêtre GLOBALE de réponses, tous modes confondus (normal, survie, plateau — pools de
+    // thème inclus) : une réponse sortie récemment dans n'importe quel mode ne doit ressortir
+    // dans aucun autre. Fenêtrée par domaine (un domaine très joué ne doit pas monopoliser le
+    // budget d'exclusion), avec détection des domaines surreprésentés pour demander au modèle
+    // d'équilibrer en « Culture générale ».
     const rows = this.db
       .prepare(
         `SELECT answer_normalized AS answer, accepted, domain FROM questions
@@ -580,14 +571,33 @@ export class GameManager extends EventEmitter {
     // confondus : son début sert de zone « récente » intouchable au fallback de generateRound
     // et de tête de liste pour le prompt (capé à MAX_PROMPT_EXCLUDE).
     const perDomainCount = new Map<string, number>()
-    const recentAnswers: string[] = []
+    const globalAnswers: string[] = []
     for (const r of rows) {
       const count = perDomainCount.get(r.domain) ?? 0
       if (count >= ANSWERS_PER_DOMAIN) continue
       perDomainCount.set(r.domain, count + 1)
-      recentAnswers.push(r.answer, ...(JSON.parse(r.accepted) as string[]).map(normalizeText))
+      globalAnswers.push(r.answer, ...(JSON.parse(r.accepted) as string[]).map(normalizeText))
     }
-    const answers = [...new Set([...recentAnswers, ...dailyAnswers])]
+    if (!game.randomTheme) {
+      // Thème imposé : fenêtre par thème plus profonde en tête (les collisions y sont les plus
+      // probables, elle reste prioritaire dans le prompt et la zone « récente » du fallback),
+      // puis la fenêtre globale ci-dessus pour le décloisonnement entre modes.
+      const themeRows = this.db
+        .prepare(
+          `SELECT q.answer_normalized AS answer, q.accepted AS accepted
+           FROM questions q JOIN games g ON g.id = q.game_id
+           WHERE g.theme_normalized = ? AND q.answer_normalized != ''
+           ORDER BY q.id DESC LIMIT ?`
+        )
+        .all(game.themeNormalized, ANSWER_THEME_WINDOW) as { answer: string; accepted: string }[]
+      // Réponse canonique + variantes acceptées : « Corse » compte comme doublon de « La Corse ».
+      const themeAnswers = themeRows.flatMap((r) => [
+        r.answer,
+        ...(JSON.parse(r.accepted) as string[]).map(normalizeText),
+      ])
+      return { factKeys, answers: [...new Set([...themeAnswers, ...dailyAnswers, ...globalAnswers])] }
+    }
+    const answers = [...new Set([...globalAnswers, ...dailyAnswers])]
     const domainCounts = new Map<string, number>()
     for (const r of rows.filter((x) => x.domain).slice(0, OVERUSED_DOMAIN_SAMPLE)) {
       domainCounts.set(r.domain, (domainCounts.get(r.domain) ?? 0) + 1)
@@ -950,7 +960,7 @@ export class GameManager extends EventEmitter {
     const q = game.questions[game.currentIndex]
     for (const a of game.answers.values()) {
       if (!a.text) a.status = 'rejected'
-      else if (isMatch(a.text, q.answer, q.accepted)) a.status = 'auto_validated'
+      else if (isMatch(a.text, q.answer, q.accepted, getAnswerTolerance(this.db))) a.status = 'auto_validated'
     }
     this.finalizeQuestion(game)
   }
@@ -1632,7 +1642,7 @@ export class GameManager extends EventEmitter {
     if (game.status !== 'board' || game.board!.phase !== 'question') throw new Error('Pas de question en cours.')
     const bq = game.board!.question!
     if (bq.activeUserId !== userId) throw new Error('Ce n’est pas votre question.')
-    const correct = isMatch(text, bq.q.answer, bq.q.accepted)
+    const correct = isMatch(text, bq.q.answer, bq.q.accepted, getAnswerTolerance(this.db))
     this.persistBoardAnswer(bq.q.id, userId, text, correct)
     this.applyAchievementResult(game, userId, correct)
     if (!correct) {
@@ -1677,7 +1687,7 @@ export class GameManager extends EventEmitter {
     if (userId === bq.activeUserId) throw new Error('Vous avez déjà eu votre chance.')
     if (bq.attempted.has(userId)) throw new Error('Vous avez déjà tenté votre chance.')
     bq.attempted.add(userId)
-    const correct = isMatch(text, bq.q.answer, bq.q.accepted)
+    const correct = isMatch(text, bq.q.answer, bq.q.accepted, getAnswerTolerance(this.db))
     this.persistBoardAnswer(bq.q.id, userId, text, correct)
     this.applyAchievementResult(game, userId, correct)
     if (correct) {
@@ -1848,7 +1858,7 @@ export class GameManager extends EventEmitter {
     if (r.paused) throw new Error('Le run est en pause (génération en cours).')
     if (!r.currentQuestion) throw new Error('Pas de question en cours.')
     const q = game.questions[r.currentQuestion.idx]
-    const correct = !skip && isMatch(text, q.answer, q.accepted)
+    const correct = !skip && isMatch(text, q.answer, q.accepted, getAnswerTolerance(this.db))
     this.recordRunAnswer(game, q, text, correct)
   }
 

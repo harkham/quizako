@@ -102,6 +102,10 @@ CREATE TABLE IF NOT EXISTS daily_results (
   played_at TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (date, user_id)
 );
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS daily_question_starts (
   date TEXT NOT NULL REFERENCES daily_challenges(date),
   user_id INTEGER NOT NULL REFERENCES users(id),

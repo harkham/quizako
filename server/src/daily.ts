@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import type { DB } from './db.js'
 import { userFromRequest } from './auth.js'
 import { isMatch } from './matching.js'
+import { getAnswerTolerance } from './settings.js'
 import { generateQuestions, type ExcludeHistory } from './generation.js'
 
 const NUM_QUESTIONS = 10
@@ -256,7 +257,8 @@ export function registerDailyRoutes(app: FastifyInstance, db: DB) {
       .prepare('SELECT started_at_ms AS ms FROM daily_question_starts WHERE date = ? AND user_id = ? AND question_id = ?')
       .get(date, user.id, question.id) as { ms: number } | undefined
     const expired = start ? Date.now() - start.ms > QUESTION_LIMIT_MS + SERVER_GRACE_MS : false
-    const correct = !forfeit && !expired && isMatch(given, question.answer, JSON.parse(question.accepted) as string[])
+    const correct =
+      !forfeit && !expired && isMatch(given, question.answer, JSON.parse(question.accepted) as string[], getAnswerTolerance(db))
     db.prepare(
       'INSERT INTO daily_answers (date, user_id, question_id, text, response_ms, correct) VALUES (?, ?, ?, ?, ?, ?)'
     ).run(date, user.id, question.id, given, clampedMs, correct ? 1 : 0)
