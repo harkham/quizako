@@ -1816,10 +1816,13 @@ describe('mode plateau', () => {
 
   it('file de questions vide en plein run : chrono en pause puis reprise après génération', async () => {
     let resolveExtra: ((qs: { text: string; answer: string; accepted: string[] }[]) => void) | undefined
-    let callCount = 0
-    const gen = vi.fn(async () => {
-      callCount += 1
-      if (callCount === 1) return [{ text: 'Q1', answer: 'R1', accepted: [] }, { text: 'Q2', answer: 'R2', accepted: [] }]
+    let runCallCount = 0
+    // Les remplissages de pools de thème (le lancement les attend) répondent vides ; le premier
+    // lot runs répond 2 questions, les réassorts runs suivants restent en attente (resolveExtra).
+    const gen = vi.fn(async (theme: string | null) => {
+      if (theme !== 'x') return []
+      runCallCount += 1
+      if (runCallCount === 1) return [{ text: 'Q1', answer: 'R1', accepted: [] }, { text: 'Q2', answer: 'R2', accepted: [] }]
       return new Promise<{ text: string; answer: string; accepted: string[] }[]>((r) => {
         resolveExtra = r
       })
@@ -1849,6 +1852,202 @@ describe('mode plateau', () => {
       vi.useRealTimers()
     }
   })
+})
+
+describe('mode plateau — questions de case', () => {
+  // Manager déterministe : RNG injectée (file de valeurs, 0 par défaut) pour contrôler plateau,
+  // ordre de tour et dés ; générateur qui remplit les pools avec des questions par thème
+  // reconnaissables (« {Thème} Q{i} » → réponse « {Thème} A{i} »).
+  function themedManager() {
+    const rngQueue: number[] = []
+    const rng = () => (rngQueue.length ? rngQueue.shift()! : 0)
+    const gen = vi.fn(async (theme: string | null) => {
+      if (theme === 'x')
+        return Array.from({ length: 5 }, (_, i) => ({ text: `RUN${i}`, answer: `RR${i}`, accepted: [], factKey: `run|${i}` }))
+      return Array.from({ length: 3 }, (_, i) => ({
+        text: `${theme} Q${i}`,
+        answer: `${theme} A${i}`,
+        accepted: [],
+        factKey: `${theme}|${i}`,
+      }))
+    })
+    const m = new GameManager(db, { generate: gen, now: () => clock.t, rng })
+    const evts: ManagerEvent[] = []
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    const lastOf = (event: string) => [...evts].reverse().find((e) => e.event === event)
+    return { m, evts, rngQueue, lastOf, gen }
+  }
+
+  async function readyThemed(m: GameManager): Promise<string> {
+    const { code } = m.createGame(alice, 'x', 0, 'board')
+    m.joinGame(bob, code)
+    m.startGame(alice.id, code)
+    await tick()
+    return code
+  }
+
+  // Position (1..6) de la première case à thème atteignable depuis le Départ en un lancer.
+  function firstQuizPos(m: GameManager, code: string): number {
+    const tiles = m.getState(code, alice.id).board!.tiles
+    for (let pos = 1; pos <= 6; pos++) {
+      if (tiles[pos - 1].startsWith('quiz_')) return pos
+    }
+    throw new Error('Aucune case à thème dans les 6 premières cases (plateau déterministe attendu).')
+  }
+
+  // Prochaine valeur RNG produisant un dé de valeur `die` (die = 1 + floor(rng * 6)).
+  const rngForDie = (die: number) => (die - 0.5) / 6
+
+  // Lance le dé du joueur actif vers `pos` et retourne la question émise.
+  function rollOntoQuiz(m: GameManager, code: string, rngQueue: number[], lastOf: (e: string) => ManagerEvent | undefined) {
+    const state = m.getState(code, alice.id)
+    const b = state.board!
+    const active = b.turnOrder[b.currentTurnIdx]
+    const pos = firstQuizPos(m, code)
+    rngQueue.push(rngForDie(pos - (b.positions[active] ?? 0)))
+    m.rollBoard(active, code)
+    const question = lastOf('board:question')!.payload as { userId: number; theme: string; text: string; deadline: number }
+    return { active, question, answerFor: (text: string) => text.replace(' Q', ' A') }
+  }
+
+  it('atterrir sur une case à thème sert une question du bon thème, visible de tous, sans effet immédiat', async () => {
+    const { m, rngQueue, lastOf } = themedManager()
+    const code = await readyThemed(m)
+    const { active, question } = rollOntoQuiz(m, code, rngQueue, lastOf)
+    expect(question.userId).toBe(active)
+    expect(question.text.startsWith(question.theme.charAt(0).toUpperCase())).toBe(true)
+    expect(question.deadline).toBe(clock.t + 20_000)
+    const state = m.getState(code, alice.id)
+    expect(state.board!.phase).toBe('question')
+    expect(state.board!.question).toMatchObject({ activeUserId: active, text: question.text, attemptedUserIds: [] })
+    expect(state.board!.timeBanks[active]).toBe(20_000) // pas de gain avant la réponse
+    // La projection publique ne contient jamais la réponse.
+    expect(JSON.stringify(state.board)).not.toContain(' A0')
+  })
+
+  it('bonne réponse du joueur actif : +10 s et le tour passe', async () => {
+    const { m, rngQueue, lastOf } = themedManager()
+    const code = await readyThemed(m)
+    const { active, question, answerFor } = rollOntoQuiz(m, code, rngQueue, lastOf)
+    const turnIdxBefore = m.getState(code, alice.id).board!.currentTurnIdx
+    m.boardAnswer(active, code, answerFor(question.text))
+    const result = lastOf('board:question_result')!.payload as {
+      activeCorrect: boolean
+      deltaMs: number
+      winnerUserId?: number
+      answer: string
+      timeBanks: Record<number, number>
+    }
+    expect(result).toMatchObject({ activeCorrect: true, deltaMs: 10_000, answer: answerFor(question.text) })
+    expect(result.winnerUserId).toBeUndefined()
+    expect(result.timeBanks[active]).toBe(30_000)
+    const state = m.getState(code, alice.id)
+    expect(state.board!.phase).toBe('roll')
+    expect(state.board!.currentTurnIdx).not.toBe(turnIdxBefore)
+  })
+
+  it('mauvaise réponse : repêchage ouvert, la première bonne réponse vole 5 s au joueur actif', async () => {
+    const { m, rngQueue, lastOf } = themedManager()
+    const code = await readyThemed(m)
+    const { active, question, answerFor } = rollOntoQuiz(m, code, rngQueue, lastOf)
+    const other = active === alice.id ? bob.id : alice.id
+    m.boardAnswer(active, code, 'réponse fausse')
+    const steal = lastOf('board:steal_start')!.payload as { activeUserId: number; deadline: number; eligibleUserIds: number[] }
+    expect(steal).toMatchObject({ activeUserId: active, eligibleUserIds: [other] })
+    expect(m.getState(code, alice.id).board!.phase).toBe('steal')
+
+    m.boardStealAnswer(other, code, answerFor(question.text))
+    const result = lastOf('board:question_result')!.payload as {
+      activeCorrect: boolean
+      winnerUserId?: number
+      stolenMs?: number
+      timeBanks: Record<number, number>
+    }
+    expect(result).toMatchObject({ activeCorrect: false, winnerUserId: other, stolenMs: 5_000 })
+    expect(result.timeBanks[active]).toBe(15_000)
+    expect(result.timeBanks[other]).toBe(25_000)
+    expect(m.getState(code, alice.id).board!.phase).toBe('roll')
+  })
+
+  it('tous les repêcheurs ont raté : résolution immédiate sans vainqueur, réponse révélée, banques intactes', async () => {
+    const { m, rngQueue, lastOf } = themedManager()
+    const code = await readyThemed(m)
+    const { active, question, answerFor } = rollOntoQuiz(m, code, rngQueue, lastOf)
+    const other = active === alice.id ? bob.id : alice.id
+    m.boardAnswer(active, code, 'faux')
+    m.boardStealAnswer(other, code, 'faux aussi')
+    expect(lastOf('board:steal_attempted')!.payload).toMatchObject({ userId: other })
+    const result = lastOf('board:question_result')!.payload as {
+      activeCorrect: boolean
+      winnerUserId?: number
+      answer: string
+      timeBanks: Record<number, number>
+    }
+    expect(result.winnerUserId).toBeUndefined()
+    expect(result.answer).toBe(answerFor(question.text))
+    expect(result.timeBanks[active]).toBe(20_000)
+    expect(result.timeBanks[other]).toBe(20_000)
+    expect(m.getState(code, alice.id).board!.phase).toBe('roll')
+  })
+
+  it('rejette : lancer pendant une question, réponse d’un non-actif, vol par le joueur actif, double tentative', async () => {
+    const { m, rngQueue, lastOf } = themedManager()
+    const code = await readyThemed(m)
+    const { active } = rollOntoQuiz(m, code, rngQueue, lastOf)
+    const other = active === alice.id ? bob.id : alice.id
+    expect(() => m.rollBoard(active, code)).toThrow(/question/)
+    expect(() => m.boardAnswer(other, code, 'x')).toThrow(/votre question/)
+    expect(() => m.boardStealAnswer(other, code, 'x')).toThrow(/repêchage/) // pas encore en phase steal
+    m.boardAnswer(active, code, 'faux')
+    expect(() => m.boardAnswer(active, code, 'encore')).toThrow(/question/) // plus de phase question
+    expect(() => m.boardStealAnswer(active, code, 'x')).toThrow(/votre chance/)
+    m.boardStealAnswer(other, code, 'faux')
+    expect(() => m.boardStealAnswer(other, code, 'refaux')).toThrow(/repêchage|tenté/)
+  })
+
+  it('timeout du joueur actif puis timeout du repêchage : résolution sans vainqueur', async () => {
+    vi.useFakeTimers()
+    try {
+      const { m, rngQueue, lastOf } = themedManager()
+      const { code } = m.createGame(alice, 'x', 0, 'board')
+      m.joinGame(bob, code)
+      m.startGame(alice.id, code)
+      await vi.advanceTimersByTimeAsync(0)
+      rollOntoQuiz(m, code, rngQueue, lastOf)
+      await advance(20_000)
+      expect(lastOf('board:steal_start')).toBeDefined()
+      expect(m.getState(code, alice.id).board!.phase).toBe('steal')
+      await advance(10_000)
+      const result = lastOf('board:question_result')!.payload as { activeCorrect: boolean; winnerUserId?: number }
+      expect(result).toMatchObject({ activeCorrect: false })
+      expect(result.winnerUserId).toBeUndefined()
+      expect(m.getState(code, alice.id).board!.phase).toBe('roll')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('pool de thème vide : la question est sautée et le tour passe', async () => {
+    // Le générateur par défaut renvoie les mêmes réponses pour chaque lot : le lot runs remplit
+    // les faits/réponses vus, les pools sont dédoublonnés à vide → toute case à thème est sautée.
+    const code = await (async () => {
+      const { code } = manager.createGame(alice, 'x', 0, 'board')
+      manager.joinGame(bob, code)
+      manager.startGame(alice.id, code)
+      await tick()
+      return code
+    })()
+    for (let i = 0; i < 300; i++) {
+      const state = manager.getState(code, alice.id)
+      if (state.status !== 'board') break
+      expect(state.board!.phase).toBe('roll')
+      manager.rollBoard(state.board!.turnOrder[state.board!.currentTurnIdx], code)
+    }
+    const skipped = events.filter((e) => e.event === 'board:question_skipped')
+    expect(skipped.length).toBeGreaterThan(0)
+    expect(events.some((e) => e.event === 'board:question')).toBe(false)
+  })
+
 })
 
 describe('purge des parties abandonnées', () => {

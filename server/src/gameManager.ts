@@ -9,14 +9,18 @@ import type { Award, AwardsPlayerData, ExcludeHistory, GeneratedQuestion } from 
 import { normalizeText } from './generation.js'
 import {
   BASE_TIME_MS,
+  BOARD_THEMES,
   FINISH_POS,
+  QUESTION_BONUS_MS,
   START_POS,
+  applyQuestionSteal,
   computeRunOrder,
   finishBonus,
   generateBoard,
   rankBoardPlayers,
   resolveTileEffect,
   shuffle,
+  type BoardTheme,
   type TileType,
 } from './board.js'
 
@@ -55,7 +59,13 @@ export type BoardView = {
   turnOrder: number[]
   currentTurnIdx: number
   finishedOrder: number[]
+  // Sous-phase du tour : 'roll' (attente de dé), 'question' (le joueur actif répond à la question
+  // de sa case), 'steal' (repêchage : les autres joueurs peuvent tenter). Le deadline absolu
+  // correspond à la sous-phase en cours (lancer, réponse ou repêchage).
+  phase: 'roll' | 'question' | 'steal'
   deadline?: number
+  // Question de case en cours (jamais la réponse : elle n'est révélée qu'à la résolution).
+  question?: { theme: BoardTheme; text: string; activeUserId: number; attemptedUserIds: number[] }
 }
 export type RunView = {
   order: number[]
@@ -161,7 +171,29 @@ type LiveGame = {
     finishedOrder: number[]
     rollTimer?: ReturnType<typeof setTimeout>
     rollDeadline?: number
+    // Sous-machine du tour (question de case / repêchage). phaseSeq est incrémenté à chaque
+    // transition : les timers capturent sa valeur et s'ignorent s'ils se réveillent après coup.
+    phase: 'roll' | 'question' | 'steal'
+    phaseSeq: number
+    phaseTimer?: ReturnType<typeof setTimeout>
+    phaseDeadline?: number
+    question?: {
+      theme: BoardTheme
+      q: { id: number; text: string; answer: string; accepted: string[] }
+      activeUserId: number
+      attempted: Set<number> // repêcheurs ayant déjà utilisé leur unique tentative
+    }
   }
+  // Mode 'board' : pools de questions par thème de case, séparés de la file `questions` des runs.
+  // Remplis pendant le statut 'generating' initial puis réapprovisionnés en tâche de fond.
+  boardThemePools?: Map<BoardTheme, { id: number; text: string; answer: string; accepted: string[] }[]>
+  boardThemePending?: Map<BoardTheme, Promise<void>>
+  // Dédoublonnage des générations parallèles (pools + file runs) : faits et réponses déjà
+  // présents dans CETTE partie, toutes files confondues.
+  boardSeenFacts?: Set<string>
+  boardSeenAnswers?: Set<string>
+  // Prochain idx de question persistée (les pools et la file runs partagent la même séquence).
+  nextQuestionIdx: number
   run?: {
     order: number[]
     currentIdx: number
@@ -206,6 +238,22 @@ const PURGE_INTERVAL_MS = 10 * 60_000
 const BOARD_MAX_PLAYERS = 8
 // Anti-AFK : lancer automatique du dé par le serveur si le joueur actif ne joue pas sous 15 s.
 const BOARD_ROLL_TIMEOUT_MS = 15_000
+// Question de case : fenêtre de réponse du joueur actif, puis fenêtre de repêchage des autres.
+const BOARD_QUESTION_MS = 20_000
+const BOARD_STEAL_MS = 10_000
+// Pools de questions par thème : taille initiale (générée pendant le statut 'generating'),
+// seuil de réassort et taille des lots de réassort en tâche de fond.
+const BOARD_THEME_POOL_INITIAL = 3
+const BOARD_THEME_POOL_LOW = 2
+const BOARD_THEME_POOL_REFILL = 3
+// Libellés passés au générateur pour chaque thème de case.
+const BOARD_THEME_LABELS: Record<BoardTheme, string> = {
+  sciences: 'Sciences',
+  geographie: 'Géographie',
+  histoire: 'Histoire',
+  sport: 'Sport',
+  musique: 'Musique',
+}
 // Génération à la volée pendant la phase plateau : viser 3 lots d'avance (temps de génération
 // gratuit pendant que les joueurs lancent le dé).
 const BOARD_BATCHES_AHEAD = 3
@@ -221,6 +269,9 @@ export type ManagerOptions = {
   questionMs?: number
   voteMs?: number
   now?: () => number
+  // RNG injectable pour les tests (plateau, dés, mystère…). Absent en prod : Math.random pour le
+  // plateau/mystère et crypto.randomInt pour les dés.
+  rng?: () => number
 }
 
 export class GameManager extends EventEmitter {
@@ -228,12 +279,14 @@ export class GameManager extends EventEmitter {
   private questionMs: number
   private voteMs: number
   private now: () => number
+  private rng?: () => number
 
   constructor(private db: DB, private opts: ManagerOptions) {
     super()
     this.questionMs = opts.questionMs ?? 25_000
     this.voteMs = opts.voteMs ?? 15_000
     this.now = opts.now ?? Date.now
+    this.rng = opts.rng
     const purge = setInterval(() => this.purgeIdleGames(), PURGE_INTERVAL_MS)
     purge.unref?.()
   }
@@ -247,6 +300,7 @@ export class GameManager extends EventEmitter {
       if (game.lastActivityAt > cutoff) continue
       clearTimeout(game.timer)
       clearTimeout(game.board?.rollTimer)
+      clearTimeout(game.board?.phaseTimer)
       clearTimeout(game.run?.timer)
       for (const vote of game.activeVotes.values()) clearTimeout(vote.timer)
       this.games.delete(game.code)
@@ -468,6 +522,13 @@ export class GameManager extends EventEmitter {
       jokerUses: new Map(),
       jokerConfig: config,
       lastActivityAt: this.now(),
+      nextQuestionIdx: 0,
+    }
+    if (mode === 'board') {
+      game.boardThemePools = new Map(BOARD_THEMES.map((t) => [t, []]))
+      game.boardThemePending = new Map()
+      game.boardSeenFacts = new Set()
+      game.boardSeenAnswers = new Set()
     }
     this.games.set(code, game)
     this.addPlayer(game, user)
@@ -542,22 +603,41 @@ export class GameManager extends EventEmitter {
     game.error = undefined
     this.updateDbStatus(game, 'generating')
     this.send(game.code, 'generation:status', { status: 'generating' })
-    const n = game.mode === 'survival' || game.mode === 'board' ? SURVIVAL_BATCH_SIZE : game.numQuestions
+    const fail = (err: unknown) => {
+      if (!this.isLive(game)) return
+      game.status = 'failed'
+      game.error = err instanceof Error ? err.message : String(err)
+      this.updateDbStatus(game, 'failed')
+      this.send(game.code, 'generation:status', { status: 'failed', error: game.error })
+    }
+    if (game.mode === 'board') {
+      // Les pools de thème sont indispensables dès les premiers tours : le lancement attend leur
+      // remplissage initial (un pool en échec = questions de ce thème sautées, réassort retenté
+      // en cours de partie). Le premier lot de runs n'est consommé qu'en fin de partie : généré
+      // en parallèle sans bloquer (la pause de run couvre une file encore vide).
+      this.ensureNextBatch(game).catch(() => {})
+      Promise.allSettled(BOARD_THEMES.map((t) => this.refillThemePool(game, t, BOARD_THEME_POOL_INITIAL))).then(
+        (results) => {
+          if (!this.isLive(game)) return
+          if (results.every((r) => r.status === 'rejected')) {
+            fail((results[0] as PromiseRejectedResult).reason)
+            return
+          }
+          this.beginQuestions(game)
+        }
+      )
+      return
+    }
+    const n = game.mode === 'survival' ? SURVIVAL_BATCH_SIZE : game.numQuestions
     const exclude = this.recentExclusions(game)
     this.opts
-      .generate(game.randomTheme ? null : game.theme, n, exclude, ...(game.mode === 'board' ? [true] : []))
+      .generate(game.randomTheme ? null : game.theme, n, exclude)
       .then((qs) => {
         if (!this.isLive(game)) return
         this.appendQuestions(game, qs)
         this.beginQuestions(game)
       })
-      .catch((err: unknown) => {
-        if (!this.isLive(game)) return
-        game.status = 'failed'
-        game.error = err instanceof Error ? err.message : String(err)
-        this.updateDbStatus(game, 'failed')
-        this.send(game.code, 'generation:status', { status: 'failed', error: game.error })
-      })
+      .catch(fail)
   }
 
   // Génération initiale terminée : passe la partie en jeu (question 0). Séparé de runGeneration
@@ -576,25 +656,69 @@ export class GameManager extends EventEmitter {
   }
 
   private appendQuestions(game: LiveGame, qs: GeneratedQuestion[]) {
-    if (game.mode !== 'survival' && game.mode !== 'board') this.db.prepare('DELETE FROM questions WHERE game_id = ?').run(game.id)
+    if (game.mode !== 'survival' && game.mode !== 'board') {
+      this.db.prepare('DELETE FROM questions WHERE game_id = ?').run(game.id)
+      game.nextQuestionIdx = 0
+    }
+    game.questions.push(...this.persistQuestions(game, qs, false))
+  }
+
+  // Persiste des questions générées (idx séquentiel partagé entre la file runs et les pools de
+  // thème du mode plateau) et retourne les entrées prêtes à l'emploi. En mode plateau, les
+  // générations parallèles (pools + lot runs) peuvent produire les mêmes faits/réponses : les
+  // remplissages de pools passent dedupe=true et écartent ce que la partie a déjà persisté. La
+  // file des runs, elle, ne déduplique JAMAIS (dedupe=false) : un lot filtré à vide affamerait la
+  // boucle pause/reprise des runs (pauseRun compte sur la croissance de la file pour reprendre) —
+  // elle se contente d'enregistrer ses faits/réponses pour que les pools suivants les évitent.
+  private persistQuestions(game: LiveGame, qs: GeneratedQuestion[], dedupe: boolean) {
     const insert = this.db.prepare(
       'INSERT INTO questions (game_id, idx, text, answer, accepted, fact_key, answer_normalized, domain) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
     )
-    const startIdx = game.questions.length
-    const added = qs.map((q, i) => {
+    const added: { id: number; text: string; answer: string; accepted: string[] }[] = []
+    for (const q of qs) {
+      const fact = normalizeText(q.factKey ?? '')
+      if (game.mode === 'board') {
+        const variants = [q.answer, ...q.accepted].map(normalizeText).filter(Boolean)
+        if (dedupe && ((fact && game.boardSeenFacts!.has(fact)) || variants.some((v) => game.boardSeenAnswers!.has(v)))) {
+          continue
+        }
+        if (fact) game.boardSeenFacts!.add(fact)
+        for (const v of variants) game.boardSeenAnswers!.add(v)
+      }
       const r = insert.run(
         game.id,
-        startIdx + i,
+        game.nextQuestionIdx,
         q.text,
         q.answer,
         JSON.stringify(q.accepted),
-        normalizeText(q.factKey ?? ''),
+        fact,
         normalizeText(q.answer),
         q.domain ?? ''
       )
-      return { id: Number(r.lastInsertRowid), ...q }
-    })
-    game.questions.push(...added)
+      game.nextQuestionIdx += 1
+      added.push({ id: Number(r.lastInsertRowid), ...q })
+    }
+    return added
+  }
+
+  // Réassort (ou remplissage initial) du pool de questions d'un thème de case, dédoublonné par
+  // thème via boardThemePending. Les appels de fond sont best-effort (catch chez l'appelant).
+  private refillThemePool(game: LiveGame, theme: BoardTheme, n: number): Promise<void> {
+    const pending = game.boardThemePending!
+    const existing = pending.get(theme)
+    if (existing) return existing
+    const exclude = this.recentExclusions({ themeNormalized: normalizeText(BOARD_THEME_LABELS[theme]), randomTheme: false })
+    const promise = this.opts
+      .generate(BOARD_THEME_LABELS[theme], n, exclude, true)
+      .then((qs) => {
+        if (!this.isLive(game)) return
+        game.boardThemePools!.get(theme)!.push(...this.persistQuestions(game, qs, true))
+      })
+      .finally(() => {
+        pending.delete(theme)
+      })
+    pending.set(theme, promise)
+    return promise
   }
 
   private ensureNextBatch(game: LiveGame): Promise<void> {
@@ -1314,7 +1438,7 @@ export class GameManager extends EventEmitter {
     this.send(game.code, 'lobby:update', { players: [...game.players.values()] })
     // Déconnexion pendant son propre tour de plateau : lancer automatiquement, immédiatement
     // (pas d'attente des 15 s d'anti-AFK), pour ne jamais bloquer la table.
-    if (!connected && game.status === 'board' && this.activeBoardPlayer(game) === userId) {
+    if (!connected && game.status === 'board' && game.board!.phase === 'roll' && this.activeBoardPlayer(game) === userId) {
       this.rollDice(game, userId, true)
     }
   }
@@ -1322,8 +1446,8 @@ export class GameManager extends EventEmitter {
   // --- Mode plateau -----------------------------------------------------------------------
 
   private startBoardPhase(game: LiveGame) {
-    const tiles = generateBoard()
-    const turnOrder = shuffle([...game.players.keys()])
+    const tiles = generateBoard(this.rng)
+    const turnOrder = shuffle([...game.players.keys()], this.rng)
     game.board = {
       tiles,
       positions: new Map(turnOrder.map((id) => [id, START_POS])),
@@ -1331,6 +1455,8 @@ export class GameManager extends EventEmitter {
       turnOrder,
       currentTurnIdx: 0,
       finishedOrder: [],
+      phase: 'roll',
+      phaseSeq: 0,
     }
     game.status = 'board'
     // Génération à la volée pendant que les joueurs lancent le dé : temps masqué, gratuit.
@@ -1385,6 +1511,7 @@ export class GameManager extends EventEmitter {
   rollBoard(userId: number, code: string) {
     const game = this.mustGet(code)
     if (game.status !== 'board') throw new Error('Ce n’est pas la phase plateau.')
+    if (game.board!.phase !== 'roll') throw new Error('Une question est en cours.')
     if (!game.players.has(userId)) throw new Error('Vous n’êtes pas dans cette partie.')
     if (this.activeBoardPlayer(game) !== userId) throw new Error('Ce n’est pas votre tour.')
     this.rollDice(game, userId, false)
@@ -1393,18 +1520,34 @@ export class GameManager extends EventEmitter {
   private rollDice(game: LiveGame, userId: number, auto: boolean) {
     const b = game.board!
     clearTimeout(b.rollTimer)
-    const die = 1 + randomInt(6)
+    const die = 1 + (this.rng ? Math.floor(this.rng() * 6) : randomInt(6))
     const from = b.positions.get(userId) ?? START_POS
     const to = Math.min(from + die, FINISH_POS)
     let tile: TileType | undefined
-    let effect: { type: TileType; deltaMs: number; targetUserId?: number; bounceTo?: number } | undefined
+    let effect:
+      | { type: TileType; deltaMs: number; targetUserId?: number; bounceTo?: number; questionTheme?: BoardTheme }
+      | undefined
     let finalPos = to
+    let questionTheme: BoardTheme | undefined
     if (to < FINISH_POS) {
       tile = b.tiles[to - 1]
-      const result = resolveTileEffect({ tiles: b.tiles, landingPos: to, userId, timeBanks: Object.fromEntries(b.timeBanks) })
+      const result = resolveTileEffect({
+        tiles: b.tiles,
+        landingPos: to,
+        userId,
+        timeBanks: Object.fromEntries(b.timeBanks),
+        rng: this.rng,
+      })
       for (const [id, ms] of Object.entries(result.timeBanks)) b.timeBanks.set(Number(id), ms)
       finalPos = result.bounceTo !== undefined ? Math.min(result.bounceTo, FINISH_POS) : to
-      effect = { type: result.resolvedType, deltaMs: result.deltaMs, targetUserId: result.targetUserId, bounceTo: result.bounceTo }
+      questionTheme = result.questionTheme
+      effect = {
+        type: result.resolvedType,
+        deltaMs: result.deltaMs,
+        targetUserId: result.targetUserId,
+        bounceTo: result.bounceTo,
+        questionTheme: result.questionTheme,
+      }
     }
     b.positions.set(userId, finalPos)
     this.send(game.code, 'board:rolled', {
@@ -1428,6 +1571,154 @@ export class GameManager extends EventEmitter {
       this.endBoardPhase(game)
       return
     }
+    if (questionTheme !== undefined && finalPos < FINISH_POS) {
+      this.openBoardQuestion(game, userId, questionTheme)
+      return
+    }
+    this.advanceBoardTurn(game)
+    this.armTurn(game)
+  }
+
+  // --- Questions de case (sous-phases question/repêchage) ---------------------------------
+
+  // Timer de sous-phase gardé par phaseSeq : un timer armé pour une phase déjà résolue (réponse
+  // arrivée juste avant le timeout) se réveille et s'ignore.
+  private armBoardPhaseTimer(game: LiveGame, ms: number, fn: (game: LiveGame) => void) {
+    const b = game.board!
+    clearTimeout(b.phaseTimer)
+    const seq = b.phaseSeq
+    b.phaseTimer = setTimeout(() => {
+      if (!this.isLive(game)) return
+      if (game.status !== 'board' || game.board?.phaseSeq !== seq) return
+      fn(game)
+    }, ms)
+    b.phaseTimer.unref?.()
+  }
+
+  private persistBoardAnswer(questionId: number, userId: number, text: string, correct: boolean) {
+    this.db
+      .prepare('INSERT INTO answers (question_id, user_id, text, status, response_ms, points) VALUES (?, ?, ?, ?, 0, 0)')
+      .run(questionId, userId, text, correct ? 'auto_validated' : 'rejected')
+  }
+
+  // Atterrissage sur une case à thème : sert une question du pool. Pool vide (génération en
+  // retard ou en échec) : la question est sautée, le tour passe, réassort relancé.
+  private openBoardQuestion(game: LiveGame, userId: number, theme: BoardTheme) {
+    const b = game.board!
+    const pool = game.boardThemePools!.get(theme)!
+    const q = pool.shift()
+    if (pool.length <= BOARD_THEME_POOL_LOW) this.refillThemePool(game, theme, BOARD_THEME_POOL_REFILL).catch(() => {})
+    if (!q) {
+      this.send(game.code, 'board:question_skipped', { userId, theme })
+      this.advanceBoardTurn(game)
+      this.armTurn(game)
+      return
+    }
+    b.phase = 'question'
+    b.phaseSeq += 1
+    b.question = { theme, q, activeUserId: userId, attempted: new Set() }
+    b.phaseDeadline = this.now() + BOARD_QUESTION_MS
+    this.send(game.code, 'board:question', { userId, theme, text: q.text, deadline: b.phaseDeadline })
+    // Joueur actif déconnecté : pas de fenêtre morte de 20 s, repêchage immédiat.
+    if (!game.players.get(userId)!.connected) {
+      this.failActiveBoardAnswer(game, '')
+      return
+    }
+    this.armBoardPhaseTimer(game, BOARD_QUESTION_MS, (g) => this.failActiveBoardAnswer(g, ''))
+  }
+
+  boardAnswer(userId: number, code: string, text: string) {
+    const game = this.mustGet(code)
+    if (game.status !== 'board' || game.board!.phase !== 'question') throw new Error('Pas de question en cours.')
+    const bq = game.board!.question!
+    if (bq.activeUserId !== userId) throw new Error('Ce n’est pas votre question.')
+    const correct = isMatch(text, bq.q.answer, bq.q.accepted)
+    this.persistBoardAnswer(bq.q.id, userId, text, correct)
+    this.applyAchievementResult(game, userId, correct)
+    if (!correct) {
+      this.failActiveBoardAnswer(game, text)
+      return
+    }
+    const b = game.board!
+    b.timeBanks.set(userId, (b.timeBanks.get(userId) ?? 0) + QUESTION_BONUS_MS)
+    this.resolveBoardQuestion(game, { activeCorrect: true, deltaMs: QUESTION_BONUS_MS })
+  }
+
+  // Mauvaise réponse (ou timeout, text vide) du joueur actif : ouvre le repêchage si au moins un
+  // autre joueur est connecté pour tenter, sinon résout directement (réponse révélée).
+  private failActiveBoardAnswer(game: LiveGame, text: string) {
+    const b = game.board!
+    const bq = b.question!
+    const eligible = b.turnOrder.filter((id) => id !== bq.activeUserId)
+    const anyConnected = eligible.some((id) => game.players.get(id)!.connected)
+    if (!anyConnected) {
+      this.resolveBoardQuestion(game, { activeCorrect: false })
+      return
+    }
+    b.phase = 'steal'
+    b.phaseSeq += 1
+    b.phaseDeadline = this.now() + BOARD_STEAL_MS
+    this.send(game.code, 'board:steal_start', {
+      activeUserId: bq.activeUserId,
+      activeText: text,
+      theme: bq.theme,
+      deadline: b.phaseDeadline,
+      eligibleUserIds: eligible,
+    })
+    this.armBoardPhaseTimer(game, BOARD_STEAL_MS, (g) => this.resolveBoardQuestion(g, { activeCorrect: false }))
+  }
+
+  boardStealAnswer(userId: number, code: string, text: string) {
+    const game = this.mustGet(code)
+    if (game.status !== 'board' || game.board!.phase !== 'steal') throw new Error('Pas de repêchage en cours.')
+    if (!game.players.has(userId)) throw new Error('Vous n’êtes pas dans cette partie.')
+    const b = game.board!
+    const bq = b.question!
+    if (userId === bq.activeUserId) throw new Error('Vous avez déjà eu votre chance.')
+    if (bq.attempted.has(userId)) throw new Error('Vous avez déjà tenté votre chance.')
+    bq.attempted.add(userId)
+    const correct = isMatch(text, bq.q.answer, bq.q.accepted)
+    this.persistBoardAnswer(bq.q.id, userId, text, correct)
+    this.applyAchievementResult(game, userId, correct)
+    if (correct) {
+      // Première bonne réponse : vole du temps au joueur actif et ferme la fenêtre. La course est
+      // résolue par l'exécution séquentielle des handlers : le premier arrivé change la phase.
+      const { stolenMs, timeBanks } = applyQuestionSteal(Object.fromEntries(b.timeBanks), bq.activeUserId, userId)
+      for (const [id, ms] of Object.entries(timeBanks)) b.timeBanks.set(Number(id), ms)
+      this.resolveBoardQuestion(game, { activeCorrect: false, winnerUserId: userId, stolenMs })
+      return
+    }
+    this.send(game.code, 'board:steal_attempted', { userId })
+    const eligible = b.turnOrder.filter((id) => id !== bq.activeUserId)
+    if (eligible.every((id) => bq.attempted.has(id))) {
+      // Tous les repêcheurs ont épuisé leur tentative : inutile d'attendre la fin de la fenêtre.
+      this.resolveBoardQuestion(game, { activeCorrect: false })
+    }
+  }
+
+  // Fin de vie d'une question de case (réussite, vol ou échec général) : révèle la réponse,
+  // diffuse les banques autoritaires et rend la main au tour suivant.
+  private resolveBoardQuestion(
+    game: LiveGame,
+    outcome: { activeCorrect: boolean; deltaMs?: number; winnerUserId?: number; stolenMs?: number }
+  ) {
+    const b = game.board!
+    const bq = b.question!
+    clearTimeout(b.phaseTimer)
+    b.phase = 'roll'
+    b.phaseSeq += 1
+    b.question = undefined
+    b.phaseDeadline = undefined
+    this.send(game.code, 'board:question_result', {
+      theme: bq.theme,
+      activeUserId: bq.activeUserId,
+      activeCorrect: outcome.activeCorrect,
+      winnerUserId: outcome.winnerUserId,
+      deltaMs: outcome.deltaMs ?? 0,
+      stolenMs: outcome.stolenMs,
+      answer: bq.q.answer,
+      timeBanks: Object.fromEntries(b.timeBanks),
+    })
     this.advanceBoardTurn(game)
     this.armTurn(game)
   }
@@ -1435,6 +1726,7 @@ export class GameManager extends EventEmitter {
   private endBoardPhase(game: LiveGame) {
     const b = game.board!
     clearTimeout(b.rollTimer)
+    clearTimeout(b.phaseTimer)
     const timeBanks = Object.fromEntries(b.timeBanks)
     const order = computeRunOrder(timeBanks, b.turnOrder)
     this.send(game.code, 'board:phase_end', { timeBanks, runOrder: order })
@@ -1693,7 +1985,16 @@ export class GameManager extends EventEmitter {
         turnOrder: b.turnOrder,
         currentTurnIdx: b.currentTurnIdx,
         finishedOrder: b.finishedOrder,
-        deadline: b.rollDeadline,
+        phase: b.phase,
+        deadline: b.phase === 'roll' ? b.rollDeadline : b.phaseDeadline,
+        question: b.question
+          ? {
+              theme: b.question.theme,
+              text: b.question.q.text,
+              activeUserId: b.question.activeUserId,
+              attemptedUserIds: [...b.question.attempted],
+            }
+          : undefined,
       }
     }
     if (game.run) {

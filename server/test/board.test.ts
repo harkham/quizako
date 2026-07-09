@@ -1,9 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import {
   BOARD_SIZE,
+  BOARD_THEMES,
   FINISH_POS,
   MIN_TIME_BANK_MS,
+  QUESTION_STEAL_MS,
   TILE_COUNTS,
+  applyQuestionSteal,
   clampBank,
   computeRunOrder,
   finishBonus,
@@ -11,6 +14,7 @@ import {
   rankBoardPlayers,
   resolveTileEffect,
   shuffle,
+  tileTheme,
   type TileType,
 } from '../src/board.js'
 
@@ -53,6 +57,55 @@ describe('clampBank', () => {
   })
   it('ne plafonne jamais un gain', () => {
     expect(clampBank(1_000_000)).toBe(1_000_000)
+  })
+})
+
+describe('tileTheme', () => {
+  it('reconnaît les 5 cases à thème et renvoie undefined pour les cases à effet', () => {
+    for (const theme of BOARD_THEMES) {
+      expect(tileTheme(`quiz_${theme}` as TileType)).toBe(theme)
+    }
+    for (const t of ['bonus_small', 'trap', 'steal', 'rocket', 'mystery'] as TileType[]) {
+      expect(tileTheme(t)).toBeUndefined()
+    }
+  })
+})
+
+describe('resolveTileEffect — cases à thème', () => {
+  const tilesOf = (type: TileType): TileType[] => Array.from({ length: BOARD_SIZE }, () => type)
+
+  it('signale la question à déclencher, sans delta immédiat ni mutation de banque', () => {
+    const banks = { 1: 20_000, 2: 25_000 }
+    const r = resolveTileEffect({ tiles: tilesOf('quiz_histoire'), landingPos: 1, userId: 1, timeBanks: banks })
+    expect(r).toMatchObject({ resolvedType: 'quiz_histoire', deltaMs: 0, questionTheme: 'histoire' })
+    expect(r.timeBanks).toEqual(banks)
+  })
+  it('rebond de fusée sur une case à thème : la question se déclenche à la position finale', () => {
+    const tiles: TileType[] = Array.from({ length: BOARD_SIZE }, () => 'bonus_small')
+    tiles[0] = 'rocket' // position 1
+    tiles[3] = 'quiz_sport' // position 4 = 1 + 3
+    const r = resolveTileEffect({ tiles, landingPos: 1, userId: 1, timeBanks: { 1: 20_000 } })
+    expect(r).toMatchObject({ resolvedType: 'quiz_sport', deltaMs: 0, bounceTo: 4, questionTheme: 'sport' })
+    expect(r.timeBanks[1]).toBe(20_000)
+  })
+})
+
+describe('applyQuestionSteal', () => {
+  it('transfère 5000 ms du joueur actif au repêcheur', () => {
+    const r = applyQuestionSteal({ 1: 20_000, 2: 15_000 }, 1, 2)
+    expect(r.stolenMs).toBe(QUESTION_STEAL_MS)
+    expect(r.timeBanks).toEqual({ 1: 15_000, 2: 20_000 })
+  })
+  it('écrête au plancher du joueur actif, ne transfère que le delta réel', () => {
+    const r = applyQuestionSteal({ 1: 12_000, 2: 15_000 }, 1, 2)
+    expect(r.stolenMs).toBe(2_000)
+    expect(r.timeBanks).toEqual({ 1: MIN_TIME_BANK_MS, 2: 17_000 })
+  })
+  it('joueur actif déjà au plancher → rien à voler', () => {
+    const banks = { 1: MIN_TIME_BANK_MS, 2: 15_000 }
+    const r = applyQuestionSteal(banks, 1, 2)
+    expect(r.stolenMs).toBe(0)
+    expect(r.timeBanks).toEqual(banks)
   })
 })
 

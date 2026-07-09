@@ -2,13 +2,17 @@ import { useEffect, useRef, useState } from 'react'
 import { motion } from 'motion/react'
 import Avatar from './Avatar'
 import { rocketLaunch as rocketLaunchSound } from '../sound'
-import type { TileType } from '../screens/types'
+import type { BoardTheme, TileType } from '../screens/types'
 
-export const CELL = 64
 export const COLS = 7
 export const ROWS = 5
 
 export const TILE_META: Record<TileType, { icon: string; label: string; color: string; glow: string }> = {
+  quiz_sciences: { icon: '🧪', label: 'Sciences', color: '#4ade80', glow: 'rgba(74,222,128,0.6)' },
+  quiz_geographie: { icon: '🌍', label: 'Géographie', color: '#38bdf8', glow: 'rgba(56,189,248,0.6)' },
+  quiz_histoire: { icon: '🏛️', label: 'Histoire', color: '#fbbf24', glow: 'rgba(251,191,36,0.6)' },
+  quiz_sport: { icon: '⚽', label: 'Sport', color: '#fb923c', glow: 'rgba(251,146,60,0.6)' },
+  quiz_musique: { icon: '🎵', label: 'Musique', color: '#e879f9', glow: 'rgba(232,121,249,0.6)' },
   bonus_small: { icon: '⚡', label: 'Pichenette', color: '#22d3ee', glow: 'rgba(34,211,238,0.55)' },
   bonus_big: { icon: '🔋', label: 'Grosse pile', color: '#22d3ee', glow: 'rgba(34,211,238,0.8)' },
   jackpot: { icon: '💎', label: 'Jackpot', color: '#ffd700', glow: 'rgba(255,215,0,0.85)' },
@@ -16,6 +20,14 @@ export const TILE_META: Record<TileType, { icon: string; label: string; color: s
   steal: { icon: '🦝', label: 'Chapardeur', color: '#a78bfa', glow: 'rgba(167,139,250,0.65)' },
   rocket: { icon: '🚀', label: 'Fusée', color: '#f472b6', glow: 'rgba(244,114,182,0.7)' },
   mystery: { icon: '❓', label: 'Mystère', color: '#8b5cf6', glow: 'rgba(139,92,246,0.8)' },
+}
+
+export const THEME_META: Record<BoardTheme, { icon: string; label: string; color: string; glow: string }> = {
+  sciences: TILE_META.quiz_sciences,
+  geographie: TILE_META.quiz_geographie,
+  histoire: TILE_META.quiz_histoire,
+  sport: TILE_META.quiz_sport,
+  musique: TILE_META.quiz_musique,
 }
 
 // Position (0 = Départ, 25 = Arrivée, 1..24 = tiles[i-1]) → coordonnées de grille (col, row),
@@ -30,9 +42,9 @@ export function tileGrid(pos: number): { col: number; row: number } {
   return { col, row }
 }
 
-export function tileCenter(pos: number): { x: number; y: number } {
+export function tileCenter(pos: number, cell: number): { x: number; y: number } {
   const { col, row } = tileGrid(pos)
-  return { x: col * CELL + CELL / 2, y: row * CELL + CELL / 2 }
+  return { x: col * cell + cell / 2, y: row * cell + cell / 2 }
 }
 
 export type PendingRoll = {
@@ -53,54 +65,111 @@ type Props = {
   pendingRoll?: PendingRoll | null
   onPawnStep?: () => void
   onArrived?: (userId: number, finalPos: number) => void
+  /** Taille d'une case en px — le plateau entier est dérivé de cette valeur. */
+  cell: number
 }
 
-function TileCell({ pos, type }: { pos: number; type: TileType }) {
+function TileCell({ pos, type, cell }: { pos: number; type: TileType; cell: number }) {
   const meta = TILE_META[type]
   const { col, row } = tileGrid(pos)
+  const gap = Math.max(3, Math.round(cell * 0.055))
+  const size = cell - gap * 2
+  const showLabel = cell >= 84
   const isJackpot = type === 'jackpot'
   const isMystery = type === 'mystery'
   const isRocket = type === 'rocket'
   return (
-    <div
-      className="absolute flex items-center justify-center rounded-2xl border backdrop-blur-sm"
+    <motion.div
+      initial={{ opacity: 0, scale: 0.4 }}
+      animate={{ opacity: 1, scale: 1 }}
+      transition={{ type: 'spring', stiffness: 260, damping: 20, delay: pos * 0.03 }}
+      className={`absolute flex flex-col items-center justify-center ${isRocket ? 'animate-gradient-shift' : ''}`}
       style={{
-        left: col * CELL + 4,
-        top: row * CELL + 4,
-        width: CELL - 8,
-        height: CELL - 8,
-        borderColor: `${meta.color}55`,
+        left: col * cell + gap,
+        top: row * cell + gap,
+        width: size,
+        height: size,
+        gap: showLabel ? size * 0.05 : 0,
+        borderRadius: size * 0.24,
+        border: `1px solid ${meta.color}66`,
         background: isRocket
-          ? 'linear-gradient(120deg, rgba(244,114,182,0.25), rgba(139,92,246,0.25), rgba(34,211,238,0.25))'
-          : `${meta.color}18`,
-        backgroundSize: isRocket ? '200% auto' : undefined,
-        boxShadow: `0 4px 14px rgba(0,0,0,0.45), inset 0 0 16px ${meta.glow}`,
+          ? 'linear-gradient(120deg, rgba(244,114,182,0.32), rgba(139,92,246,0.32), rgba(34,211,238,0.32))'
+          : `radial-gradient(circle at 30% 22%, ${meta.color}42, ${meta.color}14 62%, rgba(10,10,20,0.35))`,
+        backgroundSize: isRocket ? '220% auto' : undefined,
+        boxShadow: `0 ${Math.round(cell * 0.05)}px ${Math.round(cell * 0.2)}px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.14), inset 0 0 ${Math.round(cell * 0.3)}px ${meta.glow}`,
+        backdropFilter: 'blur(4px)',
       }}
     >
       <span
-        className={`text-2xl ${isJackpot ? 'animate-neon-pulse' : ''} ${isRocket ? 'animate-gradient-shift' : ''} ${
-          isMystery ? 'animate-mystery-shimmer' : ''
-        }`}
+        className="absolute font-display font-bold"
+        style={{ top: size * 0.06, left: size * 0.1, fontSize: Math.max(9, size * 0.11), color: 'rgba(226,232,240,0.4)' }}
+        aria-hidden
+      >
+        {pos}
+      </span>
+      <span
+        className={`${isJackpot ? 'animate-neon-pulse' : ''} ${isMystery ? 'animate-mystery-shimmer' : ''}`}
+        style={{ fontSize: size * (showLabel ? 0.34 : 0.42), lineHeight: 1, filter: `drop-shadow(0 0 ${Math.round(size * 0.12)}px ${meta.glow})` }}
         role="img"
         aria-label={meta.label}
         title={meta.label}
       >
         {meta.icon}
       </span>
-    </div>
+      {showLabel && (
+        <span
+          className="max-w-full truncate px-1 font-display font-bold uppercase"
+          style={{
+            fontSize: Math.max(8, size * 0.095),
+            letterSpacing: '0.04em',
+            color: `color-mix(in srgb, ${meta.color} 55%, white)`,
+            textShadow: `0 0 8px ${meta.glow}`,
+          }}
+        >
+          {meta.label}
+        </span>
+      )}
+    </motion.div>
   )
 }
 
-function EndCell({ pos, label, icon }: { pos: number; label: string; icon: string }) {
+function EndCell({ pos, label, icon, variant, cell }: { pos: number; label: string; icon: string; variant: 'start' | 'finish'; cell: number }) {
   const { col, row } = tileGrid(pos)
+  const gap = Math.max(2, Math.round(cell * 0.03))
+  const size = cell - gap * 2
+  const gold = variant === 'finish'
+  const color = gold ? '#ffd700' : '#8b5cf6'
   return (
-    <div
-      className="absolute flex flex-col items-center justify-center gap-0.5 rounded-2xl border border-neon-violet/40 bg-neon-violet/10 shadow-glow-violet"
-      style={{ left: col * CELL + 2, top: row * CELL + 2, width: CELL - 4, height: CELL - 4 }}
+    <motion.div
+      initial={{ opacity: 0, scale: 0.4 }}
+      animate={{ opacity: 1, scale: 1 }}
+      transition={{ type: 'spring', stiffness: 260, damping: 20, delay: (pos === 0 ? 0 : 26) * 0.03 }}
+      className="absolute flex flex-col items-center justify-center"
+      style={{
+        left: col * cell + gap,
+        top: row * cell + gap,
+        width: size,
+        height: size,
+        gap: size * 0.04,
+        borderRadius: size * 0.24,
+        border: `1px solid ${color}88`,
+        background: `radial-gradient(circle at 50% 28%, ${color}45, ${color}12 70%, rgba(10,10,20,0.35))`,
+        boxShadow: `0 0 ${Math.round(size * 0.35)}px ${color}55, inset 0 0 ${Math.round(size * 0.35)}px ${color}44`,
+      }}
     >
-      <span className="text-xl">{icon}</span>
-      <span className="font-display text-[0.55rem] font-bold tracking-wide text-violet-200 uppercase">{label}</span>
-    </div>
+      <span
+        className={gold ? 'animate-timer-pulse' : ''}
+        style={{ fontSize: size * 0.36, lineHeight: 1, filter: `drop-shadow(0 0 ${Math.round(size * 0.14)}px ${color})` }}
+      >
+        {icon}
+      </span>
+      <span
+        className="font-display font-bold tracking-widest uppercase"
+        style={{ fontSize: Math.max(8, size * 0.115), color: gold ? '#ffe066' : '#ddd6fe', textShadow: `0 0 10px ${color}` }}
+      >
+        {label}
+      </span>
+    </motion.div>
   )
 }
 
@@ -111,6 +180,7 @@ function MovingPawn({
   from,
   to,
   bounceTo,
+  cell,
   onStepSound,
   onArrived,
 }: {
@@ -118,6 +188,7 @@ function MovingPawn({
   from: number
   to: number
   bounceTo?: number
+  cell: number
   onStepSound?: () => void
   onArrived?: (finalPos: number) => void
 }) {
@@ -159,7 +230,8 @@ function MovingPawn({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [from, to, bounceTo])
 
-  const { x, y } = tileCenter(pos)
+  const { x, y } = tileCenter(pos, cell)
+  const pawn = Math.round(cell * 0.46)
   return (
     <motion.div
       className="absolute z-20 flex flex-col items-center"
@@ -167,7 +239,7 @@ function MovingPawn({
         left: x,
         top: y,
         scale: phase === 'launch' ? 1.35 : 1,
-        y: phase === 'launch' ? -34 : 0,
+        y: phase === 'launch' ? -Math.round(cell * 0.55) : 0,
         rotate: phase === 'launch' ? -12 : 0,
       }}
       transition={
@@ -175,14 +247,15 @@ function MovingPawn({
           ? { duration: 0.35, ease: 'easeOut' }
           : { type: 'spring', stiffness: 420, damping: 24 }
       }
-      style={{ marginLeft: -14, marginTop: -14 }}
+      style={{ marginLeft: -pawn / 2, marginTop: -pawn / 2 }}
     >
       {phase === 'launch' && (
         <motion.span
           initial={{ opacity: 0.9, scale: 1 }}
           animate={{ opacity: 0, scale: 1.6 }}
           transition={{ duration: 0.4 }}
-          className="absolute -bottom-1 text-lg"
+          className="absolute -bottom-1"
+          style={{ fontSize: Math.round(cell * 0.3) }}
           aria-hidden
         >
           🔥
@@ -193,22 +266,25 @@ function MovingPawn({
         transition={{ duration: 0.25 }}
         key={pos}
       >
-        <Avatar seed={player.avatar} size={28} className="ring-2 ring-neon-cyan shadow-glow-cyan" />
+        <Avatar seed={player.avatar} size={pawn} className="ring-2 ring-neon-cyan shadow-glow-cyan" />
       </motion.div>
     </motion.div>
   )
 }
 
-export default function BoardTrack({ tiles, players, positions, activeUserId, finishedIds, pendingRoll, onPawnStep, onArrived }: Props) {
-  const width = COLS * CELL
-  const height = ROWS * CELL
+export default function BoardTrack({ tiles, players, positions, activeUserId, finishedIds, pendingRoll, onPawnStep, onArrived, cell }: Props) {
+  const width = COLS * cell
+  const height = ROWS * cell
+  const pawn = Math.round(cell * 0.42)
 
   // Tracé lumineux continu Départ → case 1..24 → Arrivée.
   const points: string[] = []
   for (let pos = 0; pos <= 25; pos++) {
-    const { x, y } = tileCenter(pos)
+    const { x, y } = tileCenter(pos, cell)
     points.push(`${x},${y}`)
   }
+  const dash = Math.max(4, cell * 0.09)
+  const dashGap = dash * 2.2
 
   const groups = new Map<number, BoardPlayer[]>()
   for (const p of players) {
@@ -232,39 +308,60 @@ export default function BoardTrack({ tiles, players, positions, activeUserId, fi
         <polyline
           points={points.join(' ')}
           fill="none"
-          stroke="rgb(139 92 246 / 0.5)"
-          strokeWidth={4}
+          stroke="rgb(139 92 246 / 0.45)"
+          strokeWidth={cell * 0.11}
           strokeLinecap="round"
           strokeLinejoin="round"
           filter="url(#board-glow)"
         />
+        <polyline
+          points={points.join(' ')}
+          fill="none"
+          stroke="rgb(34 211 238 / 0.85)"
+          strokeWidth={cell * 0.045}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeDasharray={`${dash} ${dashGap}`}
+          className="animate-path-flow"
+          style={{ '--dash-cycle': `${-(dash + dashGap)}px` } as React.CSSProperties}
+        />
       </svg>
 
-      <EndCell pos={0} icon="🏠" label="Départ" />
+      <EndCell pos={0} icon="🏠" label="Départ" variant="start" cell={cell} />
       {tiles.map((t, i) => (
-        <TileCell key={i} pos={i + 1} type={t} />
+        <TileCell key={i} pos={i + 1} type={t} cell={cell} />
       ))}
-      <EndCell pos={25} icon="🏆" label="Arrivée" />
+      <EndCell pos={25} icon="🏆" label="Arrivée" variant="finish" cell={cell} />
 
       {[...groups.entries()].map(([pos, group]) => {
-        const { x, y } = tileCenter(pos)
+        const { x, y } = tileCenter(pos, cell)
         return group.map((p, gi) => {
-          const fan = group.length > 1 ? (gi - (group.length - 1) / 2) * 14 : 0
+          const fan = group.length > 1 ? (gi - (group.length - 1) / 2) * cell * 0.22 : 0
+          const isActive = p.userId === activeUserId
           return (
             <motion.div
               key={p.userId}
               className="absolute z-10 flex flex-col items-center"
               animate={{ left: x + fan, top: y - Math.abs(fan) * 0.3 }}
               transition={{ type: 'spring', stiffness: 260, damping: 22 }}
-              style={{ marginLeft: -13, marginTop: -13 }}
+              style={{ marginLeft: -pawn / 2, marginTop: -pawn / 2 }}
             >
-              <Avatar
-                seed={p.avatar}
-                size={26}
-                className={`${!p.connected ? 'opacity-40 grayscale' : ''} ${
-                  p.userId === activeUserId ? 'ring-2 ring-neon-cyan shadow-glow-cyan' : 'ring-1 ring-white/20'
-                } ${finishedIds.includes(p.userId) ? 'ring-gold shadow-glow-gold' : ''}`}
-              />
+              <div className="relative">
+                {isActive && (
+                  <div
+                    aria-hidden
+                    className="animate-halo-pulse absolute top-1/2 left-1/2 rounded-full bg-neon-cyan/40 blur-md"
+                    style={{ width: pawn * 1.9, height: pawn * 1.9 }}
+                  />
+                )}
+                <Avatar
+                  seed={p.avatar}
+                  size={pawn}
+                  className={`relative ${!p.connected ? 'opacity-40 grayscale' : ''} ${
+                    isActive ? 'ring-2 ring-neon-cyan shadow-glow-cyan' : 'ring-1 ring-white/20'
+                  } ${finishedIds.includes(p.userId) ? 'ring-gold shadow-glow-gold' : ''}`}
+                />
+              </div>
             </motion.div>
           )
         })
@@ -280,6 +377,7 @@ export default function BoardTrack({ tiles, players, positions, activeUserId, fi
               from={pendingRoll.from}
               to={pendingRoll.to}
               bounceTo={pendingRoll.bounceTo}
+              cell={cell}
               onStepSound={onPawnStep}
               onArrived={(finalPos) => onArrived?.(pendingRoll.userId, finalPos)}
             />

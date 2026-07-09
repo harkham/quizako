@@ -17,7 +17,7 @@ import LobbyScreen from '../screens/LobbyScreen'
 import QuestionScreen from '../screens/QuestionScreen'
 import RevealScreen from '../screens/RevealScreen'
 import FinishedScreen from '../screens/FinishedScreen'
-import BoardScreen, { type RolledEvent } from '../screens/BoardScreen'
+import BoardScreen, { type BoardQuiz, type RolledEvent } from '../screens/BoardScreen'
 import RunIntroScreen from '../screens/RunIntroScreen'
 import RunScreen, { type FinishedRun, type VerdictEvent } from '../screens/RunScreen'
 import type { Award, GameState, JokerId, Player, QuestionResult, QuestionReview, Ranking, VoteView } from '../screens/types'
@@ -66,6 +66,10 @@ export default function Game() {
   )
   const [rollQueue, setRollQueue] = useState<RolledEvent[]>([])
   const [pendingRoll, setPendingRoll] = useState<RolledEvent | null>(null)
+  // Question de case (case à thème) : question du joueur actif, repêchage, puis bannière de
+  // résultat auto-effacée. Null hors de ces sous-phases.
+  const [boardQuiz, setBoardQuiz] = useState<BoardQuiz | null>(null)
+  const quizResultTimerRef = useRef<ReturnType<typeof setTimeout>>()
   const finishedBonusRef = useRef<Record<number, { rank: number; bonusMs: number }>>({})
   const [lastVerdict, setLastVerdict] = useState<VerdictEvent | null>(null)
   const [verdictFeed, setVerdictFeed] = useState<VerdictEvent[]>([])
@@ -241,6 +245,76 @@ export default function Game() {
       })
     }
     const onBoardRolled = (ev: RolledEvent) => setRollQueue((q) => [...q, ev])
+
+    // --- Questions de case (cases à thème) --------------------------------------------------
+    const onBoardQuestion = (p: { userId: number; theme: BoardQuiz['theme']; text: string; deadline: number }) => {
+      clearTimeout(quizResultTimerRef.current)
+      setBoardQuiz({ kind: 'question', theme: p.theme, text: p.text, activeUserId: p.userId, deadline: p.deadline })
+      setAnswerText('')
+    }
+    const onBoardStealStart = (p: {
+      activeUserId: number
+      activeText: string
+      theme: BoardQuiz['theme']
+      deadline: number
+      eligibleUserIds: number[]
+    }) => {
+      buzz()
+      setBoardQuiz((q) =>
+        q
+          ? {
+              kind: 'steal',
+              theme: p.theme,
+              text: q.text,
+              activeUserId: p.activeUserId,
+              deadline: p.deadline,
+              activeText: p.activeText,
+              attemptedUserIds: [],
+            }
+          : q
+      )
+      setAnswerText('')
+    }
+    const onBoardStealAttempted = (p: { userId: number }) =>
+      setBoardQuiz((q) =>
+        q && q.kind === 'steal' ? { ...q, attemptedUserIds: [...q.attemptedUserIds, p.userId] } : q
+      )
+    const onBoardQuestionResult = (p: {
+      theme: BoardQuiz['theme']
+      activeUserId: number
+      activeCorrect: boolean
+      winnerUserId?: number
+      deltaMs: number
+      stolenMs?: number
+      answer: string
+      timeBanks: Record<number, number>
+    }) => {
+      if (p.activeCorrect) ding()
+      else if (p.winnerUserId !== undefined) fanfare()
+      setBoardQuiz((q) =>
+        q
+          ? {
+              kind: 'result',
+              theme: p.theme,
+              text: q.text,
+              activeUserId: p.activeUserId,
+              activeCorrect: p.activeCorrect,
+              winnerUserId: p.winnerUserId,
+              deltaMs: p.deltaMs,
+              stolenMs: p.stolenMs,
+              answer: p.answer,
+            }
+          : q
+      )
+      setBoardDisplay((d) => (d ? { ...d, timeBanks: p.timeBanks } : d))
+      setState((s) => (s && s.board ? { ...s, board: { ...s.board, timeBanks: p.timeBanks, phase: 'roll' } } : s))
+      clearTimeout(quizResultTimerRef.current)
+      quizResultTimerRef.current = setTimeout(() => setBoardQuiz(null), 3_000)
+    }
+    const onBoardQuestionSkipped = () => {
+      // Pool de questions vide côté serveur : la case reste muette, le tour passe — rien à animer.
+    }
+
     const onBoardFinishedPlayer = (p: { userId: number; rank: number; bonusMs: number }) => {
       finishedBonusRef.current[p.userId] = { rank: p.rank, bonusMs: p.bonusMs }
       setState((s) => (s && s.board ? { ...s, board: { ...s.board, finishedOrder: [...s.board.finishedOrder, p.userId] } } : s))
@@ -356,6 +430,11 @@ export default function Game() {
     socket.on('question:time_extended', onTimeExtended)
     socket.on('board:turn', onBoardTurn)
     socket.on('board:rolled', onBoardRolled)
+    socket.on('board:question', onBoardQuestion)
+    socket.on('board:steal_start', onBoardStealStart)
+    socket.on('board:steal_attempted', onBoardStealAttempted)
+    socket.on('board:question_result', onBoardQuestionResult)
+    socket.on('board:question_skipped', onBoardQuestionSkipped)
     socket.on('board:finished_player', onBoardFinishedPlayer)
     socket.on('board:phase_end', onBoardPhaseEnd)
     socket.on('run:intro', onRunIntro)
@@ -386,6 +465,32 @@ export default function Game() {
             finishedBonusRef.current = {}
             setRollQueue([])
             setPendingRoll(null)
+            // Reconnexion en pleine question de case : reconstruit l'overlay depuis la
+            // projection publique (le texte de la réponse du joueur actif est perdu, sans enjeu).
+            const b = res.state.board
+            if (b.phase !== 'roll' && b.question) {
+              setBoardQuiz(
+                b.phase === 'question'
+                  ? {
+                      kind: 'question',
+                      theme: b.question.theme,
+                      text: b.question.text,
+                      activeUserId: b.question.activeUserId,
+                      deadline: b.deadline ?? Date.now(),
+                    }
+                  : {
+                      kind: 'steal',
+                      theme: b.question.theme,
+                      text: b.question.text,
+                      activeUserId: b.question.activeUserId,
+                      deadline: b.deadline ?? Date.now(),
+                      activeText: '',
+                      attemptedUserIds: b.question.attemptedUserIds,
+                    }
+              )
+            } else {
+              setBoardQuiz(null)
+            }
           }
           if (res.state.run) {
             setRunEndsAt(res.state.run.endsAt > 0 ? res.state.run.endsAt : null)
@@ -431,6 +536,11 @@ export default function Game() {
       socket.off('question:time_extended', onTimeExtended)
       socket.off('board:turn', onBoardTurn)
       socket.off('board:rolled', onBoardRolled)
+      socket.off('board:question', onBoardQuestion)
+      socket.off('board:steal_start', onBoardStealStart)
+      socket.off('board:steal_attempted', onBoardStealAttempted)
+      socket.off('board:question_result', onBoardQuestionResult)
+      socket.off('board:question_skipped', onBoardQuestionSkipped)
       socket.off('board:finished_player', onBoardFinishedPlayer)
       socket.off('board:phase_end', onBoardPhaseEnd)
       socket.off('run:intro', onRunIntro)
@@ -441,6 +551,7 @@ export default function Game() {
       socket.off('run:resumed', onRunResumed)
       socket.off('run:end', onRunEnd)
       clearTimeout(recapTimerRef.current)
+      clearTimeout(quizResultTimerRef.current)
     }
   }, [code])
 
@@ -566,6 +677,16 @@ export default function Game() {
   const useJoker = (jokerId: JokerId) => act(() => emitAck('joker:use', { code, jokerId }))
 
   const rollBoard = () => act(() => emitAck('board:roll', { code }))
+
+  const submitBoardAnswer = (text: string) => {
+    setAnswerText('')
+    act(() => emitAck('board:answer', { code, text }))
+  }
+
+  const submitBoardStealAnswer = (text: string) => {
+    setAnswerText('')
+    act(() => emitAck('board:steal_answer', { code, text }))
+  }
 
   const handleRollProcessed = (ev: RolledEvent, finalPos: number) => {
     setBoardDisplay((d) => {
@@ -725,8 +846,13 @@ export default function Game() {
               displayPositions={boardDisplay.positions}
               displayTimeBanks={boardDisplay.timeBanks}
               pendingRoll={pendingRoll}
+              quiz={boardQuiz}
+              answerText={answerText}
+              onAnswerText={setAnswerText}
               onRoll={rollBoard}
               onRollProcessed={handleRollProcessed}
+              onAnswer={submitBoardAnswer}
+              onStealAnswer={submitBoardStealAnswer}
             />
           )}
 

@@ -3,7 +3,25 @@
 // orchestré par gameManager.ts (voir le mode 'board' de GameMode), ce qui rend ces fonctions
 // triviales à tester unitairement (server/test/board.test.ts).
 
-export type TileType = 'bonus_small' | 'bonus_big' | 'jackpot' | 'trap' | 'steal' | 'rocket' | 'mystery'
+// Thèmes fixes des cases à question (taxonomie fermée, alignée sur DOMAINS de generation.ts).
+export const BOARD_THEMES = ['sciences', 'geographie', 'histoire', 'sport', 'musique'] as const
+export type BoardTheme = (typeof BOARD_THEMES)[number]
+export type ThemeTileType = `quiz_${BoardTheme}`
+
+export type TileType =
+  | ThemeTileType
+  | 'bonus_small'
+  | 'bonus_big'
+  | 'jackpot'
+  | 'trap'
+  | 'steal'
+  | 'rocket'
+  | 'mystery'
+
+// Thème d'une case à question, undefined pour les cases à effet.
+export function tileTheme(tile: TileType): BoardTheme | undefined {
+  return tile.startsWith('quiz_') ? (tile.slice('quiz_'.length) as BoardTheme) : undefined
+}
 
 export const BOARD_SIZE = 24
 // Positions : 0 = Départ, 1..BOARD_SIZE = cases (tiles[pos - 1]), FINISH_POS = Arrivée.
@@ -13,14 +31,22 @@ export const FINISH_POS = BOARD_SIZE + 1
 export const BASE_TIME_MS = 20_000
 export const MIN_TIME_BANK_MS = 10_000
 export const STEAL_AMOUNT_MS = 5_000
+// Case à question : gain du joueur actif s'il répond juste ; montant volé au joueur actif par le
+// premier repêcheur qui répond juste (écrêté au plancher de la banque du joueur actif).
+export const QUESTION_BONUS_MS = 10_000
+export const QUESTION_STEAL_MS = 5_000
 
-// Distribution des 24 cases (hors Départ/Arrivée, qui n'ont pas d'effet), cf. spec.
-export const TILE_COUNTS: Record<TileType, number> = {
-  bonus_small: 9,
-  bonus_big: 5,
-  jackpot: 2,
+// Distribution des 24 cases (hors Départ/Arrivée, qui n'ont pas d'effet) : majorité de cases à
+// question (3 par thème), le reste en cases spéciales. Les bonus de temps passifs ont disparu du
+// plateau (le temps se gagne en répondant), mais restent des issues possibles du mystère.
+export const TILE_COUNTS: Partial<Record<TileType, number>> = {
+  quiz_sciences: 3,
+  quiz_geographie: 3,
+  quiz_histoire: 3,
+  quiz_sport: 3,
+  quiz_musique: 3,
   trap: 3,
-  steal: 2,
+  steal: 3,
   rocket: 2,
   mystery: 1,
 }
@@ -59,8 +85,8 @@ export function clampBank(v: number): number {
 }
 
 export type TileEffectResult = {
-  // Effet réellement appliqué (toujours l'un des 6 types non-mystère, y compris quand la case
-  // d'origine est 'mystery' : le mystère est déjà résolu ici).
+  // Effet réellement appliqué (toujours un type non-mystère, y compris quand la case d'origine
+  // est 'mystery' : le mystère est déjà résolu ici).
   resolvedType: Exclude<TileType, 'mystery'>
   // Delta net appliqué à la banque du joueur actif (peut être négatif, déjà écrêté au plancher).
   deltaMs: number
@@ -68,6 +94,9 @@ export type TileEffectResult = {
   bounceTo?: number // position finale si une fusée a fait avancer le pion de 3 cases de plus
   timeBanks: Record<number, number> // banques mises à jour (copie, ne mute pas l'entrée)
   noEffect?: boolean // vol sans victime (voleur seul en tête) ou fusée chaînée (rebond bloqué)
+  // Case à question (y compris atteinte par rebond de fusée) : aucun delta immédiat, le manager
+  // doit déclencher une question de ce thème avant de passer au tour suivant.
+  questionTheme?: BoardTheme
 }
 
 // Cible d'un vol : le joueur (autre que soi) ayant la plus grosse banque. Égalité entre plusieurs
@@ -107,6 +136,10 @@ function applyType(
   rng: () => number,
   rocketChained: boolean
 ): TileEffectResult {
+  const theme = tileTheme(type)
+  if (theme) {
+    return { resolvedType: type as Exclude<TileType, 'mystery'>, deltaMs: 0, timeBanks: banks, questionTheme: theme }
+  }
   if (type === 'mystery') {
     const picked = MYSTERY_OPTIONS[Math.floor(rng() * MYSTERY_OPTIONS.length)]
     return applyType(picked, landingPos, userId, banks, tiles, rng, rocketChained)
@@ -154,6 +187,22 @@ export function resolveTileEffect(ctx: {
   const tile = ctx.tiles[ctx.landingPos - 1]
   const banks = { ...ctx.timeBanks }
   return applyType(tile, ctx.landingPos, ctx.userId, banks, ctx.tiles, rng, false)
+}
+
+// Vol du repêchage : le premier autre joueur qui répond juste à la question ratée par le joueur
+// actif lui transfère jusqu'à QUESTION_STEAL_MS, écrêté au plancher de la banque du joueur actif.
+// Fonction pure : retourne une copie.
+export function applyQuestionSteal(
+  timeBanks: Record<number, number>,
+  activeUserId: number,
+  thiefUserId: number
+): { stolenMs: number; timeBanks: Record<number, number> } {
+  const banks = { ...timeBanks }
+  const before = banks[activeUserId] ?? 0
+  const stolen = Math.max(0, before - clampBank(before - QUESTION_STEAL_MS))
+  banks[activeUserId] = before - stolen
+  banks[thiefUserId] = (banks[thiefUserId] ?? 0) + stolen
+  return { stolenMs: stolen, timeBanks: banks }
 }
 
 // Bonus d'arrivée : +10 s pour le 1er, +5 s pour le 2e, rien ensuite. `rankIndex` est 0-based

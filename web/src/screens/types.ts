@@ -12,7 +12,16 @@ export type Player = {
 export type JokerId = 'first_letter' | 'extra_time' | 'lone_wolf'
 
 // Mode Plateau : types partagés avec le contrat serveur (server/src/board.ts / gameManager.ts).
-export type TileType = 'bonus_small' | 'bonus_big' | 'jackpot' | 'trap' | 'steal' | 'rocket' | 'mystery'
+export type BoardTheme = 'sciences' | 'geographie' | 'histoire' | 'sport' | 'musique'
+export type TileType =
+  | `quiz_${BoardTheme}`
+  | 'bonus_small'
+  | 'bonus_big'
+  | 'jackpot'
+  | 'trap'
+  | 'steal'
+  | 'rocket'
+  | 'mystery'
 
 export type BoardView = {
   tiles: TileType[]
@@ -21,7 +30,9 @@ export type BoardView = {
   turnOrder: number[]
   currentTurnIdx: number
   finishedOrder: number[]
+  phase: 'roll' | 'question' | 'steal'
   deadline?: number
+  question?: { theme: BoardTheme; text: string; activeUserId: number; attemptedUserIds: number[] }
 }
 
 export type RunView = {

@@ -109,6 +109,12 @@ export function attachSockets(app: FastifyInstance, db: DB, manager: GameManager
     socket.on('host:next', ({ code }: { code: string }, ack?: Ack) => safe(() => manager.next(user.id, code))(ack))
     socket.on('game:retry', ({ code }: { code: string }, ack?: Ack) => safe(() => manager.retryGeneration(user.id, code))(ack))
     socket.on('board:roll', ({ code }: { code: string }, ack?: Ack) => safe(() => manager.rollBoard(user.id, code))(ack))
+    socket.on('board:answer', ({ code, text }: { code: string; text?: string }, ack?: Ack) =>
+      safe(() => manager.boardAnswer(user.id, code, String(text ?? '')))(ack)
+    )
+    socket.on('board:steal_answer', ({ code, text }: { code: string; text?: string }, ack?: Ack) =>
+      safe(() => manager.boardStealAnswer(user.id, code, String(text ?? '')))(ack)
+    )
     socket.on('run:answer', ({ code, text, skip }: { code: string; text?: string; skip?: boolean }, ack?: Ack) =>
       safe(() => manager.submitRunAnswer(user.id, code, String(text ?? ''), Boolean(skip)))(ack)
     )
