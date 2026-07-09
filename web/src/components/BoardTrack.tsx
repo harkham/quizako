@@ -2,17 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import { motion } from 'motion/react'
 import Avatar from './Avatar'
 import { rocketLaunch as rocketLaunchSound } from '../sound'
-import type { BoardTheme, TileType } from '../screens/types'
+import type { BoardTheme, BoardThemeDef, TileType } from '../screens/types'
 
 export const COLS = 7
 export const ROWS = 5
 
-export const TILE_META: Record<TileType, { icon: string; label: string; color: string; glow: string }> = {
-  quiz_sciences: { icon: '🧪', label: 'Sciences', color: '#4ade80', glow: 'rgba(74,222,128,0.6)' },
-  quiz_geographie: { icon: '🌍', label: 'Géographie', color: '#38bdf8', glow: 'rgba(56,189,248,0.6)' },
-  quiz_histoire: { icon: '🏛️', label: 'Histoire', color: '#fbbf24', glow: 'rgba(251,191,36,0.6)' },
-  quiz_sport: { icon: '⚽', label: 'Sport', color: '#fb923c', glow: 'rgba(251,146,60,0.6)' },
-  quiz_musique: { icon: '🎵', label: 'Musique', color: '#e879f9', glow: 'rgba(232,121,249,0.6)' },
+export type TileMeta = { icon: string; label: string; color: string; glow: string }
+
+const SPECIAL_TILE_META: Record<string, TileMeta> = {
   bonus_small: { icon: '⚡', label: 'Pichenette', color: '#22d3ee', glow: 'rgba(34,211,238,0.55)' },
   bonus_big: { icon: '🔋', label: 'Grosse pile', color: '#22d3ee', glow: 'rgba(34,211,238,0.8)' },
   jackpot: { icon: '💎', label: 'Jackpot', color: '#ffd700', glow: 'rgba(255,215,0,0.85)' },
@@ -22,12 +19,37 @@ export const TILE_META: Record<TileType, { icon: string; label: string; color: s
   mystery: { icon: '❓', label: 'Mystère', color: '#8b5cf6', glow: 'rgba(139,92,246,0.8)' },
 }
 
-export const THEME_META: Record<BoardTheme, { icon: string; label: string; color: string; glow: string }> = {
-  sciences: TILE_META.quiz_sciences,
-  geographie: TILE_META.quiz_geographie,
-  histoire: TILE_META.quiz_histoire,
-  sport: TILE_META.quiz_sport,
-  musique: TILE_META.quiz_musique,
+// Méta figée des 5 thèmes prédéfinis (icône/couleur reconnaissables d'une partie à l'autre).
+export const PRESET_THEME_META: Record<string, TileMeta> = {
+  sciences: { icon: '🧪', label: 'Sciences', color: '#4ade80', glow: 'rgba(74,222,128,0.6)' },
+  geographie: { icon: '🌍', label: 'Géographie', color: '#38bdf8', glow: 'rgba(56,189,248,0.6)' },
+  histoire: { icon: '🏛️', label: 'Histoire', color: '#fbbf24', glow: 'rgba(251,191,36,0.6)' },
+  sport: { icon: '⚽', label: 'Sport', color: '#fb923c', glow: 'rgba(251,146,60,0.6)' },
+  musique: { icon: '🎵', label: 'Musique', color: '#e879f9', glow: 'rgba(232,121,249,0.6)' },
+}
+
+// Thèmes libres : méta attribuée par emplacement dans la liste des thèmes de la partie (couleurs
+// distinctes entre elles et des presets, icônes génériques).
+const CUSTOM_THEME_META: Omit<TileMeta, 'label'>[] = [
+  { icon: '✨', color: '#f0abfc', glow: 'rgba(240,171,252,0.6)' },
+  { icon: '🧠', color: '#5eead4', glow: 'rgba(94,234,212,0.6)' },
+  { icon: '📚', color: '#fca5a5', glow: 'rgba(252,165,165,0.6)' },
+  { icon: '🎯', color: '#a5b4fc', glow: 'rgba(165,180,252,0.6)' },
+  { icon: '🌟', color: '#fde047', glow: 'rgba(253,224,71,0.6)' },
+]
+
+// Méta d'un thème de case : preset si la clé en est un, sinon méta d'emplacement + libellé fourni
+// par les défs de la partie (state.boardThemes). Sans défs (ou clé inconnue), fallback lisible.
+export function themeMeta(key: BoardTheme, themes?: BoardThemeDef[]): TileMeta {
+  const preset = PRESET_THEME_META[key]
+  if (preset) return preset
+  const idx = themes?.findIndex((t) => t.key === key) ?? -1
+  const base = CUSTOM_THEME_META[(idx >= 0 ? idx : 0) % CUSTOM_THEME_META.length]
+  return { ...base, label: idx >= 0 ? themes![idx].label : key }
+}
+
+export function tileMeta(type: TileType, themes?: BoardThemeDef[]): TileMeta {
+  return type.startsWith('quiz_') ? themeMeta(type.slice('quiz_'.length), themes) : SPECIAL_TILE_META[type]
 }
 
 // Position (0 = Départ, 25 = Arrivée, 1..24 = tiles[i-1]) → coordonnées de grille (col, row),
@@ -67,10 +89,12 @@ type Props = {
   onArrived?: (userId: number, finalPos: number) => void
   /** Taille d'une case en px — le plateau entier est dérivé de cette valeur. */
   cell: number
+  /** Défs des thèmes de la partie (state.boardThemes) — libellés/couleurs des thèmes libres. */
+  themes?: BoardThemeDef[]
 }
 
-function TileCell({ pos, type, cell }: { pos: number; type: TileType; cell: number }) {
-  const meta = TILE_META[type]
+function TileCell({ pos, type, cell, themes }: { pos: number; type: TileType; cell: number; themes?: BoardThemeDef[] }) {
+  const meta = tileMeta(type, themes)
   const { col, row } = tileGrid(pos)
   const gap = Math.max(3, Math.round(cell * 0.055))
   const size = cell - gap * 2
@@ -273,7 +297,7 @@ function MovingPawn({
   )
 }
 
-export default function BoardTrack({ tiles, players, positions, activeUserId, finishedIds, pendingRoll, onPawnStep, onArrived, cell }: Props) {
+export default function BoardTrack({ tiles, players, positions, activeUserId, finishedIds, pendingRoll, onPawnStep, onArrived, cell, themes }: Props) {
   const width = COLS * cell
   const height = ROWS * cell
   const pawn = Math.round(cell * 0.42)
@@ -330,7 +354,7 @@ export default function BoardTrack({ tiles, players, positions, activeUserId, fi
 
       <EndCell pos={0} icon="🏠" label="Départ" variant="start" cell={cell} />
       {tiles.map((t, i) => (
-        <TileCell key={i} pos={i + 1} type={t} cell={cell} />
+        <TileCell key={i} pos={i + 1} type={t} cell={cell} themes={themes} />
       ))}
       <EndCell pos={25} icon="🏆" label="Arrivée" variant="finish" cell={cell} />
 

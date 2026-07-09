@@ -12,13 +12,31 @@ export type Player = {
 export type JokerId = 'first_letter' | 'extra_time' | 'lone_wolf'
 
 // Mode Plateau : types partagés avec le contrat serveur (server/src/board.ts / gameManager.ts).
-export type BoardTheme = 'sciences' | 'geographie' | 'histoire' | 'sport' | 'musique'
-export const ALL_BOARD_THEMES: BoardTheme[] = ['sciences', 'geographie', 'histoire', 'sport', 'musique']
+// Un thème de case est identifié par une clé normalisée (libellé sans accents, en minuscules) :
+// les 5 presets ci-dessous, ou un thème libre saisi par l'hôte.
+export type BoardTheme = string
+export type BoardThemeDef = { key: BoardTheme; label: string }
+export const PRESET_BOARD_THEMES: BoardThemeDef[] = [
+  { key: 'sciences', label: 'Sciences' },
+  { key: 'geographie', label: 'Géographie' },
+  { key: 'histoire', label: 'Histoire' },
+  { key: 'sport', label: 'Sport' },
+  { key: 'musique', label: 'Musique' },
+]
+// Clé normalisée d'un libellé de thème — MÊME normalisation que normalizeText côté serveur.
+export function themeKey(label: string): string {
+  return label
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, ' ')
+}
 // Plafond de la banque de temps (miroir de MAX_TIME_BANK_MS côté serveur) : les jauges sont
 // pleines à cette valeur, les gains au-delà sont écrêtés par le serveur.
 export const MAX_TIME_BANK_MS = 90_000
 export type TileType =
-  | `quiz_${BoardTheme}`
+  | `quiz_${string}`
   | 'bonus_small'
   | 'bonus_big'
   | 'jackpot'
@@ -70,7 +88,7 @@ export type GameState = {
   error?: string
   jokerUsesLeft?: Partial<Record<JokerId, number>>
   // Mode 'board' : thèmes des cases à question choisis par l'hôte (affichés dès le lobby).
-  boardThemes?: BoardTheme[]
+  boardThemes?: BoardThemeDef[]
   board?: BoardView
   run?: RunView
 }

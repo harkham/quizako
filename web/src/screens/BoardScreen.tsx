@@ -4,7 +4,7 @@ import GlassCard from '../components/GlassCard'
 import NeonButton from '../components/NeonButton'
 import NeonInput from '../components/NeonInput'
 import Dice3D from '../components/Dice3D'
-import BoardTrack, { COLS, ROWS, THEME_META, TILE_META, tileCenter, type PendingRoll } from '../components/BoardTrack'
+import BoardTrack, { COLS, ROWS, themeMeta, tileCenter, tileMeta, type PendingRoll } from '../components/BoardTrack'
 import TimeBankGauge from '../components/TimeBankGauge'
 import Avatar from '../components/Avatar'
 import {
@@ -15,7 +15,7 @@ import {
   mysteryReveal as mysteryRevealSound,
   pawnStep as pawnStepSound,
 } from '../sound'
-import { MAX_TIME_BANK_MS, type BoardTheme, type BoardView, type Player, type TileType } from './types'
+import { MAX_TIME_BANK_MS, type BoardTheme, type BoardThemeDef, type BoardView, type Player, type TileType } from './types'
 
 export type RolledEvent = {
   userId: number
@@ -57,6 +57,8 @@ type Props = {
   board: BoardView
   players: Player[]
   myUserId: number
+  // Défs des thèmes de la partie (state.boardThemes) — libellés/couleurs des thèmes libres.
+  themes?: BoardThemeDef[]
   displayPositions: Record<number, number>
   displayTimeBanks: Record<number, number>
   pendingRoll: RolledEvent | null
@@ -190,10 +192,10 @@ function ParticleBurst({ show, color }: { show: boolean; color: string }) {
 // phrase explicite (qui gagne/perd quoi), avec la chaîne Mystère/Fusée → effet résolu et un
 // projecteur sur la case atterrie. Remplace l'ancienne pastille discrète que les joueurs
 // comprenaient mal.
-function EffectOverlay({ ev, players, cell }: { ev: RolledEvent; players: Player[]; cell: number }) {
+function EffectOverlay({ ev, players, cell, themes }: { ev: RolledEvent; players: Player[]; cell: number; themes?: BoardThemeDef[] }) {
   const effect = ev.effect
   if (!effect) return null
-  const meta = TILE_META[effect.type]
+  const meta = tileMeta(effect.type, themes)
   const player = players.find((p) => p.userId === ev.userId)
   const victim = effect.targetUserId !== undefined ? players.find((p) => p.userId === effect.targetUserId) : undefined
   const wasMystery = ev.tile === 'mystery'
@@ -349,6 +351,7 @@ function BoardQuizOverlay({
   onAnswerText,
   onAnswer,
   onStealAnswer,
+  themes,
 }: {
   quiz: BoardQuiz
   players: Player[]
@@ -357,8 +360,9 @@ function BoardQuizOverlay({
   onAnswerText: (text: string) => void
   onAnswer: (text: string) => void
   onStealAnswer: (text: string) => void
+  themes?: BoardThemeDef[]
 }) {
-  const meta = THEME_META[quiz.theme]
+  const meta = themeMeta(quiz.theme, themes)
   const seconds = useQuizCountdown(quiz.kind !== 'result' ? quiz.deadline : undefined)
   const inputRef = useRef<HTMLInputElement>(null)
   const active = players.find((p) => p.userId === quiz.activeUserId)
@@ -516,6 +520,7 @@ export default function BoardScreen({
   board,
   players,
   myUserId,
+  themes,
   displayPositions,
   displayTimeBanks,
   pendingRoll,
@@ -653,6 +658,7 @@ export default function BoardScreen({
           <div className="relative" style={{ width: COLS * cell }}>
             <BoardTrack
               cell={cell}
+              themes={themes}
               tiles={board.tiles}
               players={players.map((p) => ({ userId: p.userId, pseudo: p.pseudo, avatar: p.avatar, connected: p.connected }))}
               positions={displayPositions}
@@ -696,13 +702,14 @@ export default function BoardScreen({
                   onAnswerText={onAnswerText}
                   onAnswer={onAnswer}
                   onStealAnswer={onStealAnswer}
+                  themes={themes}
                 />
               )}
             </AnimatePresence>
 
             <AnimatePresence>
               {stage === 'effect' && activeEffect?.effect && (
-                <EffectOverlay ev={activeEffect} players={players} cell={cell} />
+                <EffectOverlay ev={activeEffect} players={players} cell={cell} themes={themes} />
               )}
             </AnimatePresence>
           </div>

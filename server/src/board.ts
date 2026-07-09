@@ -3,10 +3,12 @@
 // orchestré par gameManager.ts (voir le mode 'board' de GameMode), ce qui rend ces fonctions
 // triviales à tester unitairement (server/test/board.test.ts).
 
-// Thèmes fixes des cases à question (taxonomie fermée, alignée sur DOMAINS de generation.ts).
-export const BOARD_THEMES = ['sciences', 'geographie', 'histoire', 'sport', 'musique'] as const
-export type BoardTheme = (typeof BOARD_THEMES)[number]
-export type ThemeTileType = `quiz_${BoardTheme}`
+// Thèmes prédéfinis des cases à question, proposés par défaut. La taxonomie n'est PAS fermée :
+// l'hôte peut remplacer un preset par un thème libre (« Univers »…). Un BoardTheme est alors la
+// clé normalisée du libellé (normalizeText côté gameManager), pas forcément un de ces presets.
+export const BOARD_THEMES: readonly string[] = ['sciences', 'geographie', 'histoire', 'sport', 'musique']
+export type BoardTheme = string
+export type ThemeTileType = `quiz_${string}`
 
 export type TileType =
   | ThemeTileType

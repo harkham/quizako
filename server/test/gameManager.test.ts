@@ -1717,30 +1717,41 @@ describe('mode plateau', () => {
     return code
   }
 
-  it('thèmes choisis par l’hôte : cases à question et pools restreints à ces thèmes', async () => {
+  it('thèmes choisis par l’hôte (presets + libres) : cases à question et pools restreints à ces thèmes', async () => {
     const gen = vi.fn(async () =>
       Array.from({ length: 5 }, (_, i) => ({ text: `Q${i}`, answer: `R${i}`, accepted: [] }))
     )
     const m = new GameManager(db, { generate: gen, now: () => clock.t })
-    const { code } = m.createGame(alice, 'x', 0, 'board', undefined, undefined, ['sport', 'histoire'])
+    // « sport » (casse libre) est rabattu sur le libellé canonique ; « Univers » est un thème
+    // libre dont la clé est le libellé normalisé.
+    const { code } = m.createGame(alice, 'x', 0, 'board', undefined, undefined, ['sport', 'Univers'])
     m.joinGame(bob, code)
-    // Les thèmes sont visibles dès le lobby, remis dans l'ordre canonique de BOARD_THEMES.
-    expect(m.getState(code, alice.id).boardThemes).toEqual(['histoire', 'sport'])
+    // Les thèmes sont visibles dès le lobby, dans l'ordre fourni par l'hôte.
+    expect(m.getState(code, alice.id).boardThemes).toEqual([
+      { key: 'sport', label: 'Sport' },
+      { key: 'univers', label: 'Univers' },
+    ])
     m.startGame(alice.id, code)
     await tick()
     const state = m.getState(code, alice.id)
     const quizTiles = state.board!.tiles.filter((t) => t.startsWith('quiz_'))
     expect(quizTiles).toHaveLength(15)
-    expect(new Set(quizTiles)).toEqual(new Set(['quiz_histoire', 'quiz_sport']))
-    // Seuls les pools des thèmes choisis sont générés (jamais Sciences/Géographie/Musique).
+    expect(new Set(quizTiles)).toEqual(new Set(['quiz_sport', 'quiz_univers']))
+    // Seuls les pools des thèmes choisis sont générés, avec le libellé comme thème de génération.
     const poolThemes = gen.mock.calls.map((c) => c[0]).filter((t) => t !== 'x')
     expect(poolThemes.length).toBeGreaterThan(0)
-    expect(new Set(poolThemes)).toEqual(new Set(['Histoire', 'Sport']))
+    expect(new Set(poolThemes)).toEqual(new Set(['Sport', 'Univers']))
   })
 
-  it('rejette un thème de plateau inconnu ou une sélection vide', () => {
-    expect(() => manager.createGame(alice, 'x', 0, 'board', undefined, undefined, ['jardinage'])).toThrow(/inconnu/)
+  it('rejette une sélection de thèmes vide, un thème vide ou plus de 5 thèmes', () => {
     expect(() => manager.createGame(alice, 'x', 0, 'board', undefined, undefined, [])).toThrow(/au moins un thème/)
+    expect(() => manager.createGame(alice, 'x', 0, 'board', undefined, undefined, ['  '])).toThrow(/vide/)
+    expect(() =>
+      manager.createGame(alice, 'x', 0, 'board', undefined, undefined, ['a', 'b', 'c', 'd', 'e', 'f'])
+    ).toThrow(/Au plus 5/)
+    // Les doublons (même clé normalisée) sont fusionnés silencieusement, pas rejetés.
+    const { code } = manager.createGame(alice, 'x', 0, 'board', undefined, undefined, ['Histoire', 'histoire  '])
+    expect(manager.getState(code, alice.id).boardThemes).toEqual([{ key: 'histoire', label: 'Histoire' }])
   })
 
   it('cycle complet lobby → plateau → quiz final simultané → finished, questionnaire commun', async () => {

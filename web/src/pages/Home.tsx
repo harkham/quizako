@@ -8,8 +8,8 @@ import NeonInput from '../components/NeonInput'
 import CodeInput from '../components/CodeInput'
 import HeroParticles from '../components/HeroParticles'
 import FloatingQuizSymbols from '../components/FloatingQuizSymbols'
-import { THEME_META } from '../components/BoardTrack'
-import { ALL_BOARD_THEMES, type BoardTheme } from '../screens/types'
+import { themeMeta } from '../components/BoardTrack'
+import { PRESET_BOARD_THEMES, themeKey } from '../screens/types'
 
 const container: Variants = {
   hidden: {},
@@ -86,7 +86,9 @@ export default function Home() {
   const [theme, setTheme] = useState('')
   const [numQuestions, setNumQuestions] = useState(10)
   const [lives, setLives] = useState(3)
-  const [boardThemes, setBoardThemes] = useState<BoardTheme[]>(ALL_BOARD_THEMES)
+  // Thèmes des cases du plateau : libellés libres (presets par défaut), 1 à 5 emplacements.
+  const [boardThemes, setBoardThemes] = useState<string[]>(PRESET_BOARD_THEMES.map((t) => t.label))
+  const [customTheme, setCustomTheme] = useState('')
   const [bonusesEnabled, setBonusesEnabled] = useState(true)
   const [firstLetterUses, setFirstLetterUses] = useState(1)
   const [extraTimeUses, setExtraTimeUses] = useState(1)
@@ -95,16 +97,21 @@ export default function Home() {
   const [error, setError] = useState('')
   const [creating, setCreating] = useState(false)
 
-  // Toujours au moins un thème coché : cliquer le dernier thème actif ne fait rien. L'ordre
-  // canonique (ALL_BOARD_THEMES) est conservé quel que soit l'ordre des clics.
-  const toggleBoardTheme = (t: BoardTheme) =>
-    setBoardThemes((prev) =>
-      prev.includes(t)
-        ? prev.length > 1
-          ? prev.filter((x) => x !== t)
-          : prev
-        : ALL_BOARD_THEMES.filter((x) => prev.includes(x) || x === t)
-    )
+  // Défs locales (clé normalisée + libellé) pour la méta d'affichage et le dédoublonnage —
+  // « Géographie » et « geographie » sont le même thème.
+  const boardThemeDefs = boardThemes.map((label) => ({ key: themeKey(label), label }))
+  const unusedPresets = PRESET_BOARD_THEMES.filter((p) => !boardThemeDefs.some((d) => d.key === p.key))
+
+  const addBoardTheme = (label: string) => {
+    const trimmed = label.trim()
+    const key = themeKey(trimmed)
+    if (!key || boardThemes.length >= 5 || boardThemeDefs.some((d) => d.key === key)) return
+    setBoardThemes((prev) => [...prev, trimmed])
+    setCustomTheme('')
+  }
+  // Toujours au moins un thème : retirer le dernier ne fait rien.
+  const removeBoardTheme = (label: string) =>
+    setBoardThemes((prev) => (prev.length > 1 ? prev.filter((l) => l !== label) : prev))
 
   const create = async (e: FormEvent) => {
     e.preventDefault()
@@ -213,10 +220,14 @@ export default function Home() {
               </button>
             </div>
             <p className="text-sm text-slate-400">
-              Choisis un thème — ou laisse vide pour un quiz surprise.
+              {mode === 'board'
+                ? 'La course finale a son propre thème — laisse vide pour de la culture générale.'
+                : 'Choisis un thème — ou laisse vide pour un quiz surprise.'}
             </p>
             <NeonInput
-              placeholder="Thème (vide = questions aléatoires)"
+              placeholder={
+                mode === 'board' ? 'Thème de la course finale (vide = culture générale)' : 'Thème (vide = questions aléatoires)'
+              }
               value={theme}
               onChange={(e) => setTheme(e.target.value)}
             />
@@ -249,31 +260,69 @@ export default function Home() {
             {mode === 'board' && (
               <>
                 <div className="flex flex-col gap-2">
-                  <span className="text-sm text-slate-300">Thèmes des cases :</span>
+                  <span className="text-sm text-slate-300">Thèmes des cases (1 à 5) :</span>
                   <div className="flex flex-wrap gap-2">
-                    {ALL_BOARD_THEMES.map((t) => {
-                      const meta = THEME_META[t]
-                      const on = boardThemes.includes(t)
-                      const last = on && boardThemes.length === 1
+                    {boardThemeDefs.map((d) => {
+                      const meta = themeMeta(d.key, boardThemeDefs)
+                      const last = boardThemes.length === 1
                       return (
                         <button
                           type="button"
-                          key={t}
-                          onClick={() => toggleBoardTheme(t)}
-                          aria-pressed={on}
-                          title={last ? 'Au moins un thème est requis' : undefined}
-                          className={`cursor-pointer rounded-full border px-3 py-1.5 text-sm font-medium transition-colors ${
-                            on
-                              ? 'bg-white/10'
-                              : 'border-white/10 bg-white/5 text-slate-500 hover:text-slate-300'
-                          }`}
-                          style={on ? { borderColor: meta.color, color: meta.color, boxShadow: `0 0 10px ${meta.glow}` } : undefined}
+                          key={d.key}
+                          onClick={() => removeBoardTheme(d.label)}
+                          title={last ? 'Au moins un thème est requis' : 'Retirer ce thème'}
+                          className="group cursor-pointer rounded-full border bg-white/10 px-3 py-1.5 text-sm font-medium transition-opacity hover:opacity-80"
+                          style={{ borderColor: meta.color, color: meta.color, boxShadow: `0 0 10px ${meta.glow}` }}
                         >
-                          {meta.icon} {meta.label}
+                          {meta.icon} {d.label}
+                          {!last && (
+                            <span aria-hidden className="ml-1.5 text-slate-400 group-hover:text-slate-200">
+                              ×
+                            </span>
+                          )}
                         </button>
                       )
                     })}
                   </div>
+                  {unusedPresets.length > 0 && boardThemes.length < 5 && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                      <span>Remettre :</span>
+                      {unusedPresets.map((p) => (
+                        <button
+                          type="button"
+                          key={p.key}
+                          onClick={() => addBoardTheme(p.label)}
+                          className="cursor-pointer rounded-full border border-white/10 bg-white/5 px-2 py-0.5 transition-colors hover:border-white/25 hover:text-slate-300"
+                        >
+                          + {themeMeta(p.key).icon} {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {boardThemes.length < 5 && (
+                    <div className="flex gap-2">
+                      <NeonInput
+                        placeholder="Thème perso (ex. Univers)"
+                        value={customTheme}
+                        maxLength={40}
+                        onChange={(e) => setCustomTheme(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            addBoardTheme(customTheme)
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => addBoardTheme(customTheme)}
+                        disabled={!themeKey(customTheme)}
+                        className="cursor-pointer rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-medium text-slate-300 transition-colors hover:border-white/25 hover:text-slate-100 disabled:cursor-default disabled:opacity-30"
+                      >
+                        Ajouter
+                      </button>
+                    </div>
+                  )}
                 </div>
                 <p className="text-xs text-slate-500">
                   🎲 Chaque joueur avance sur le plateau puis part en course de questions solo contre son propre chrono. Pas de jokers dans ce mode.

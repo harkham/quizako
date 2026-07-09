@@ -99,10 +99,16 @@ export type GameState = {
   playerLives?: Record<number, number>
   jokerUsesLeft?: Partial<Record<JokerId, number>>
   // Mode 'board' : thèmes des cases à question choisis par l'hôte (affichés dès le lobby).
-  boardThemes?: BoardTheme[]
+  boardThemes?: BoardThemeDef[]
   board?: BoardView
   run?: RunView
 }
+
+// Thème de case du mode plateau : `key` est la clé normalisée (normalizeText du libellé) qui
+// identifie le thème dans les tiles (`quiz_${key}`), les pools et les événements ; `label` est le
+// libellé affiché et passé au générateur. Les presets (BOARD_THEMES) et les thèmes libres de
+// l'hôte passent par le même format.
+export type BoardThemeDef = { key: BoardTheme; label: string }
 
 type LiveAnswer = {
   text: string
@@ -189,9 +195,9 @@ type LiveGame = {
       attempted: Set<number> // repêcheurs ayant déjà utilisé leur unique tentative
     }
   }
-  // Mode 'board' : thèmes des cases à question, choisis par l'hôte à la création (sous-ensemble
-  // ordonné de BOARD_THEMES, jamais vide).
-  boardThemes?: BoardTheme[]
+  // Mode 'board' : thèmes des cases à question, choisis par l'hôte à la création (1 à 5 thèmes,
+  // presets et/ou libres, jamais vide).
+  boardThemes?: BoardThemeDef[]
   // Mode 'board' : pools de questions par thème de case, séparés de la file `questions` des runs.
   // Remplis pendant le statut 'generating' initial puis réapprovisionnés en tâche de fond.
   boardThemePools?: Map<BoardTheme, { id: number; text: string; answer: string; accepted: string[] }[]>
@@ -259,14 +265,18 @@ const BOARD_STEAL_MS = 10_000
 const BOARD_THEME_POOL_INITIAL = 3
 const BOARD_THEME_POOL_LOW = 2
 const BOARD_THEME_POOL_REFILL = 3
-// Libellés passés au générateur pour chaque thème de case.
-const BOARD_THEME_LABELS: Record<BoardTheme, string> = {
+// Libellés canoniques des thèmes de case prédéfinis (clé normalisée → libellé). Un thème libre
+// saisi par l'hôte qui normalise vers une de ces clés est rabattu sur le libellé canonique.
+const BOARD_THEME_LABELS: Record<string, string> = {
   sciences: 'Sciences',
   geographie: 'Géographie',
   histoire: 'Histoire',
   sport: 'Sport',
   musique: 'Musique',
 }
+// Bornes des thèmes de plateau configurables : 1 à 5 emplacements, libellé court.
+const BOARD_MAX_THEMES = 5
+const BOARD_THEME_LABEL_MAX = 40
 // Génération à la volée pendant la phase plateau : viser 3 lots d'avance (temps de génération
 // gratuit pendant que les joueurs lancent le dé).
 const BOARD_BATCHES_AHEAD = 3
@@ -481,7 +491,7 @@ export class GameManager extends EventEmitter {
     const themeNormalized = normalizeText(displayTheme)
     let n = 0
     let survivalLives = 0
-    let chosenBoardThemes: BoardTheme[] = []
+    let chosenBoardThemes: BoardThemeDef[] = []
     if (mode === 'survival') {
       if (!Number.isFinite(lives) || lives! < SURVIVAL_MIN_LIVES || lives! > SURVIVAL_MAX_LIVES) {
         throw new Error(`Nombre de vies entre ${SURVIVAL_MIN_LIVES} et ${SURVIVAL_MAX_LIVES}.`)
@@ -489,14 +499,21 @@ export class GameManager extends EventEmitter {
       survivalLives = Math.floor(lives!)
     } else if (mode === 'board') {
       // Ni numQuestions ni lives ne s'appliquent au mode plateau (24 cases). Seuls les thèmes des
-      // cases à question sont configurables : sous-ensemble non vide de BOARD_THEMES, remis dans
-      // l'ordre canonique (défaut : les 5 thèmes).
-      const requested = boardThemes === undefined ? [...BOARD_THEMES] : [...new Set(boardThemes)]
-      if (!requested.every((th): th is BoardTheme => (BOARD_THEMES as readonly string[]).includes(th))) {
-        throw new Error('Thème de plateau inconnu.')
+      // cases à question sont configurables : 1 à BOARD_MAX_THEMES libellés libres (les presets de
+      // BOARD_THEMES par défaut), dédoublonnés par clé normalisée, dans l'ordre fourni par l'hôte.
+      const labels = boardThemes === undefined ? BOARD_THEMES.map((k) => BOARD_THEME_LABELS[k]) : boardThemes
+      for (const raw of labels) {
+        const label = String(raw).trim()
+        const key = normalizeText(label)
+        if (!key) throw new Error('Thème de plateau vide.')
+        if (label.length > BOARD_THEME_LABEL_MAX)
+          throw new Error(`Thème de plateau trop long (${BOARD_THEME_LABEL_MAX} caractères max).`)
+        if (chosenBoardThemes.some((d) => d.key === key)) continue
+        chosenBoardThemes.push({ key, label: BOARD_THEME_LABELS[key] ?? label })
       }
-      chosenBoardThemes = BOARD_THEMES.filter((th) => requested.includes(th))
       if (chosenBoardThemes.length === 0) throw new Error('Choisissez au moins un thème de plateau.')
+      if (chosenBoardThemes.length > BOARD_MAX_THEMES)
+        throw new Error(`Au plus ${BOARD_MAX_THEMES} thèmes de plateau.`)
     } else {
       n = Math.floor(numQuestions)
       if (!Number.isFinite(n) || n < 1 || n > 20) throw new Error('Nombre de questions entre 1 et 20.')
@@ -549,7 +566,7 @@ export class GameManager extends EventEmitter {
     }
     if (mode === 'board') {
       game.boardThemes = chosenBoardThemes
-      game.boardThemePools = new Map(chosenBoardThemes.map((t) => [t, []]))
+      game.boardThemePools = new Map(chosenBoardThemes.map((d) => [d.key, []]))
       game.boardThemePending = new Map()
       game.boardSeenFacts = new Set()
       game.boardSeenAnswers = new Set()
@@ -749,8 +766,8 @@ export class GameManager extends EventEmitter {
     // Moins de thèmes = plus d'atterrissages par pool : taille initiale proportionnelle au nombre
     // de cases servies par chaque pool, bornée pour garder le préchauffage raisonnable.
     const initial = Math.min(8, Math.max(BOARD_THEME_POOL_INITIAL, Math.ceil(QUESTION_TILE_COUNT / themes.length)))
-    return themes.map((t) =>
-      game.boardThemePools!.get(t)!.length >= initial ? Promise.resolve() : this.refillThemePool(game, t, initial)
+    return themes.map((d) =>
+      game.boardThemePools!.get(d.key)!.length >= initial ? Promise.resolve() : this.refillThemePool(game, d.key, initial)
     )
   }
 
@@ -760,9 +777,12 @@ export class GameManager extends EventEmitter {
     const pending = game.boardThemePending!
     const existing = pending.get(theme)
     if (existing) return existing
-    const exclude = this.recentExclusions({ themeNormalized: normalizeText(BOARD_THEME_LABELS[theme]), randomTheme: false })
+    // La clé du thème EST le libellé normalisé : la fenêtre anti-répétition par thème
+    // (ANSWER_THEME_WINDOW) fonctionne donc aussi pour les thèmes libres.
+    const label = game.boardThemes!.find((d) => d.key === theme)!.label
+    const exclude = this.recentExclusions({ themeNormalized: theme, randomTheme: false })
     const promise = this.opts
-      .generate(BOARD_THEME_LABELS[theme], n, exclude, true)
+      .generate(label, n, exclude, true)
       .then((qs) => {
         if (!this.isLive(game)) return
         game.boardThemePools!.get(theme)!.push(...this.persistQuestions(game, qs, true))
@@ -1500,7 +1520,7 @@ export class GameManager extends EventEmitter {
   // --- Mode plateau -----------------------------------------------------------------------
 
   private startBoardPhase(game: LiveGame) {
-    const tiles = generateBoard(game.boardThemes!, this.rng)
+    const tiles = generateBoard(game.boardThemes!.map((d) => d.key), this.rng)
     const turnOrder = shuffle([...game.players.keys()], this.rng)
     game.board = {
       tiles,

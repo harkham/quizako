@@ -917,6 +917,7 @@ export default function Game() {
               board={state.board}
               players={state.players}
               myUserId={user.id}
+              themes={state.boardThemes}
               displayPositions={boardDisplay.positions}
               displayTimeBanks={boardDisplay.timeBanks}
               pendingRoll={pendingRoll}

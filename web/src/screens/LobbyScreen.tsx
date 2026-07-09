@@ -2,7 +2,7 @@ import GlassCard from '../components/GlassCard'
 import InviteCode from '../components/InviteCode'
 import NeonButton from '../components/NeonButton'
 import PlayerChip from '../components/PlayerChip'
-import { THEME_META } from '../components/BoardTrack'
+import { themeMeta } from '../components/BoardTrack'
 import type { GameState } from './types'
 
 type Props = { state: GameState; isHost: boolean; onStart: () => void }
@@ -16,10 +16,10 @@ export default function LobbyScreen({ state, isHost, onStart }: Props) {
         {state.mode === 'board' && state.boardThemes && (
           <div className="mt-2 flex flex-wrap justify-center gap-1.5">
             {state.boardThemes.map((t) => {
-              const meta = THEME_META[t]
+              const meta = themeMeta(t.key, state.boardThemes)
               return (
                 <span
-                  key={t}
+                  key={t.key}
                   className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-xs"
                   style={{ color: meta.color }}
                 >
