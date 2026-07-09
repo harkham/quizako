@@ -56,12 +56,14 @@ export function attachSockets(app: FastifyInstance, db: DB, manager: GameManager
           numQuestions,
           lives,
           jokers,
+          boardThemes,
         }: {
           theme: string
           mode?: 'normal' | 'survival' | 'board'
           numQuestions?: number
           lives?: number
           jokers?: Partial<Record<JokerId, number>>
+          boardThemes?: string[]
         },
         ack?: Ack
       ) =>
@@ -73,7 +75,8 @@ export function attachSockets(app: FastifyInstance, db: DB, manager: GameManager
             Number(numQuestions ?? 0),
             m,
             lives !== undefined ? Number(lives) : undefined,
-            jokers
+            jokers,
+            Array.isArray(boardThemes) ? boardThemes.map(String) : undefined
           )
           socket.join(`game:${code}`)
           currentCode = code

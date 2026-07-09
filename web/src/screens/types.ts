@@ -13,6 +13,10 @@ export type JokerId = 'first_letter' | 'extra_time' | 'lone_wolf'
 
 // Mode Plateau : types partagés avec le contrat serveur (server/src/board.ts / gameManager.ts).
 export type BoardTheme = 'sciences' | 'geographie' | 'histoire' | 'sport' | 'musique'
+export const ALL_BOARD_THEMES: BoardTheme[] = ['sciences', 'geographie', 'histoire', 'sport', 'musique']
+// Plafond de la banque de temps (miroir de MAX_TIME_BANK_MS côté serveur) : les jauges sont
+// pleines à cette valeur, les gains au-delà sont écrêtés par le serveur.
+export const MAX_TIME_BANK_MS = 90_000
 export type TileType =
   | `quiz_${BoardTheme}`
   | 'bonus_small'
@@ -65,6 +69,8 @@ export type GameState = {
   votes?: VoteView[]
   error?: string
   jokerUsesLeft?: Partial<Record<JokerId, number>>
+  // Mode 'board' : thèmes des cases à question choisis par l'hôte (affichés dès le lobby).
+  boardThemes?: BoardTheme[]
   board?: BoardView
   run?: RunView
 }

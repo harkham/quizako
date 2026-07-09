@@ -13,8 +13,10 @@ import {
   BOARD_THEMES,
   FINISH_POS,
   QUESTION_BONUS_MS,
+  QUESTION_TILE_COUNT,
   START_POS,
   applyQuestionSteal,
+  clampBank,
   finishBonus,
   generateBoard,
   rankBoardPlayers,
@@ -96,6 +98,8 @@ export type GameState = {
   livesTotal?: number
   playerLives?: Record<number, number>
   jokerUsesLeft?: Partial<Record<JokerId, number>>
+  // Mode 'board' : thèmes des cases à question choisis par l'hôte (affichés dès le lobby).
+  boardThemes?: BoardTheme[]
   board?: BoardView
   run?: RunView
 }
@@ -185,6 +189,9 @@ type LiveGame = {
       attempted: Set<number> // repêcheurs ayant déjà utilisé leur unique tentative
     }
   }
+  // Mode 'board' : thèmes des cases à question, choisis par l'hôte à la création (sous-ensemble
+  // ordonné de BOARD_THEMES, jamais vide).
+  boardThemes?: BoardTheme[]
   // Mode 'board' : pools de questions par thème de case, séparés de la file `questions` des runs.
   // Remplis pendant le statut 'generating' initial puis réapprovisionnés en tâche de fond.
   boardThemePools?: Map<BoardTheme, { id: number; text: string; answer: string; accepted: string[] }[]>
@@ -465,7 +472,8 @@ export class GameManager extends EventEmitter {
     numQuestions: number,
     mode: GameMode = 'normal',
     lives?: number,
-    jokerConfig?: Partial<Record<JokerId, number>>
+    jokerConfig?: Partial<Record<JokerId, number>>,
+    boardThemes?: string[]
   ): { code: string } {
     const t = theme.trim()
     const randomTheme = !t
@@ -473,14 +481,22 @@ export class GameManager extends EventEmitter {
     const themeNormalized = normalizeText(displayTheme)
     let n = 0
     let survivalLives = 0
+    let chosenBoardThemes: BoardTheme[] = []
     if (mode === 'survival') {
       if (!Number.isFinite(lives) || lives! < SURVIVAL_MIN_LIVES || lives! > SURVIVAL_MAX_LIVES) {
         throw new Error(`Nombre de vies entre ${SURVIVAL_MIN_LIVES} et ${SURVIVAL_MAX_LIVES}.`)
       }
       survivalLives = Math.floor(lives!)
     } else if (mode === 'board') {
-      // Ni numQuestions ni lives ne s'appliquent au mode plateau (24 cases fixes, non
-      // configurable en V1) : ignorés silencieusement s'ils sont fournis.
+      // Ni numQuestions ni lives ne s'appliquent au mode plateau (24 cases). Seuls les thèmes des
+      // cases à question sont configurables : sous-ensemble non vide de BOARD_THEMES, remis dans
+      // l'ordre canonique (défaut : les 5 thèmes).
+      const requested = boardThemes === undefined ? [...BOARD_THEMES] : [...new Set(boardThemes)]
+      if (!requested.every((th): th is BoardTheme => (BOARD_THEMES as readonly string[]).includes(th))) {
+        throw new Error('Thème de plateau inconnu.')
+      }
+      chosenBoardThemes = BOARD_THEMES.filter((th) => requested.includes(th))
+      if (chosenBoardThemes.length === 0) throw new Error('Choisissez au moins un thème de plateau.')
     } else {
       n = Math.floor(numQuestions)
       if (!Number.isFinite(n) || n < 1 || n > 20) throw new Error('Nombre de questions entre 1 et 20.')
@@ -532,7 +548,8 @@ export class GameManager extends EventEmitter {
       nextQuestionIdx: 0,
     }
     if (mode === 'board') {
-      game.boardThemePools = new Map(BOARD_THEMES.map((t) => [t, []]))
+      game.boardThemes = chosenBoardThemes
+      game.boardThemePools = new Map(chosenBoardThemes.map((t) => [t, []]))
       game.boardThemePending = new Map()
       game.boardSeenFacts = new Set()
       game.boardSeenAnswers = new Set()
@@ -728,10 +745,12 @@ export class GameManager extends EventEmitter {
   // lancement : un pool déjà au niveau n'est pas régénéré, un pool en cours de remplissage est
   // attendu (refillThemePool dédoublonne via boardThemePending), un pool vide est (re)lancé.
   private fillBoardPools(game: LiveGame): Promise<void>[] {
-    return BOARD_THEMES.map((t) =>
-      game.boardThemePools!.get(t)!.length >= BOARD_THEME_POOL_INITIAL
-        ? Promise.resolve()
-        : this.refillThemePool(game, t, BOARD_THEME_POOL_INITIAL)
+    const themes = game.boardThemes!
+    // Moins de thèmes = plus d'atterrissages par pool : taille initiale proportionnelle au nombre
+    // de cases servies par chaque pool, bornée pour garder le préchauffage raisonnable.
+    const initial = Math.min(8, Math.max(BOARD_THEME_POOL_INITIAL, Math.ceil(QUESTION_TILE_COUNT / themes.length)))
+    return themes.map((t) =>
+      game.boardThemePools!.get(t)!.length >= initial ? Promise.resolve() : this.refillThemePool(game, t, initial)
     )
   }
 
@@ -1481,7 +1500,7 @@ export class GameManager extends EventEmitter {
   // --- Mode plateau -----------------------------------------------------------------------
 
   private startBoardPhase(game: LiveGame) {
-    const tiles = generateBoard(this.rng)
+    const tiles = generateBoard(game.boardThemes!, this.rng)
     const turnOrder = shuffle([...game.players.keys()], this.rng)
     game.board = {
       tiles,
@@ -1598,8 +1617,10 @@ export class GameManager extends EventEmitter {
     if (finalPos >= FINISH_POS) {
       b.finishedOrder.push(userId)
       const rank = b.finishedOrder.length - 1
-      const bonusMs = finishBonus(rank)
-      if (bonusMs > 0) b.timeBanks.set(userId, (b.timeBanks.get(userId) ?? 0) + bonusMs)
+      // Bonus d'arrivée écrêté au plafond de la banque : on annonce le gain réellement appliqué.
+      const before = b.timeBanks.get(userId) ?? 0
+      const bonusMs = clampBank(before + finishBonus(rank)) - before
+      if (bonusMs > 0) b.timeBanks.set(userId, before + bonusMs)
       this.send(game.code, 'board:finished_player', { userId, rank: rank + 1, bonusMs })
     }
     if (b.finishedOrder.length === b.turnOrder.length) {
@@ -1675,8 +1696,11 @@ export class GameManager extends EventEmitter {
       return
     }
     const b = game.board!
-    b.timeBanks.set(userId, (b.timeBanks.get(userId) ?? 0) + QUESTION_BONUS_MS)
-    this.resolveBoardQuestion(game, { activeCorrect: true, deltaMs: QUESTION_BONUS_MS })
+    // Gain écrêté au plafond de la banque : deltaMs annonce le gain réellement appliqué.
+    const before = b.timeBanks.get(userId) ?? 0
+    const after = clampBank(before + QUESTION_BONUS_MS)
+    b.timeBanks.set(userId, after)
+    this.resolveBoardQuestion(game, { activeCorrect: true, deltaMs: after - before })
   }
 
   // Mauvaise réponse (ou timeout, text vide) du joueur actif : ouvre le repêchage si au moins un
@@ -2024,6 +2048,7 @@ export class GameManager extends EventEmitter {
       state.livesTotal = game.livesTotal
       state.playerLives = this.playerLivesView(game)
     }
+    if (game.mode === 'board') state.boardThemes = game.boardThemes
     if (game.board) {
       const b = game.board
       state.board = {

@@ -1717,6 +1717,32 @@ describe('mode plateau', () => {
     return code
   }
 
+  it('thèmes choisis par l’hôte : cases à question et pools restreints à ces thèmes', async () => {
+    const gen = vi.fn(async () =>
+      Array.from({ length: 5 }, (_, i) => ({ text: `Q${i}`, answer: `R${i}`, accepted: [] }))
+    )
+    const m = new GameManager(db, { generate: gen, now: () => clock.t })
+    const { code } = m.createGame(alice, 'x', 0, 'board', undefined, undefined, ['sport', 'histoire'])
+    m.joinGame(bob, code)
+    // Les thèmes sont visibles dès le lobby, remis dans l'ordre canonique de BOARD_THEMES.
+    expect(m.getState(code, alice.id).boardThemes).toEqual(['histoire', 'sport'])
+    m.startGame(alice.id, code)
+    await tick()
+    const state = m.getState(code, alice.id)
+    const quizTiles = state.board!.tiles.filter((t) => t.startsWith('quiz_'))
+    expect(quizTiles).toHaveLength(15)
+    expect(new Set(quizTiles)).toEqual(new Set(['quiz_histoire', 'quiz_sport']))
+    // Seuls les pools des thèmes choisis sont générés (jamais Sciences/Géographie/Musique).
+    const poolThemes = gen.mock.calls.map((c) => c[0]).filter((t) => t !== 'x')
+    expect(poolThemes.length).toBeGreaterThan(0)
+    expect(new Set(poolThemes)).toEqual(new Set(['Histoire', 'Sport']))
+  })
+
+  it('rejette un thème de plateau inconnu ou une sélection vide', () => {
+    expect(() => manager.createGame(alice, 'x', 0, 'board', undefined, undefined, ['jardinage'])).toThrow(/inconnu/)
+    expect(() => manager.createGame(alice, 'x', 0, 'board', undefined, undefined, [])).toThrow(/au moins un thème/)
+  })
+
   it('cycle complet lobby → plateau → quiz final simultané → finished, questionnaire commun', async () => {
     const gen = vi.fn(async () =>
       Array.from({ length: 5 }, (_, i) => ({ text: `Q${i}`, answer: `R${i}`, accepted: [] }))

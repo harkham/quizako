@@ -30,6 +30,10 @@ export const FINISH_POS = BOARD_SIZE + 1
 
 export const BASE_TIME_MS = 20_000
 export const MIN_TIME_BANK_MS = 10_000
+// Plafond de la banque : sans lui, les gains (questions, bonus, arrivée) dépassent structurellement
+// les pertes (trap/steal, écrêtés au plancher) et un joueur chanceux au plateau arrive en course
+// avec un chrono qui décide seul du classement. Tout gain est écrêté à ce plafond.
+export const MAX_TIME_BANK_MS = 90_000
 export const STEAL_AMOUNT_MS = 5_000
 // Case à question : gain du joueur actif s'il répond juste ; montant volé au joueur actif par le
 // premier repêcheur qui répond juste (écrêté au plancher de la banque du joueur actif).
@@ -37,18 +41,29 @@ export const QUESTION_BONUS_MS = 10_000
 export const QUESTION_STEAL_MS = 5_000
 
 // Distribution des 24 cases (hors Départ/Arrivée, qui n'ont pas d'effet) : majorité de cases à
-// question (3 par thème), le reste en cases spéciales. Les bonus de temps passifs ont disparu du
-// plateau (le temps se gagne en répondant), mais restent des issues possibles du mystère.
-export const TILE_COUNTS: Partial<Record<TileType, number>> = {
-  quiz_sciences: 3,
-  quiz_geographie: 3,
-  quiz_histoire: 3,
-  quiz_sport: 3,
-  quiz_musique: 3,
+// question (QUESTION_TILE_COUNT réparties sur les thèmes choisis par l'hôte), le reste en cases
+// spéciales. Les bonus de temps passifs ont disparu du plateau (le temps se gagne en répondant),
+// mais restent des issues possibles du mystère.
+export const QUESTION_TILE_COUNT = 15
+export const SPECIAL_TILE_COUNTS: Partial<Record<TileType, number>> = {
   trap: 3,
   steal: 3,
   rocket: 2,
   mystery: 1,
+}
+
+// Répartit les cases à question aussi équitablement que possible entre les thèmes choisis (les
+// premiers thèmes de la liste absorbent le reste de la division).
+export function boardTileCounts(themes: readonly BoardTheme[]): Partial<Record<TileType, number>> {
+  // Cases à question d'abord, cases spéciales ensuite : l'ordre d'insertion détermine le sac
+  // avant mélange, sur lequel s'appuient les tests à RNG déterministe.
+  const counts: Partial<Record<TileType, number>> = {}
+  const base = Math.floor(QUESTION_TILE_COUNT / themes.length)
+  const extra = QUESTION_TILE_COUNT % themes.length
+  themes.forEach((t, i) => {
+    counts[`quiz_${t}`] = base + (i < extra ? 1 : 0)
+  })
+  return Object.assign(counts, SPECIAL_TILE_COUNTS)
 }
 
 export const TILE_DELTAS: Record<'bonus_small' | 'bonus_big' | 'jackpot' | 'trap', number> = {
@@ -68,20 +83,20 @@ export function shuffle<T>(items: T[], rng: () => number = Math.random): T[] {
   return a
 }
 
-// Plateau de 24 cases dont la distribution suit TILE_COUNTS, mélangée aléatoirement (un plateau
-// différent par partie). Index 0 = première case après le Départ.
-export function generateBoard(rng: () => number = Math.random): TileType[] {
+// Plateau de 24 cases dont la distribution suit boardTileCounts(themes), mélangée aléatoirement
+// (un plateau différent par partie). Index 0 = première case après le Départ.
+export function generateBoard(themes: readonly BoardTheme[] = BOARD_THEMES, rng: () => number = Math.random): TileType[] {
   const bag: TileType[] = []
-  for (const [type, count] of Object.entries(TILE_COUNTS) as [TileType, number][]) {
+  for (const [type, count] of Object.entries(boardTileCounts(themes)) as [TileType, number][]) {
     for (let i = 0; i < count; i++) bag.push(type)
   }
   return shuffle(bag, rng)
 }
 
 // Écrête une banque de temps au plancher (les pièges/vols ne peuvent jamais la faire descendre
-// sous MIN_TIME_BANK_MS) ; pas de plafond pour les gains.
+// sous MIN_TIME_BANK_MS) et au plafond (les gains ne dépassent jamais MAX_TIME_BANK_MS).
 export function clampBank(v: number): number {
-  return Math.max(MIN_TIME_BANK_MS, v)
+  return Math.min(MAX_TIME_BANK_MS, Math.max(MIN_TIME_BANK_MS, v))
 }
 
 export type TileEffectResult = {
@@ -153,9 +168,10 @@ function applyType(
     return { ...inner, bounceTo }
   }
   if (type === 'bonus_small' || type === 'bonus_big' || type === 'jackpot') {
-    const delta = TILE_DELTAS[type]
-    banks[userId] = (banks[userId] ?? 0) + delta
-    return { resolvedType: type, deltaMs: delta, timeBanks: banks }
+    const before = banks[userId] ?? 0
+    const after = clampBank(before + TILE_DELTAS[type])
+    banks[userId] = after
+    return { resolvedType: type, deltaMs: after - before, timeBanks: banks }
   }
   if (type === 'trap') {
     const before = banks[userId] ?? 0
@@ -163,14 +179,15 @@ function applyType(
     banks[userId] = after
     return { resolvedType: 'trap', deltaMs: after - before, timeBanks: banks }
   }
-  // steal
+  // steal — le transfert est borné des deux côtés : plancher de la victime, plafond du voleur (la
+  // victime ne perd jamais plus que ce que le voleur peut réellement encaisser).
   const target = pickStealTarget(userId, banks, rng)
   if (target === undefined) return { resolvedType: 'steal', deltaMs: 0, timeBanks: banks, noEffect: true }
   const before = banks[target] ?? 0
-  const after = clampBank(before - STEAL_AMOUNT_MS)
-  const stolen = before - after
-  banks[target] = after
-  banks[userId] = (banks[userId] ?? 0) + stolen
+  const selfBefore = banks[userId] ?? 0
+  const stolen = Math.min(before - clampBank(before - STEAL_AMOUNT_MS), Math.max(0, MAX_TIME_BANK_MS - selfBefore))
+  banks[target] = before - stolen
+  banks[userId] = selfBefore + stolen
   return { resolvedType: 'steal', deltaMs: stolen, targetUserId: target, timeBanks: banks }
 }
 
@@ -190,8 +207,8 @@ export function resolveTileEffect(ctx: {
 }
 
 // Vol du repêchage : le premier autre joueur qui répond juste à la question ratée par le joueur
-// actif lui transfère jusqu'à QUESTION_STEAL_MS, écrêté au plancher de la banque du joueur actif.
-// Fonction pure : retourne une copie.
+// actif lui transfère jusqu'à QUESTION_STEAL_MS, écrêté au plancher de la banque du joueur actif
+// et au plafond de celle du repêcheur. Fonction pure : retourne une copie.
 export function applyQuestionSteal(
   timeBanks: Record<number, number>,
   activeUserId: number,
@@ -199,9 +216,13 @@ export function applyQuestionSteal(
 ): { stolenMs: number; timeBanks: Record<number, number> } {
   const banks = { ...timeBanks }
   const before = banks[activeUserId] ?? 0
-  const stolen = Math.max(0, before - clampBank(before - QUESTION_STEAL_MS))
+  const thiefBefore = banks[thiefUserId] ?? 0
+  const stolen = Math.min(
+    Math.max(0, before - clampBank(before - QUESTION_STEAL_MS)),
+    Math.max(0, MAX_TIME_BANK_MS - thiefBefore)
+  )
   banks[activeUserId] = before - stolen
-  banks[thiefUserId] = (banks[thiefUserId] ?? 0) + stolen
+  banks[thiefUserId] = thiefBefore + stolen
   return { stolenMs: stolen, timeBanks: banks }
 }
 

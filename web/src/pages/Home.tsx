@@ -8,6 +8,8 @@ import NeonInput from '../components/NeonInput'
 import CodeInput from '../components/CodeInput'
 import HeroParticles from '../components/HeroParticles'
 import FloatingQuizSymbols from '../components/FloatingQuizSymbols'
+import { THEME_META } from '../components/BoardTrack'
+import { ALL_BOARD_THEMES, type BoardTheme } from '../screens/types'
 
 const container: Variants = {
   hidden: {},
@@ -84,6 +86,7 @@ export default function Home() {
   const [theme, setTheme] = useState('')
   const [numQuestions, setNumQuestions] = useState(10)
   const [lives, setLives] = useState(3)
+  const [boardThemes, setBoardThemes] = useState<BoardTheme[]>(ALL_BOARD_THEMES)
   const [bonusesEnabled, setBonusesEnabled] = useState(true)
   const [firstLetterUses, setFirstLetterUses] = useState(1)
   const [extraTimeUses, setExtraTimeUses] = useState(1)
@@ -91,6 +94,17 @@ export default function Home() {
   const [joinCode, setJoinCode] = useState('')
   const [error, setError] = useState('')
   const [creating, setCreating] = useState(false)
+
+  // Toujours au moins un thème coché : cliquer le dernier thème actif ne fait rien. L'ordre
+  // canonique (ALL_BOARD_THEMES) est conservé quel que soit l'ordre des clics.
+  const toggleBoardTheme = (t: BoardTheme) =>
+    setBoardThemes((prev) =>
+      prev.includes(t)
+        ? prev.length > 1
+          ? prev.filter((x) => x !== t)
+          : prev
+        : ALL_BOARD_THEMES.filter((x) => prev.includes(x) || x === t)
+    )
 
   const create = async (e: FormEvent) => {
     e.preventDefault()
@@ -114,7 +128,7 @@ export default function Home() {
         mode === 'survival'
           ? { theme, mode: 'survival', lives, jokers }
           : mode === 'board'
-            ? { theme, mode: 'board', jokers }
+            ? { theme, mode: 'board', jokers, boardThemes }
             : { theme, numQuestions, jokers }
       )
       navigate(`/game/${res.code}`)
@@ -233,9 +247,38 @@ export default function Home() {
               </label>
             )}
             {mode === 'board' && (
-              <p className="text-xs text-slate-500">
-                🎲 Chaque joueur avance sur le plateau puis part en course de questions solo contre son propre chrono. Pas de jokers dans ce mode.
-              </p>
+              <>
+                <div className="flex flex-col gap-2">
+                  <span className="text-sm text-slate-300">Thèmes des cases :</span>
+                  <div className="flex flex-wrap gap-2">
+                    {ALL_BOARD_THEMES.map((t) => {
+                      const meta = THEME_META[t]
+                      const on = boardThemes.includes(t)
+                      const last = on && boardThemes.length === 1
+                      return (
+                        <button
+                          type="button"
+                          key={t}
+                          onClick={() => toggleBoardTheme(t)}
+                          aria-pressed={on}
+                          title={last ? 'Au moins un thème est requis' : undefined}
+                          className={`cursor-pointer rounded-full border px-3 py-1.5 text-sm font-medium transition-colors ${
+                            on
+                              ? 'bg-white/10'
+                              : 'border-white/10 bg-white/5 text-slate-500 hover:text-slate-300'
+                          }`}
+                          style={on ? { borderColor: meta.color, color: meta.color, boxShadow: `0 0 10px ${meta.glow}` } : undefined}
+                        >
+                          {meta.icon} {meta.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+                <p className="text-xs text-slate-500">
+                  🎲 Chaque joueur avance sur le plateau puis part en course de questions solo contre son propre chrono. Pas de jokers dans ce mode.
+                </p>
+              </>
             )}
             {mode !== 'board' && (
               <>

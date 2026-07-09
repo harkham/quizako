@@ -15,7 +15,7 @@ import {
   mysteryReveal as mysteryRevealSound,
   pawnStep as pawnStepSound,
 } from '../sound'
-import type { BoardTheme, BoardView, Player, TileType } from './types'
+import { MAX_TIME_BANK_MS, type BoardTheme, type BoardView, type Player, type TileType } from './types'
 
 export type RolledEvent = {
   userId: number
@@ -602,7 +602,8 @@ export default function BoardScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingRoll])
 
-  const maxMs = Math.max(60_000, ...Object.values(displayTimeBanks))
+  // Échelle fixe des jauges : le plafond serveur de la banque. Une fiole pleine = banque au max.
+  const maxMs = MAX_TIME_BANK_MS
   const activePlayer = players.find((p) => p.userId === activeUserId)
 
   return (

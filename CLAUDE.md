@@ -4,7 +4,7 @@ Monorepo : `server/` (Fastify + better-sqlite3, génération de questions via la
 
 ## Génération : modèle et latence
 
-La CLI `claude` est appelée avec `--model` explicite (`QUIZ_CLAUDE_MODEL`, défaut `claude-sonnet-5`) : sans ce flag elle prendrait le modèle par défaut de la config utilisateur (ex. Fable, ~2× plus lent pour cette tâche ; Haiku s'est révélé erratique via la CLI — ne pas y revenir sans re-benchmarker). Le lancement d'une partie plateau déclenche 6 générations en parallèle (5 pools de thème + 1 lot de runs) : `MAX_CONCURRENT_CLAUDE` doit rester ≥ 6, et les pools sont préchauffés dès la création du lobby (`createGame` → `fillBoardPools`) pour que l'attente au lancement soit absorbée par la phase lobby.
+La CLI `claude` est appelée avec `--model` explicite (`QUIZ_CLAUDE_MODEL`, défaut `claude-sonnet-5`) : sans ce flag elle prendrait le modèle par défaut de la config utilisateur (ex. Fable, ~2× plus lent pour cette tâche ; Haiku s'est révélé erratique via la CLI — ne pas y revenir sans re-benchmarker). Le lancement d'une partie plateau déclenche jusqu'à 6 générations en parallèle (1 pool par thème choisi par l'hôte — 5 max — + 1 lot de runs) : `MAX_CONCURRENT_CLAUDE` doit rester ≥ 6, et les pools sont préchauffés dès la création du lobby (`createGame` → `fillBoardPools`) pour que l'attente au lancement soit absorbée par la phase lobby. Moins de thèmes choisis = pools initiaux plus gros (`fillBoardPools` vise ~`QUESTION_TILE_COUNT / nbThèmes` questions par pool, borné à 8).
 
 ## Anti-répétition : contrat GLOBAL, tous modes confondus
 

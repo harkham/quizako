@@ -3,10 +3,11 @@ import {
   BOARD_SIZE,
   BOARD_THEMES,
   FINISH_POS,
+  MAX_TIME_BANK_MS,
   MIN_TIME_BANK_MS,
   QUESTION_STEAL_MS,
-  TILE_COUNTS,
   applyQuestionSteal,
+  boardTileCounts,
   clampBank,
   finishBonus,
   generateBoard,
@@ -33,16 +34,36 @@ describe('shuffle', () => {
 })
 
 describe('generateBoard', () => {
-  it('génère 24 cases respectant exactement la distribution', () => {
-    const board = generateBoard(() => 0.5)
+  it('génère 24 cases respectant exactement la distribution (5 thèmes par défaut : 3 chacun)', () => {
+    const board = generateBoard(BOARD_THEMES, () => 0.5)
     expect(board).toHaveLength(BOARD_SIZE)
     const counts: Record<string, number> = {}
     for (const t of board) counts[t] = (counts[t] ?? 0) + 1
-    expect(counts).toEqual(TILE_COUNTS)
+    expect(counts).toEqual({
+      quiz_sciences: 3,
+      quiz_geographie: 3,
+      quiz_histoire: 3,
+      quiz_sport: 3,
+      quiz_musique: 3,
+      trap: 3,
+      steal: 3,
+      rocket: 2,
+      mystery: 1,
+    })
+    expect(counts).toEqual(boardTileCounts(BOARD_THEMES))
+  })
+  it('sous-ensemble de thèmes : les 15 cases à question sont réparties au plus juste', () => {
+    expect(boardTileCounts(['histoire', 'sport'])).toMatchObject({ quiz_histoire: 8, quiz_sport: 7 })
+    expect(boardTileCounts(['musique'])).toMatchObject({ quiz_musique: 15 })
+    const board = generateBoard(['histoire', 'sport'], () => 0.5)
+    expect(board).toHaveLength(BOARD_SIZE)
+    expect(board.filter((t) => t === 'quiz_histoire')).toHaveLength(8)
+    expect(board.filter((t) => t === 'quiz_sport')).toHaveLength(7)
+    expect(board.some((t) => t.startsWith('quiz_') && t !== 'quiz_histoire' && t !== 'quiz_sport')).toBe(false)
   })
   it('mélange réellement (deux rng différents donnent des ordres différents)', () => {
-    const a = generateBoard(sequenceRng([0.1, 0.9, 0.3, 0.7, 0.05, 0.55]))
-    const b = generateBoard(sequenceRng([0.9, 0.1, 0.7, 0.3, 0.55, 0.05]))
+    const a = generateBoard(BOARD_THEMES, sequenceRng([0.1, 0.9, 0.3, 0.7, 0.05, 0.55]))
+    const b = generateBoard(BOARD_THEMES, sequenceRng([0.9, 0.1, 0.7, 0.3, 0.55, 0.05]))
     expect(a).not.toEqual(b)
     expect([...a].sort()).toEqual([...b].sort())
   })
@@ -54,8 +75,10 @@ describe('clampBank', () => {
     expect(clampBank(10_000)).toBe(10_000)
     expect(clampBank(-5_000)).toBe(MIN_TIME_BANK_MS)
   })
-  it('ne plafonne jamais un gain', () => {
-    expect(clampBank(1_000_000)).toBe(1_000_000)
+  it('écrête au plafond de 90 s', () => {
+    expect(clampBank(1_000_000)).toBe(MAX_TIME_BANK_MS)
+    expect(clampBank(MAX_TIME_BANK_MS)).toBe(MAX_TIME_BANK_MS)
+    expect(clampBank(MAX_TIME_BANK_MS - 1)).toBe(MAX_TIME_BANK_MS - 1)
   })
 })
 
@@ -106,6 +129,11 @@ describe('applyQuestionSteal', () => {
     expect(r.stolenMs).toBe(0)
     expect(r.timeBanks).toEqual(banks)
   })
+  it('repêcheur proche du plafond : ne vole que ce qu’il peut encaisser', () => {
+    const r = applyQuestionSteal({ 1: 30_000, 2: MAX_TIME_BANK_MS - 1_000 }, 1, 2)
+    expect(r.stolenMs).toBe(1_000)
+    expect(r.timeBanks).toEqual({ 1: 29_000, 2: MAX_TIME_BANK_MS })
+  })
 })
 
 describe('resolveTileEffect — bonus/jackpot/trap', () => {
@@ -147,6 +175,16 @@ describe('resolveTileEffect — bonus/jackpot/trap', () => {
     expect(r.timeBanks[1]).toBe(MIN_TIME_BANK_MS)
     expect(r.deltaMs).toBe(-2_000) // delta réellement appliqué, pas -5000
   })
+  it('bonus écrêté au plafond (banque proche de 90 s)', () => {
+    const r = resolveTileEffect({
+      tiles: tilesOf('jackpot'),
+      landingPos: 1,
+      userId: 1,
+      timeBanks: { 1: MAX_TIME_BANK_MS - 2_000 },
+    })
+    expect(r.timeBanks[1]).toBe(MAX_TIME_BANK_MS)
+    expect(r.deltaMs).toBe(2_000) // delta réellement appliqué, pas +15000
+  })
 })
 
 describe('resolveTileEffect — steal', () => {
@@ -173,6 +211,17 @@ describe('resolveTileEffect — steal', () => {
     expect(r.timeBanks[2]).toBe(MIN_TIME_BANK_MS)
     expect(r.deltaMs).toBe(2_000)
     expect(r.timeBanks[1]).toBe(12_000)
+  })
+  it('voleur proche du plafond : le transfert est borné par ce qu’il peut encaisser', () => {
+    const r = resolveTileEffect({
+      tiles: tilesOf('steal'),
+      landingPos: 1,
+      userId: 1,
+      timeBanks: { 1: MAX_TIME_BANK_MS - 2_000, 2: MAX_TIME_BANK_MS },
+    })
+    expect(r.targetUserId).toBe(2)
+    expect(r.deltaMs).toBe(2_000) // pas 5000 : la victime ne perd que ce que le voleur encaisse
+    expect(r.timeBanks).toEqual({ 1: MAX_TIME_BANK_MS, 2: MAX_TIME_BANK_MS - 2_000 })
   })
   it('égalité entre plusieurs victimes potentielles → tirage au hasard parmi les ex æquo', () => {
     const rngPickFirst = sequenceRng([0]) // Math.floor(0 * 2) = 0 -> premier candidat
