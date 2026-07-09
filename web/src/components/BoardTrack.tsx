@@ -235,6 +235,7 @@ function MovingPawn({
   return (
     <motion.div
       className="absolute z-20 flex flex-col items-center"
+      initial={false}
       animate={{
         left: x,
         top: y,
@@ -342,6 +343,7 @@ export default function BoardTrack({ tiles, players, positions, activeUserId, fi
             <motion.div
               key={p.userId}
               className="absolute z-10 flex flex-col items-center"
+              initial={false}
               animate={{ left: x + fan, top: y - Math.abs(fan) * 0.3 }}
               transition={{ type: 'spring', stiffness: 260, damping: 22 }}
               style={{ marginLeft: -pawn / 2, marginTop: -pawn / 2 }}

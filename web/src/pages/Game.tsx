@@ -81,7 +81,7 @@ export default function Game() {
   const userIdRef = useRef<number | null>(null)
   const rollBusyRef = useRef(false)
   const recapBusyRef = useRef(false)
-  const deferredActionRef = useRef<(() => void) | null>(null)
+  const deferredQueueRef = useRef<(() => void)[]>([])
   const recapTimerRef = useRef<ReturnType<typeof setTimeout>>()
   const modeRef = useRef<GameState['mode'] | undefined>(undefined)
 
@@ -92,16 +92,24 @@ export default function Game() {
   recapBusyRef.current = runRecap !== null
   modeRef.current = state?.mode
 
-  // Applique la prochaine transition (run_intro suivant ou fin de partie) uniquement une fois
-  // qu'il n'y a plus ni animation de lancer en cours, ni récap de fin de run affiché — évite de
-  // couper brutalement un moment dramatique par l'événement serveur suivant (qui arrive quasi
-  // instantanément après run:end).
+  // Applique les transitions serveur (run_intro, tick_sync, question, fin de partie) uniquement
+  // une fois qu'il n'y a plus ni animation de lancer en cours, ni récap de fin de run affiché —
+  // évite de couper brutalement un moment dramatique par l'événement serveur suivant. File FIFO
+  // et non slot unique : le serveur enchaîne run:intro puis (4 s plus tard) run:tick_sync et
+  // run:question sans attendre le client ; si l'animation du dernier lancer dépasse ces 4 s, ces
+  // événements doivent s'appliquer APRÈS l'intro différée, dans l'ordre d'arrivée — sinon
+  // tick_sync passe en statut 'run' sans state.run, la question est jetée, et l'intro différée
+  // écrase ensuite le statut : partie bloquée sur l'écran d'intro.
   const tryFlushDeferred = () => {
-    if (rollBusyRef.current || recapBusyRef.current) return
-    const action = deferredActionRef.current
-    if (!action) return
-    deferredActionRef.current = null
-    action()
+    while (!rollBusyRef.current && !recapBusyRef.current) {
+      const action = deferredQueueRef.current.shift()
+      if (!action) return
+      action()
+    }
+  }
+  const deferAction = (action: () => void) => {
+    deferredQueueRef.current.push(action)
+    tryFlushDeferred()
   }
 
   useEffect(() => {
@@ -196,8 +204,7 @@ export default function Game() {
         // Pas d'awards IA pour ce mode (hors scope V1, cf. finishGame côté serveur qui ne les
         // déclenche jamais) : sans ça, FinishedScreen resterait bloqué sur « le jury délibère ».
         setAwards([])
-        deferredActionRef.current = apply
-        tryFlushDeferred()
+        deferAction(apply)
       } else {
         apply()
       }
@@ -245,7 +252,12 @@ export default function Game() {
         }
       })
     }
-    const onBoardRolled = (ev: RolledEvent) => setRollQueue((q) => [...q, ev])
+    const onBoardRolled = (ev: RolledEvent) => {
+      // Marque l'animation occupée immédiatement (sans attendre le re-rendu qui recalcule le
+      // ref) : un run:intro reçu dans la foulée doit se mettre en file, pas s'appliquer.
+      rollBusyRef.current = true
+      setRollQueue((q) => [...q, ev])
+    }
 
     // --- Questions de case (cases à thème) --------------------------------------------------
     const onBoardQuestion = (p: { userId: number; theme: BoardQuiz['theme']; text: string; deadline: number }) => {
@@ -356,18 +368,21 @@ export default function Game() {
             : s
         )
       }
-      deferredActionRef.current = apply
-      tryFlushDeferred()
+      deferAction(apply)
     }
-    const onRunTickSync = (p: { endsAt: number }) => {
-      setRunEndsAt(p.endsAt)
-      setState((s) => (s && s.status !== 'run' ? { ...s, status: 'run' } : s))
-    }
-    const onRunQuestion = (p: { idx: number; text: string }) => {
-      setAnswerText('')
-      setState((s) => (s && s.run ? { ...s, run: { ...s.run, question: { idx: p.idx, text: p.text } } } : s))
-      setTimeout(() => inputRef.current?.focus(), 50)
-    }
+    // tick_sync et question suivent run:intro de 4 s côté serveur : ils passent par la même file
+    // différée pour ne jamais s'appliquer avant l'intro si l'animation du dernier lancer traîne.
+    const onRunTickSync = (p: { endsAt: number }) =>
+      deferAction(() => {
+        setRunEndsAt(p.endsAt)
+        setState((s) => (s && s.status !== 'run' ? { ...s, status: 'run' } : s))
+      })
+    const onRunQuestion = (p: { idx: number; text: string }) =>
+      deferAction(() => {
+        setAnswerText('')
+        setState((s) => (s && s.run ? { ...s, run: { ...s.run, question: { idx: p.idx, text: p.text } } } : s))
+        setTimeout(() => inputRef.current?.focus(), 50)
+      })
     // Verdict ciblé : toujours le mien (le serveur ne l'envoie qu'à l'auteur de la réponse).
     const onRunVerdict = (p: VerdictEvent) => {
       if (p.correct) {
@@ -554,7 +569,7 @@ export default function Game() {
           } else {
             setRunEndsAt(null)
           }
-          deferredActionRef.current = null
+          deferredQueueRef.current = []
           setRunRecap(null)
         })
         .catch((err) => setError(err instanceof Error ? err.message : 'Erreur.'))
