@@ -2007,11 +2007,14 @@ export class GameManager extends EventEmitter {
       bestStreak: r.bestStreak.get(p.userId) ?? 0,
     }))
     const rankByUser = new Map(rankBoardPlayers(players).map((x) => [x.userId, x.rank]))
+    // correctCount remonté au front : le podium plateau affiche les bonnes réponses (le critère
+    // de classement), pas les points — les pts (BASE_POINTS × bonnes réponses) ne servent qu'à l'XP.
     return [...game.players.values()].map((p) => ({
       userId: p.userId,
       pseudo: p.pseudo,
       avatar: p.avatar,
       score: p.score,
+      correctCount: r.correctCount.get(p.userId) ?? 0,
       rank: rankByUser.get(p.userId)!,
       winStreak: p.winStreak,
       totalScore: p.totalScore,

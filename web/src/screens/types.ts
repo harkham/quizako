@@ -132,6 +132,9 @@ export type Ranking = {
   pseudo: string
   avatar: string
   score: number
+  // Mode plateau uniquement : bonnes réponses du quiz final, critère réel du classement —
+  // affiché sur le podium à la place des points.
+  correctCount?: number
   rank: number
   winStreak: number
   streak: number
