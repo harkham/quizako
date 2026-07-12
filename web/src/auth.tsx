@@ -15,9 +15,38 @@ type AuthCtx = {
 
 const Ctx = createContext<AuthCtx | null>(null)
 
+// Dernier utilisateur connu, pour afficher l'app immédiatement au retour sans attendre /api/me.
+// La session reste validée en arrière-plan : si elle a expiré, on retombe sur /login.
+const USER_CACHE_KEY = 'quiz:user'
+
+function readCachedUser(): User | null {
+  try {
+    const raw = localStorage.getItem(USER_CACHE_KEY)
+    if (!raw) return null
+    const u = JSON.parse(raw) as User
+    return typeof u?.id === 'number' && typeof u?.pseudo === 'string' ? u : null
+  } catch {
+    return null
+  }
+}
+
+function writeCachedUser(u: User | null) {
+  try {
+    if (u) localStorage.setItem(USER_CACHE_KEY, JSON.stringify(u))
+    else localStorage.removeItem(USER_CACHE_KEY)
+  } catch {
+    // stockage indisponible (navigation privée…) : on garde juste le comportement sans cache
+  }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [user, rawSetUser] = useState<User | null>(readCachedUser)
+  const [loading, setLoading] = useState(user === null)
+
+  const setUser = (u: User | null) => {
+    rawSetUser(u)
+    writeCachedUser(u)
+  }
 
   useEffect(() => {
     api<User>('/api/me')

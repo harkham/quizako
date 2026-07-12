@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, type ReactNode } from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { LazyMotion } from 'motion/react'
 import { AuthProvider, useAuth } from './auth'
@@ -31,6 +31,18 @@ function Layout({ children }: { children: ReactNode }) {
   )
 }
 
+// Une fois connecté, l'utilisateur finira presque toujours par entrer dans une partie :
+// on télécharge le chunk Game en tâche de fond pour que ce moment soit instantané.
+function PrefetchGame() {
+  const { user } = useAuth()
+  useEffect(() => {
+    if (!user) return
+    const t = window.setTimeout(() => { void import('./pages/Game') }, 2000)
+    return () => window.clearTimeout(t)
+  }, [user])
+  return null
+}
+
 function Private({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth()
   if (loading) return <Loading />
@@ -43,6 +55,7 @@ export default function App() {
     <LazyMotion features={loadMotionFeatures} strict>
       <AuthProvider>
         <BrowserRouter>
+          <PrefetchGame />
           <Background />
           <div className="min-h-screen pt-4">
             <Suspense fallback={<Loading />}>

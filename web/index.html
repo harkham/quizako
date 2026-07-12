@@ -8,9 +8,54 @@
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <title>Quizako</title>
+    <style>
+      /* Splash affiché avant que le JS soit chargé — React remplace le contenu de #root au montage. */
+      html {
+        background: #0a0a14;
+      }
+      #splash {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 20px;
+        background: radial-gradient(ellipse at top, rgb(20 18 31) 0%, rgb(10 10 20) 60%);
+        font-family: system-ui, sans-serif;
+      }
+      #splash .wordmark {
+        font-size: 28px;
+        font-weight: 800;
+        letter-spacing: 0.25em;
+        text-transform: uppercase;
+        background: linear-gradient(90deg, #8b5cf6, #22d3ee, #f472b6);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+      }
+      #splash .ring {
+        width: 36px;
+        height: 36px;
+        border-radius: 50%;
+        border: 3px solid rgb(139 92 246 / 0.25);
+        border-top-color: #8b5cf6;
+        animation: splash-spin 0.9s linear infinite;
+      }
+      @keyframes splash-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div id="splash">
+        <span class="wordmark">Quizako</span>
+        <div class="ring"></div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

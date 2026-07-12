@@ -1,9 +1,32 @@
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
+// Précharge les polices visibles dès le premier écran (corps de texte + logo) : sans ça le
+// navigateur ne les découvre qu'après avoir téléchargé et parsé le CSS.
+const PRELOAD_FONTS = [/space-grotesk-latin-wght-normal.*\.woff2$/, /orbitron-latin-900-normal.*\.woff2$/]
+
+function preloadFonts(): Plugin {
+  return {
+    name: 'preload-fonts',
+    transformIndexHtml: {
+      order: 'post',
+      handler(_html, ctx) {
+        if (!ctx.bundle) return
+        return Object.keys(ctx.bundle)
+          .filter((f) => PRELOAD_FONTS.some((re) => re.test(f)))
+          .map((f) => ({
+            tag: 'link',
+            attrs: { rel: 'preload', href: `/${f}`, as: 'font', type: 'font/woff2', crossorigin: '' },
+            injectTo: 'head' as const,
+          }))
+      },
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), preloadFonts()],
   build: {
     rollupOptions: {
       output: {
