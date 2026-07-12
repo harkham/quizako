@@ -4,7 +4,7 @@ import GlassCard from '../components/GlassCard'
 import NeonButton from '../components/NeonButton'
 import NeonInput from '../components/NeonInput'
 import Dice3D from '../components/Dice3D'
-import BoardTrack, { COLS, ROWS, themeMeta, tileCenter, tileMeta, type PendingRoll } from '../components/BoardTrack'
+import BoardTrack, { COLS, boardRows, themeMeta, tileCenter, tileMeta, type PendingRoll } from '../components/BoardTrack'
 import TimeBankGauge from '../components/TimeBankGauge'
 import Avatar from '../components/Avatar'
 import {
@@ -16,6 +16,7 @@ import {
   pawnStep as pawnStepSound,
 } from '../sound'
 import { MAX_TIME_BANK_MS, type BoardTheme, type BoardThemeDef, type BoardView, type Player, type TileType } from './types'
+import { BOARD_MYSTERY_SUSPENSE_MS as MYSTERY_SUSPENSE_MS, BOARD_EFFECT_DURATION_MS as EFFECT_DURATION_MS } from '../config'
 
 export type RolledEvent = {
   userId: number
@@ -59,6 +60,9 @@ type Props = {
   myUserId: number
   // Défs des thèmes de la partie (state.boardThemes) — libellés/couleurs des thèmes libres.
   themes?: BoardThemeDef[]
+  // Plafond de la banque de temps du preset de la partie (state.boardMaxBankMs) : échelle des
+  // jauges. Fallback sur la valeur historique si absent (client plus récent que le serveur).
+  maxBankMs?: number
   displayPositions: Record<number, number>
   displayTimeBanks: Record<number, number>
   pendingRoll: RolledEvent | null
@@ -71,14 +75,13 @@ type Props = {
   onStealAnswer: (text: string) => void
 }
 
-const MYSTERY_SUSPENSE_MS = 1000
-const EFFECT_DURATION_MS = 2600
 const FRAME_PADDING = 18
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
 // Taille de case dérivée de la largeur disponible ; en desktop (layout latéral), bornée aussi par
-// la hauteur du viewport pour que tout l'écran de jeu tienne sans défilement.
-function useBoardCell(ref: React.RefObject<HTMLDivElement | null>) {
+// la hauteur du viewport pour que tout l'écran de jeu tienne sans défilement. `rows` dépend de la
+// taille du plateau (preset de la partie).
+function useBoardCell(ref: React.RefObject<HTMLDivElement | null>, rows: number) {
   const [cell, setCell] = useState(64)
   useLayoutEffect(() => {
     const el = ref.current
@@ -87,7 +90,7 @@ function useBoardCell(ref: React.RefObject<HTMLDivElement | null>) {
       const byWidth = Math.floor((el.clientWidth - FRAME_PADDING * 2 - 2) / COLS)
       const byHeight =
         window.innerWidth >= 1280
-          ? Math.floor((window.innerHeight - 350) / ROWS)
+          ? Math.floor((window.innerHeight - 350) / rows)
           : Number.POSITIVE_INFINITY
       setCell(Math.max(48, Math.min(130, byWidth, byHeight)))
     }
@@ -100,7 +103,7 @@ function useBoardCell(ref: React.RefObject<HTMLDivElement | null>) {
       window.removeEventListener('resize', compute)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [rows])
   return cell
 }
 
@@ -192,7 +195,19 @@ function ParticleBurst({ show, color }: { show: boolean; color: string }) {
 // phrase explicite (qui gagne/perd quoi), avec la chaîne Mystère/Fusée → effet résolu et un
 // projecteur sur la case atterrie. Remplace l'ancienne pastille discrète que les joueurs
 // comprenaient mal.
-function EffectOverlay({ ev, players, cell, themes }: { ev: RolledEvent; players: Player[]; cell: number; themes?: BoardThemeDef[] }) {
+function EffectOverlay({
+  ev,
+  players,
+  cell,
+  tileCount,
+  themes,
+}: {
+  ev: RolledEvent
+  players: Player[]
+  cell: number
+  tileCount: number
+  themes?: BoardThemeDef[]
+}) {
   const effect = ev.effect
   if (!effect) return null
   const meta = tileMeta(effect.type, themes)
@@ -215,7 +230,7 @@ function EffectOverlay({ ev, players, cell, themes }: { ev: RolledEvent; players
   if (viaRocket) chain.push('🚀 Fusée +3 cases')
 
   const spotlightPos = effect.bounceTo ?? ev.to
-  const spot = tileCenter(spotlightPos, cell)
+  const spot = tileCenter(spotlightPos, cell, tileCount)
   const ring = cell * 1.18
 
   const name = (p?: Player, color = '#e2e8f0') =>
@@ -521,6 +536,7 @@ export default function BoardScreen({
   players,
   myUserId,
   themes,
+  maxBankMs,
   displayPositions,
   displayTimeBanks,
   pendingRoll,
@@ -541,7 +557,7 @@ export default function BoardScreen({
   const diceResolver = useRef<(() => void) | null>(null)
   const reduced = useReducedMotion()
   const boardWrapRef = useRef<HTMLDivElement>(null)
-  const cell = useBoardCell(boardWrapRef)
+  const cell = useBoardCell(boardWrapRef, boardRows(board.tiles.length))
 
   const activeUserId = board.turnOrder[board.currentTurnIdx]
   const isMyTurn = activeUserId === myUserId
@@ -607,8 +623,9 @@ export default function BoardScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingRoll])
 
-  // Échelle fixe des jauges : le plafond serveur de la banque. Une fiole pleine = banque au max.
-  const maxMs = MAX_TIME_BANK_MS
+  // Échelle fixe des jauges : le plafond serveur de la banque (celui du preset de la partie).
+  // Une fiole pleine = banque au max.
+  const maxMs = maxBankMs ?? MAX_TIME_BANK_MS
   const activePlayer = players.find((p) => p.userId === activeUserId)
 
   return (
@@ -709,7 +726,7 @@ export default function BoardScreen({
 
             <AnimatePresence>
               {stage === 'effect' && activeEffect?.effect && (
-                <EffectOverlay ev={activeEffect} players={players} cell={cell} themes={themes} />
+                <EffectOverlay ev={activeEffect} players={players} cell={cell} tileCount={board.tiles.length} themes={themes} />
               )}
             </AnimatePresence>
           </div>

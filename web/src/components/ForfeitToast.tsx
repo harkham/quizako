@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { socket } from '../socket'
 import Avatar from './Avatar'
-
-const LIFETIME_MS = 3000
+import { FORFEIT_TOAST_MS as LIFETIME_MS } from '../config'
 
 type Entry = { id: number; pseudo: string; avatar: string; penalty: 'zero_points' | 'lose_heart' }
 

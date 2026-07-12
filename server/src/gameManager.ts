@@ -1,5 +1,37 @@
 import { EventEmitter } from 'node:events'
 import { randomInt } from 'node:crypto'
+import {
+  SURVIVAL_MIN_LIVES,
+  SURVIVAL_MAX_LIVES,
+  SURVIVAL_BATCH_SIZE,
+  FACT_EXCLUDE_WINDOW,
+  ANSWER_THEME_WINDOW,
+  ANSWER_SCAN_WINDOW,
+  ANSWERS_PER_DOMAIN,
+  DAILY_ANSWER_WINDOW,
+  OVERUSED_DOMAIN_SAMPLE,
+  OVERUSED_DOMAIN_THRESHOLD,
+  IDLE_GAME_TTL_MS,
+  PURGE_INTERVAL_MS,
+  BOARD_MAX_PLAYERS,
+  BOARD_ROLL_TIMEOUT_MS,
+  BOARD_QUESTION_MS,
+  BOARD_STEAL_MS,
+  BOARD_THEME_POOL_INITIAL,
+  BOARD_THEME_POOL_LOW,
+  BOARD_THEME_POOL_REFILL,
+  BOARD_THEME_LABELS,
+  BOARD_MAX_THEMES,
+  BOARD_THEME_LABEL_MAX,
+  BOARD_BATCHES_AHEAD,
+  RUN_INTRO_MS,
+  COMBO_STREAK_STEP,
+  COMBO_BONUS_MS,
+  CLOCK_PRESETS,
+  DEFAULT_CLOCK_PRESET,
+  DEFAULT_QUESTION_MS,
+  DEFAULT_VOTE_MS,
+} from './config.js'
 import type { DB } from './db.js'
 import { isMatch } from './matching.js'
 import { getAnswerTolerance } from './settings.js'
@@ -10,25 +42,28 @@ import type { Award, AwardsPlayerData, ExcludeHistory, GeneratedQuestion } from 
 import { normalizeText } from './generation.js'
 import {
   BASE_TIME_MS,
+  BOARD_PRESETS,
   BOARD_THEMES,
-  FINISH_POS,
+  DEFAULT_BOARD_PRESET,
   QUESTION_BONUS_MS,
-  QUESTION_TILE_COUNT,
   START_POS,
   applyQuestionSteal,
+  boardFinishPos,
   clampBank,
   finishBonus,
   generateBoard,
   rankBoardPlayers,
   resolveTileEffect,
   shuffle,
+  type BoardPreset,
+  type BoardPresetKey,
   type BoardTheme,
   type TileType,
 } from './board.js'
 
 export type ManagerEvent = { code: string; event: string; payload: unknown; toUserId?: number }
-export type GameMode = 'normal' | 'survival' | 'board'
-export type GameStatus = 'generating' | 'lobby' | 'question' | 'reveal' | 'finished' | 'failed' | 'board' | 'run_intro' | 'run'
+export type GameMode = 'normal' | 'survival' | 'board' | 'clock'
+export type GameStatus = 'generating' | 'lobby' | 'question' | 'reveal' | 'finished' | 'failed' | 'board' | 'run_intro' | 'run' | 'clock'
 export type PlayerView = {
   userId: number
   pseudo: string
@@ -81,6 +116,19 @@ export type RunView = {
   bestStreak: Record<number, number>
   currentStreak: Record<number, number>
 }
+// Projection publique de l'état du mode chrono (pendule) : le chrono du joueur actif est exposé
+// en deadline absolu (endsAt, comme les runs) pour la resynchronisation, les banques des autres
+// joueurs sont figées. La question en cours est broadcastée (un seul joueur répond, tout le monde
+// regarde) : elle peut donc figurer ici sans fuite.
+export type ClockView = {
+  turnOrder: number[]
+  activeUserId: number
+  remainingMs: Record<number, number>
+  endsAt?: number
+  eliminatedUserIds: number[]
+  question?: { idx: number; text: string }
+  paused: boolean
+}
 export type GameState = {
   code: string
   theme: string
@@ -100,8 +148,15 @@ export type GameState = {
   jokerUsesLeft?: Partial<Record<JokerId, number>>
   // Mode 'board' : thèmes des cases à question choisis par l'hôte (affichés dès le lobby).
   boardThemes?: BoardThemeDef[]
+  // Mode 'board' : taille du plateau (nombre de cases) et plafond de la banque de temps du preset
+  // choisi par l'hôte — exposés dès le lobby (affichage) et utilisés par les jauges côté client.
+  boardSize?: number
+  boardMaxBankMs?: number
   board?: BoardView
   run?: RunView
+  // Mode 'clock' : banque de temps de départ (preset choisi par l'hôte) — exposée dès le lobby.
+  clockInitialMs?: number
+  clock?: ClockView
 }
 
 // Thème de case du mode plateau : `key` est la clé normalisée (normalizeText du libellé) qui
@@ -198,6 +253,9 @@ type LiveGame = {
   // Mode 'board' : thèmes des cases à question, choisis par l'hôte à la création (1 à 5 thèmes,
   // presets et/ou libres, jamais vide).
   boardThemes?: BoardThemeDef[]
+  // Mode 'board' : preset de taille du plateau (nombre de cases, distribution, plafond de banque),
+  // choisi par l'hôte à la création. Source unique : toute la logique plateau le lit ici.
+  boardPreset?: BoardPreset
   // Mode 'board' : pools de questions par thème de case, séparés de la file `questions` des runs.
   // Remplis pendant le statut 'generating' initial puis réapprovisionnés en tâche de fond.
   boardThemePools?: Map<BoardTheme, { id: number; text: string; answer: string; accepted: string[] }[]>
@@ -208,6 +266,24 @@ type LiveGame = {
   boardSeenAnswers?: Set<string>
   // Prochain idx de question persistée (les pools et la file runs partagent la même séquence).
   nextQuestionIdx: number
+  // Mode 'clock' uniquement : pendule d'échecs. Le chrono du joueur actif court en absolu
+  // (endsAt + timer d'élimination) ; celui des autres est figé dans remainingMs. Un même tour
+  // peut consommer plusieurs questions (chaque mauvaise réponse en sert une nouvelle) : le timer
+  // n'est jamais réarmé en cours de tour, seule une bonne réponse (qui fige le temps restant),
+  // une pause de génération ou l'élimination l'arrêtent. `cursor` est le curseur de consommation
+  // de la file commune game.questions (une question servie ne ressert jamais).
+  clock?: {
+    turnOrder: number[]
+    currentTurnIdx: number
+    remainingMs: Map<number, number>
+    endsAt?: number
+    timer?: ReturnType<typeof setTimeout>
+    cursor: number
+    question?: { idx: number; q: { id: number; text: string; answer: string; accepted: string[] } }
+    paused: boolean
+  }
+  // Mode 'clock' : banque de temps initiale de chaque joueur (preset choisi par l'hôte).
+  clockInitialMs?: number
   // Quiz final SIMULTANÉ : tous les joueurs jouent en même temps, chacun avec son propre chrono
   // (= sa banque de temps du plateau), sur un questionnaire COMMUN — la même liste game.questions
   // remontée depuis l'index 0 par chaque joueur (curseur par joueur). C'est ce qui rend le quiz
@@ -228,63 +304,11 @@ type LiveGame = {
   }
 }
 
+// Alphabet des codes d'invitation : sans lettres/chiffres ambigus (I/1, O/0).
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-const SURVIVAL_MIN_LIVES = 1
-const SURVIVAL_MAX_LIVES = 99
-const SURVIVAL_BATCH_SIZE = 5
-// Fenêtres anti-répétition : le contrat est GLOBAL, tous modes confondus (normal, survie,
-// plateau, défi quotidien). Un fait (factKey) déjà posé est une répétition quel que soit le
-// thème ou le mode, donc exclu globalement mais sur une fenêtre bornée — jamais à vie. Une
-// réponse déjà utilisée peut resservir pour un fait différent : elle n'est exclue que sur une
-// fenêtre courte (par domaine tous modes confondus, plus une fenêtre par thème quand un thème
-// est imposé), sinon le stock de réponses « grand public » s'épuise et la génération échoue.
-const FACT_EXCLUDE_WINDOW = 800
-const ANSWER_THEME_WINDOW = 100
-const ANSWER_SCAN_WINDOW = 800
-const ANSWERS_PER_DOMAIN = 40
-// Réponses des défis quotidiens récents (10 questions/jour) exclues de toute partie : le défi
-// est de la culture générale, ses réponses chevauchent donc tous les thèmes.
-const DAILY_ANSWER_WINDOW = 100
-const OVERUSED_DOMAIN_SAMPLE = 30
-const OVERUSED_DOMAIN_THRESHOLD = 6
-// Purge des parties abandonnées : finishGame est le seul autre point de sortie de this.games,
-// donc un lobby jamais lancé, une génération échouée sans retry ou une partie désertée
-// resteraient en mémoire pour toujours. Une heure sans action joueur couvre largement toute
-// partie réellement en cours (25 s par question, votes de 15 s).
-const IDLE_GAME_TTL_MS = 60 * 60_000
-const PURGE_INTERVAL_MS = 10 * 60_000
-// Mode plateau : au-delà de 8 joueurs le plateau devient illisible (hypothèse de la spec).
-const BOARD_MAX_PLAYERS = 8
-// Anti-AFK : lancer automatique du dé par le serveur si le joueur actif ne joue pas sous 15 s.
-const BOARD_ROLL_TIMEOUT_MS = 15_000
-// Question de case : fenêtre de réponse du joueur actif, puis fenêtre de repêchage des autres.
-const BOARD_QUESTION_MS = 20_000
-const BOARD_STEAL_MS = 10_000
-// Pools de questions par thème : taille initiale (générée pendant le statut 'generating'),
-// seuil de réassort et taille des lots de réassort en tâche de fond.
-const BOARD_THEME_POOL_INITIAL = 3
-const BOARD_THEME_POOL_LOW = 2
-const BOARD_THEME_POOL_REFILL = 3
-// Libellés canoniques des thèmes de case prédéfinis (clé normalisée → libellé). Un thème libre
-// saisi par l'hôte qui normalise vers une de ces clés est rabattu sur le libellé canonique.
-const BOARD_THEME_LABELS: Record<string, string> = {
-  sciences: 'Sciences',
-  geographie: 'Géographie',
-  histoire: 'Histoire',
-  sport: 'Sport',
-  musique: 'Musique',
-}
-// Bornes des thèmes de plateau configurables : 1 à 5 emplacements, libellé court.
-const BOARD_MAX_THEMES = 5
-const BOARD_THEME_LABEL_MAX = 40
-// Génération à la volée pendant la phase plateau : viser 3 lots d'avance (temps de génération
-// gratuit pendant que les joueurs lancent le dé).
-const BOARD_BATCHES_AHEAD = 3
-// Interlude avant le quiz final (« Quiz final ! » + décompte 3-2-1), durée fixe côté serveur.
-const RUN_INTRO_MS = 4_000
-// Combo : 3 bonnes réponses d'affilée (répétable tous les 3) ajoutent 3 s au chrono du joueur.
-const COMBO_STREAK_STEP = 3
-const COMBO_BONUS_MS = 3_000
+
+// Constantes de comportement (survie, anti-répétition, purge, plateau, chrono…) : voir config.ts.
+export { CLOCK_PRESETS, DEFAULT_CLOCK_PRESET } from './config.js'
 
 export type ManagerOptions = {
   generate: (theme: string | null, n: number, exclude: ExcludeHistory, fast?: boolean) => Promise<GeneratedQuestion[]>
@@ -306,8 +330,8 @@ export class GameManager extends EventEmitter {
 
   constructor(private db: DB, private opts: ManagerOptions) {
     super()
-    this.questionMs = opts.questionMs ?? 25_000
-    this.voteMs = opts.voteMs ?? 15_000
+    this.questionMs = opts.questionMs ?? DEFAULT_QUESTION_MS
+    this.voteMs = opts.voteMs ?? DEFAULT_VOTE_MS
     this.now = opts.now ?? Date.now
     this.rng = opts.rng
     const purge = setInterval(() => this.purgeIdleGames(), PURGE_INTERVAL_MS)
@@ -324,6 +348,7 @@ export class GameManager extends EventEmitter {
       clearTimeout(game.timer)
       clearTimeout(game.board?.rollTimer)
       clearTimeout(game.board?.phaseTimer)
+      clearTimeout(game.clock?.timer)
       clearTimeout(game.run?.introTimer)
       for (const t of game.run?.timers.values() ?? []) clearTimeout(t)
       for (const vote of game.activeVotes.values()) clearTimeout(vote.timer)
@@ -483,7 +508,9 @@ export class GameManager extends EventEmitter {
     mode: GameMode = 'normal',
     lives?: number,
     jokerConfig?: Partial<Record<JokerId, number>>,
-    boardThemes?: string[]
+    boardThemes?: string[],
+    boardSize?: string,
+    clockPreset?: string
   ): { code: string } {
     const t = theme.trim()
     const randomTheme = !t
@@ -492,15 +519,22 @@ export class GameManager extends EventEmitter {
     let n = 0
     let survivalLives = 0
     let chosenBoardThemes: BoardThemeDef[] = []
+    let boardPreset: BoardPreset | undefined
+    let clockInitialMs: number | undefined
     if (mode === 'survival') {
       if (!Number.isFinite(lives) || lives! < SURVIVAL_MIN_LIVES || lives! > SURVIVAL_MAX_LIVES) {
         throw new Error(`Nombre de vies entre ${SURVIVAL_MIN_LIVES} et ${SURVIVAL_MAX_LIVES}.`)
       }
       survivalLives = Math.floor(lives!)
     } else if (mode === 'board') {
-      // Ni numQuestions ni lives ne s'appliquent au mode plateau (24 cases). Seuls les thèmes des
-      // cases à question sont configurables : 1 à BOARD_MAX_THEMES libellés libres (les presets de
-      // BOARD_THEMES par défaut), dédoublonnés par clé normalisée, dans l'ordre fourni par l'hôte.
+      // Ni numQuestions ni lives ne s'appliquent au mode plateau. Configurables : la taille du
+      // plateau (clé de preset fermée — cf. BOARD_PRESETS — qui fixe le nombre de cases, leur
+      // distribution et le plafond de banque) et les thèmes des cases à question : 1 à
+      // BOARD_MAX_THEMES libellés libres (les presets de BOARD_THEMES par défaut), dédoublonnés
+      // par clé normalisée, dans l'ordre fourni par l'hôte.
+      const presetKey = boardSize === undefined ? DEFAULT_BOARD_PRESET : (boardSize as BoardPresetKey)
+      boardPreset = BOARD_PRESETS[presetKey]
+      if (!boardPreset) throw new Error('Taille de plateau inconnue.')
       const labels = boardThemes === undefined ? BOARD_THEMES.map((k) => BOARD_THEME_LABELS[k]) : boardThemes
       for (const raw of labels) {
         const label = String(raw).trim()
@@ -514,6 +548,12 @@ export class GameManager extends EventEmitter {
       if (chosenBoardThemes.length === 0) throw new Error('Choisissez au moins un thème de plateau.')
       if (chosenBoardThemes.length > BOARD_MAX_THEMES)
         throw new Error(`Au plus ${BOARD_MAX_THEMES} thèmes de plateau.`)
+    } else if (mode === 'clock') {
+      // Ni numQuestions ni lives : seul se configure la banque de temps de départ, par preset
+      // fermé (comme la taille du plateau).
+      const key = clockPreset === undefined ? DEFAULT_CLOCK_PRESET : clockPreset
+      clockInitialMs = CLOCK_PRESETS[key]
+      if (!clockInitialMs) throw new Error('Durée de chrono inconnue.')
     } else {
       n = Math.floor(numQuestions)
       if (!Number.isFinite(n) || n < 1 || n > 20) throw new Error('Nombre de questions entre 1 et 20.')
@@ -532,9 +572,9 @@ export class GameManager extends EventEmitter {
     const code = this.newCode()
     const res = this.db
       .prepare(
-        "INSERT INTO games (code, theme, theme_normalized, host_user_id, status, num_questions, mode, lives, jokers_config) VALUES (?, ?, ?, ?, 'lobby', ?, ?, ?, ?)"
+        "INSERT INTO games (code, theme, theme_normalized, host_user_id, status, num_questions, mode, initial_ms, lives, jokers_config) VALUES (?, ?, ?, ?, 'lobby', ?, ?, ?, ?, ?)"
       )
-      .run(code, displayTheme, themeNormalized, user.id, n, mode, survivalLives || null, JSON.stringify(config))
+      .run(code, displayTheme, themeNormalized, user.id, n, mode, clockInitialMs ?? null, survivalLives || null, JSON.stringify(config))
     const game: LiveGame = {
       id: Number(res.lastInsertRowid),
       code,
@@ -566,11 +606,13 @@ export class GameManager extends EventEmitter {
     }
     if (mode === 'board') {
       game.boardThemes = chosenBoardThemes
+      game.boardPreset = boardPreset
       game.boardThemePools = new Map(chosenBoardThemes.map((d) => [d.key, []]))
       game.boardThemePending = new Map()
       game.boardSeenFacts = new Set()
       game.boardSeenAnswers = new Set()
     }
+    if (mode === 'clock') game.clockInitialMs = clockInitialMs
     this.games.set(code, game)
     this.addPlayer(game, user)
     // La génération n'est PAS déclenchée ici (le lobby s'affiche immédiatement, l'écran
@@ -582,6 +624,9 @@ export class GameManager extends EventEmitter {
       this.ensureNextBatch(game).catch(() => {})
       for (const p of this.fillBoardPools(game)) p.catch(() => {})
     }
+    // Même préchauffage pour le mode chrono : le premier lot de la file commune se génère
+    // pendant la phase lobby.
+    if (mode === 'clock') this.ensureNextBatch(game).catch(() => {})
     return { code }
   }
 
@@ -685,6 +730,19 @@ export class GameManager extends EventEmitter {
       )
       return
     }
+    if (game.mode === 'clock') {
+      // File commune préchauffée dès le lobby (createGame) : si le premier lot est déjà arrivé,
+      // la partie démarre sans attendre ; sinon on attend la génération en cours — ou on la
+      // relance si le préchauffage a échoué (ensureNextBatch dédoublonne via pendingBatch).
+      const ready = game.questions.length > 0 ? Promise.resolve() : this.ensureNextBatch(game)
+      ready
+        .then(() => {
+          if (!this.isLive(game)) return
+          this.beginQuestions(game)
+        })
+        .catch(fail)
+      return
+    }
     const n = game.mode === 'survival' ? SURVIVAL_BATCH_SIZE : game.numQuestions
     const exclude = this.recentExclusions(game)
     this.opts
@@ -709,11 +767,15 @@ export class GameManager extends EventEmitter {
       this.startBoardPhase(game)
       return
     }
+    if (game.mode === 'clock') {
+      this.startClockPhase(game)
+      return
+    }
     this.startQuestion(game, 0)
   }
 
   private appendQuestions(game: LiveGame, qs: GeneratedQuestion[]) {
-    if (game.mode !== 'survival' && game.mode !== 'board') {
+    if (game.mode === 'normal') {
       this.db.prepare('DELETE FROM questions WHERE game_id = ?').run(game.id)
       game.nextQuestionIdx = 0
     }
@@ -765,7 +827,10 @@ export class GameManager extends EventEmitter {
     const themes = game.boardThemes!
     // Moins de thèmes = plus d'atterrissages par pool : taille initiale proportionnelle au nombre
     // de cases servies par chaque pool, bornée pour garder le préchauffage raisonnable.
-    const initial = Math.min(8, Math.max(BOARD_THEME_POOL_INITIAL, Math.ceil(QUESTION_TILE_COUNT / themes.length)))
+    const initial = Math.min(
+      8,
+      Math.max(BOARD_THEME_POOL_INITIAL, Math.ceil(game.boardPreset!.questionTileCount / themes.length))
+    )
     return themes.map((d) =>
       game.boardThemePools!.get(d.key)!.length >= initial ? Promise.resolve() : this.refillThemePool(game, d.key, initial)
     )
@@ -797,8 +862,10 @@ export class GameManager extends EventEmitter {
   private ensureNextBatch(game: LiveGame): Promise<void> {
     if (game.pendingBatch) return game.pendingBatch
     const exclude = this.recentExclusions(game)
+    // Modes plateau et chrono : génération « rapide » (énoncés courts, réponses en 1-2 mots non
+    // ambiguës) — il n'y a pas de vote de repêchage dans ces modes, seul isMatch tranche.
     const promise = this.opts
-      .generate(game.randomTheme ? null : game.theme, SURVIVAL_BATCH_SIZE, exclude, ...(game.mode === 'board' ? [true] : []))
+      .generate(game.randomTheme ? null : game.theme, SURVIVAL_BATCH_SIZE, exclude, ...(game.mode === 'board' || game.mode === 'clock' ? [true] : []))
       .then((qs) => {
         this.appendQuestions(game, qs)
       })
@@ -838,6 +905,13 @@ export class GameManager extends EventEmitter {
     if (game.mode === 'board' && game.run) {
       game.error = undefined
       this.waitForRunBatch(game)
+      return
+    }
+    // Échec de réassort en pleine partie chrono (file épuisée + génération plantée) : relance la
+    // génération, la reprise (resumeClock) remettra la partie en jeu.
+    if (game.mode === 'clock' && game.clock) {
+      game.error = undefined
+      this.waitForClockBatch(game)
       return
     }
     if (game.mode === 'survival' && game.currentIndex >= 0) {
@@ -1000,6 +1074,18 @@ export class GameManager extends EventEmitter {
       this.send(code, 'player:forfeited', { userId, pseudo: player.pseudo, avatar: player.avatar, penalty: 'zero_points' })
       const q = game.questions[cq.idx]
       this.recordRunAnswer(game, userId, q, '', false)
+      return
+    }
+    // Mode chrono : seul le joueur actif a quelque chose à perdre — sa question en cours est
+    // traitée comme ratée (brûlée, nouvelle question servie), son chrono continue de filer.
+    if (game.mode === 'clock') {
+      if (game.status !== 'clock') return
+      const c = game.clock!
+      if (c.paused || !c.question || this.activeClockPlayer(game) !== userId) return
+      const player = game.players.get(userId)
+      if (!player) return
+      this.send(code, 'player:forfeited', { userId, pseudo: player.pseudo, avatar: player.avatar, penalty: 'zero_points' })
+      this.recordClockAnswer(game, userId, '', false, false)
       return
     }
     if (game.status !== 'question') return
@@ -1373,7 +1459,14 @@ export class GameManager extends EventEmitter {
     const ranking = this.ranking(game)
     // Mode plateau : reviewOf() relirait aussi les questions générées d'avance mais jamais
     // servies (file commune, génération 3 lots en avance) — review vide, awards IA hors scope V1.
-    const review = game.mode === 'board' ? [] : this.reviewOf(game)
+    // Mode chrono : même file générée d'avance, mais chaque question servie a bien été jouée
+    // (par un seul joueur) — la revue est tronquée au curseur de consommation.
+    const review =
+      game.mode === 'board'
+        ? []
+        : game.mode === 'clock'
+          ? this.reviewOf(game).filter((r) => r.index < game.clock!.cursor)
+          : this.reviewOf(game)
     const upd = this.db.prepare('UPDATE game_players SET score = ?, rank = ? WHERE game_id = ? AND user_id = ?')
     // Série de victoires consécutives : +1 pour le(s) gagnant(s) (y compris ex-aequo),
     // remise à 0 pour les autres. Une partie solo (aucun adversaire) ne modifie rien.
@@ -1392,7 +1485,9 @@ export class GameManager extends EventEmitter {
     // "finished"), c'est donc bien le total d'avant-partie recherché pour l'animation du podium.
     const rankingWithXp = ranking.map(({ totalScore, ...r }) => ({ ...r, xpBefore: totalScore, xpAfter: totalScore + r.score }))
     this.send(game.code, 'game:finished', { ranking: rankingWithXp, review })
-    if (game.mode !== 'board') this.runAwards(game)
+    // Pas d'awards IA en mode plateau ni chrono : chaque joueur n'a répondu qu'à SES questions,
+    // les données par joueur (startAwards balaie toutes les questions) seraient trompeuses.
+    if (game.mode !== 'board' && game.mode !== 'clock') this.runAwards(game)
     this.games.delete(game.code)
   }
 
@@ -1461,7 +1556,9 @@ export class GameManager extends EventEmitter {
   }
 
   private ranking(game: LiveGame) {
-    if (game.mode === 'survival') return this.survivalRanking(game)
+    // Mode chrono : même classement que la survie — ordre d'élimination inversé (le dernier
+    // survivant gagne), score au moment de l'élimination en départage.
+    if (game.mode === 'survival' || game.mode === 'clock') return this.survivalRanking(game)
     if (game.mode === 'board') return this.boardRanking(game)
     const players = [...game.players.values()]
     return players
@@ -1520,7 +1617,7 @@ export class GameManager extends EventEmitter {
   // --- Mode plateau -----------------------------------------------------------------------
 
   private startBoardPhase(game: LiveGame) {
-    const tiles = generateBoard(game.boardThemes!.map((d) => d.key), this.rng)
+    const tiles = generateBoard(game.boardThemes!.map((d) => d.key), game.boardPreset!, this.rng)
     const turnOrder = shuffle([...game.players.keys()], this.rng)
     game.board = {
       tiles,
@@ -1595,25 +1692,27 @@ export class GameManager extends EventEmitter {
     const b = game.board!
     clearTimeout(b.rollTimer)
     const die = 1 + (this.rng ? Math.floor(this.rng() * 6) : randomInt(6))
+    const finishPos = boardFinishPos(b.tiles.length)
     const from = b.positions.get(userId) ?? START_POS
-    const to = Math.min(from + die, FINISH_POS)
+    const to = Math.min(from + die, finishPos)
     let tile: TileType | undefined
     let effect:
       | { type: TileType; deltaMs: number; targetUserId?: number; bounceTo?: number; questionTheme?: BoardTheme }
       | undefined
     let finalPos = to
     let questionTheme: BoardTheme | undefined
-    if (to < FINISH_POS) {
+    if (to < finishPos) {
       tile = b.tiles[to - 1]
       const result = resolveTileEffect({
         tiles: b.tiles,
         landingPos: to,
         userId,
         timeBanks: Object.fromEntries(b.timeBanks),
+        maxBankMs: game.boardPreset!.maxTimeBankMs,
         rng: this.rng,
       })
       for (const [id, ms] of Object.entries(result.timeBanks)) b.timeBanks.set(Number(id), ms)
-      finalPos = result.bounceTo !== undefined ? Math.min(result.bounceTo, FINISH_POS) : to
+      finalPos = result.bounceTo !== undefined ? Math.min(result.bounceTo, finishPos) : to
       questionTheme = result.questionTheme
       effect = {
         type: result.resolvedType,
@@ -1634,12 +1733,12 @@ export class GameManager extends EventEmitter {
       timeBanks: Object.fromEntries(b.timeBanks),
       auto,
     })
-    if (finalPos >= FINISH_POS) {
+    if (finalPos >= finishPos) {
       b.finishedOrder.push(userId)
       const rank = b.finishedOrder.length - 1
       // Bonus d'arrivée écrêté au plafond de la banque : on annonce le gain réellement appliqué.
       const before = b.timeBanks.get(userId) ?? 0
-      const bonusMs = clampBank(before + finishBonus(rank)) - before
+      const bonusMs = clampBank(before + finishBonus(rank), game.boardPreset!.maxTimeBankMs) - before
       if (bonusMs > 0) b.timeBanks.set(userId, before + bonusMs)
       this.send(game.code, 'board:finished_player', { userId, rank: rank + 1, bonusMs })
     }
@@ -1647,7 +1746,7 @@ export class GameManager extends EventEmitter {
       this.endBoardPhase(game)
       return
     }
-    if (questionTheme !== undefined && finalPos < FINISH_POS) {
+    if (questionTheme !== undefined && finalPos < finishPos) {
       this.openBoardQuestion(game, userId, questionTheme)
       return
     }
@@ -1671,10 +1770,12 @@ export class GameManager extends EventEmitter {
     b.phaseTimer.unref?.()
   }
 
-  private persistBoardAnswer(questionId: number, userId: number, text: string, correct: boolean) {
+  // Persiste une réponse résolue immédiatement, sans vote ni points par question : questions de
+  // case du plateau, repêchages et réponses du mode chrono.
+  private persistInstantAnswer(questionId: number, userId: number, text: string, correct: boolean, points = 0) {
     this.db
-      .prepare('INSERT INTO answers (question_id, user_id, text, status, response_ms, points) VALUES (?, ?, ?, ?, 0, 0)')
-      .run(questionId, userId, text, correct ? 'auto_validated' : 'rejected')
+      .prepare('INSERT INTO answers (question_id, user_id, text, status, response_ms, points) VALUES (?, ?, ?, ?, 0, ?)')
+      .run(questionId, userId, text, correct ? 'auto_validated' : 'rejected', points)
   }
 
   // Atterrissage sur une case à thème : sert une question du pool. Pool vide (génération en
@@ -1709,7 +1810,7 @@ export class GameManager extends EventEmitter {
     const bq = game.board!.question!
     if (bq.activeUserId !== userId) throw new Error('Ce n’est pas votre question.')
     const correct = isMatch(text, bq.q.answer, bq.q.accepted, getAnswerTolerance(this.db))
-    this.persistBoardAnswer(bq.q.id, userId, text, correct)
+    this.persistInstantAnswer(bq.q.id, userId, text, correct)
     this.applyAchievementResult(game, userId, correct)
     if (!correct) {
       this.failActiveBoardAnswer(game, text)
@@ -1718,7 +1819,7 @@ export class GameManager extends EventEmitter {
     const b = game.board!
     // Gain écrêté au plafond de la banque : deltaMs annonce le gain réellement appliqué.
     const before = b.timeBanks.get(userId) ?? 0
-    const after = clampBank(before + QUESTION_BONUS_MS)
+    const after = clampBank(before + QUESTION_BONUS_MS, game.boardPreset!.maxTimeBankMs)
     b.timeBanks.set(userId, after)
     this.resolveBoardQuestion(game, { activeCorrect: true, deltaMs: after - before })
   }
@@ -1757,12 +1858,17 @@ export class GameManager extends EventEmitter {
     if (bq.attempted.has(userId)) throw new Error('Vous avez déjà tenté votre chance.')
     bq.attempted.add(userId)
     const correct = isMatch(text, bq.q.answer, bq.q.accepted, getAnswerTolerance(this.db))
-    this.persistBoardAnswer(bq.q.id, userId, text, correct)
+    this.persistInstantAnswer(bq.q.id, userId, text, correct)
     this.applyAchievementResult(game, userId, correct)
     if (correct) {
       // Première bonne réponse : vole du temps au joueur actif et ferme la fenêtre. La course est
       // résolue par l'exécution séquentielle des handlers : le premier arrivé change la phase.
-      const { stolenMs, timeBanks } = applyQuestionSteal(Object.fromEntries(b.timeBanks), bq.activeUserId, userId)
+      const { stolenMs, timeBanks } = applyQuestionSteal(
+        Object.fromEntries(b.timeBanks),
+        bq.activeUserId,
+        userId,
+        game.boardPreset!.maxTimeBankMs
+      )
       for (const [id, ms] of Object.entries(timeBanks)) b.timeBanks.set(Number(id), ms)
       this.resolveBoardQuestion(game, { activeCorrect: false, winnerUserId: userId, stolenMs })
       return
@@ -2022,6 +2128,204 @@ export class GameManager extends EventEmitter {
     }))
   }
 
+  // --- Mode chrono (pendule d'échecs) -------------------------------------------------------
+  // À tour de rôle, le joueur actif répond pendant que SA banque de temps s'épuise : bonne
+  // réponse → son temps restant est figé, la main passe ; mauvaise réponse ou passe → nouvelle
+  // question au même joueur, chrono toujours en marche ; banque à zéro → éliminé. Le dernier
+  // survivant gagne. Questions servies depuis la file commune (une question ne sert qu'une
+  // fois, mais tout le monde la voit : un seul joueur peut y répondre).
+
+  private startClockPhase(game: LiveGame) {
+    const turnOrder = shuffle([...game.players.keys()], this.rng)
+    game.clock = {
+      turnOrder,
+      currentTurnIdx: 0,
+      remainingMs: new Map(turnOrder.map((id) => [id, game.clockInitialMs!])),
+      cursor: 0,
+      paused: false,
+    }
+    game.status = 'clock'
+    this.startClockTurn(game)
+  }
+
+  private activeClockPlayer(game: LiveGame): number {
+    const c = game.clock!
+    return c.turnOrder[c.currentTurnIdx]
+  }
+
+  // Passe au prochain joueur encore en vie (les éliminés sont sautés, comme les arrivés du plateau).
+  private advanceClockTurn(game: LiveGame) {
+    const c = game.clock!
+    const n = c.turnOrder.length
+    for (let i = 0; i < n; i++) {
+      c.currentTurnIdx = (c.currentTurnIdx + 1) % n
+      if (!game.eliminated.has(c.turnOrder[c.currentTurnIdx])) return
+    }
+  }
+
+  // Banques affichables : figées pour les joueurs inactifs (et pendant une pause), recalculées
+  // depuis le deadline absolu pour le joueur actif.
+  private clockBanksView(game: LiveGame): Record<number, number> {
+    const c = game.clock!
+    const active = this.activeClockPlayer(game)
+    const banks: Record<number, number> = {}
+    for (const [id, ms] of c.remainingMs) {
+      banks[id] = id === active && !c.paused && c.endsAt !== undefined ? Math.max(0, c.endsAt - this.now()) : ms
+    }
+    return banks
+  }
+
+  // Début (ou reprise) du tour du joueur actif : son chrono repart de son temps restant et une
+  // question lui est servie. Le timer d'élimination couvre TOUT le tour (plusieurs questions
+  // ratées possibles) : il n'est jamais réarmé entre deux questions.
+  private startClockTurn(game: LiveGame) {
+    const c = game.clock!
+    const userId = this.activeClockPlayer(game)
+    c.endsAt = this.now() + (c.remainingMs.get(userId) ?? 0)
+    this.armClockTimer(game, userId)
+    this.send(game.code, 'clock:turn', { userId, endsAt: c.endsAt, remainingMs: this.clockBanksView(game) })
+    this.serveClockQuestion(game)
+  }
+
+  private armClockTimer(game: LiveGame, userId: number) {
+    const c = game.clock!
+    clearTimeout(c.timer)
+    const remaining = Math.max(0, (c.endsAt ?? 0) - this.now())
+    c.timer = setTimeout(() => {
+      if (!this.isLive(game)) return
+      if (game.status !== 'clock' || game.clock!.paused || this.activeClockPlayer(game) !== userId) return
+      this.timeoutClockPlayer(game, userId)
+    }, remaining)
+    c.timer.unref?.()
+  }
+
+  // Sert la prochaine question de la file commune au joueur actif (broadcast : tout le monde
+  // suit). File épuisée : le chrono du joueur actif est gelé le temps de générer un lot (même
+  // filet que pauseRun pour les runs du plateau).
+  private serveClockQuestion(game: LiveGame) {
+    const c = game.clock!
+    if (c.cursor >= game.questions.length) {
+      this.pauseClock(game)
+      return
+    }
+    const idx = c.cursor
+    c.cursor += 1
+    const q = game.questions[idx]
+    c.question = { idx, q }
+    this.send(game.code, 'clock:question', { userId: this.activeClockPlayer(game), idx, text: q.text })
+    if (game.questions.length - c.cursor < SURVIVAL_BATCH_SIZE) {
+      this.ensureNextBatch(game).catch(() => {})
+    }
+  }
+
+  private pauseClock(game: LiveGame) {
+    const c = game.clock!
+    if (c.paused) return
+    clearTimeout(c.timer)
+    c.paused = true
+    const userId = this.activeClockPlayer(game)
+    c.remainingMs.set(userId, Math.max(0, (c.endsAt ?? 0) - this.now()))
+    c.endsAt = undefined
+    this.send(game.code, 'clock:paused', { userId })
+    this.waitForClockBatch(game)
+  }
+
+  private waitForClockBatch(game: LiveGame) {
+    this.ensureNextBatch(game)
+      .then(() => {
+        if (!this.isLive(game)) return
+        this.resumeClock(game)
+      })
+      .catch((err: unknown) => {
+        if (!this.isLive(game)) return
+        game.status = 'failed'
+        game.error = err instanceof Error ? err.message : String(err)
+        this.updateDbStatus(game, 'failed')
+        this.send(game.code, 'generation:status', { status: 'failed', error: game.error })
+      })
+  }
+
+  private resumeClock(game: LiveGame) {
+    const c = game.clock!
+    if (!c.paused) return
+    c.paused = false
+    // Reprise après un retry de génération réussi : la partie était passée en 'failed'.
+    if (game.status === 'failed') {
+      game.status = 'clock'
+      this.updateDbStatus(game, 'playing')
+    }
+    this.startClockTurn(game)
+  }
+
+  clockAnswer(userId: number, code: string, text: string, skip: boolean) {
+    const game = this.mustGet(code)
+    if (game.status !== 'clock') throw new Error('Pas de partie chrono en cours.')
+    if (!game.players.has(userId)) throw new Error('Vous n’êtes pas dans cette partie.')
+    const c = game.clock!
+    if (c.paused) throw new Error('Le chrono est en pause (génération en cours).')
+    if (this.activeClockPlayer(game) !== userId) throw new Error('Ce n’est pas votre tour.')
+    if (!c.question) throw new Error('Pas de question en cours.')
+    const q = c.question.q
+    const correct = !skip && isMatch(text, q.answer, q.accepted, getAnswerTolerance(this.db))
+    this.recordClockAnswer(game, userId, skip ? '' : text.trim(), correct, skip)
+  }
+
+  // Résout la réponse du joueur actif (soumission, passe ou forfait anti-triche). Bonne réponse :
+  // temps restant figé, main au suivant. Sinon la question est brûlée (réponse révélée à tous,
+  // elle ne ressert jamais) et une nouvelle est servie au même joueur, chrono toujours en marche.
+  private recordClockAnswer(game: LiveGame, userId: number, text: string, correct: boolean, skip: boolean) {
+    const c = game.clock!
+    const q = c.question!.q
+    c.question = undefined
+    this.persistInstantAnswer(q.id, userId, text, correct, correct ? BASE_POINTS : 0)
+    this.applyAchievementResult(game, userId, correct)
+    const player = game.players.get(userId)!
+    if (correct) player.score += BASE_POINTS
+    this.send(game.code, 'clock:verdict', {
+      userId,
+      text,
+      correct,
+      skip,
+      answer: correct ? undefined : q.answer,
+      remainingMs: this.clockBanksView(game),
+    })
+    if (!correct) {
+      this.serveClockQuestion(game)
+      return
+    }
+    c.remainingMs.set(userId, Math.max(0, (c.endsAt ?? 0) - this.now()))
+    clearTimeout(c.timer)
+    this.advanceClockTurn(game)
+    this.startClockTurn(game)
+  }
+
+  // Chrono épuisé : le joueur actif est éliminé, sa question en cours est brûlée (réponse
+  // révélée). Dernier survivant → podium ; sinon la main passe.
+  private timeoutClockPlayer(game: LiveGame, userId: number) {
+    const c = game.clock!
+    clearTimeout(c.timer)
+    c.remainingMs.set(userId, 0)
+    c.endsAt = undefined
+    const cq = c.question
+    c.question = undefined
+    if (cq) {
+      this.persistInstantAnswer(cq.q.id, userId, '', false)
+      this.applyAchievementResult(game, userId, false)
+    }
+    this.eliminatePlayers(game, [userId])
+    this.send(game.code, 'clock:eliminated', {
+      userId,
+      answer: cq?.q.answer,
+      remainingMs: this.clockBanksView(game),
+    })
+    if (this.livingIds(game).length <= 1) {
+      this.finishGame(game)
+      return
+    }
+    this.advanceClockTurn(game)
+    this.startClockTurn(game)
+  }
+
   getState(code: string, userId: number): GameState {
     const game = this.mustGet(code)
     return this.stateOf(game, userId)
@@ -2071,7 +2375,26 @@ export class GameManager extends EventEmitter {
       state.livesTotal = game.livesTotal
       state.playerLives = this.playerLivesView(game)
     }
-    if (game.mode === 'board') state.boardThemes = game.boardThemes
+    if (game.mode === 'board') {
+      state.boardThemes = game.boardThemes
+      state.boardSize = game.boardPreset!.size
+      state.boardMaxBankMs = game.boardPreset!.maxTimeBankMs
+    }
+    if (game.mode === 'clock') {
+      state.clockInitialMs = game.clockInitialMs
+      if (game.clock) {
+        const c = game.clock
+        state.clock = {
+          turnOrder: c.turnOrder,
+          activeUserId: this.activeClockPlayer(game),
+          remainingMs: this.clockBanksView(game),
+          endsAt: c.paused ? undefined : c.endsAt,
+          eliminatedUserIds: [...game.eliminated.keys()],
+          question: c.question ? { idx: c.question.idx, text: c.question.q.text } : undefined,
+          paused: c.paused,
+        }
+      }
+    }
     if (game.board) {
       const b = game.board
       state.board = {

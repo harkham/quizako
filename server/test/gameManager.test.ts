@@ -1743,6 +1743,31 @@ describe('mode plateau', () => {
     expect(new Set(poolThemes)).toEqual(new Set(['Sport', 'Univers']))
   })
 
+  it('taille de plateau par preset : défaut 24 cases, « long » 48 cases, clé inconnue rejetée', async () => {
+    const gen = vi.fn(async () =>
+      Array.from({ length: 5 }, (_, i) => ({ text: `Q${i}`, answer: `R${i}`, accepted: [] }))
+    )
+    const m = new GameManager(db, { generate: gen, now: () => clock.t })
+    // Défaut (client sans boardSize) : le plateau historique de 24 cases, plafond 90 s.
+    const { code } = m.createGame(alice, 'x', 0, 'board')
+    expect(m.getState(code, alice.id).boardSize).toBe(24)
+    expect(m.getState(code, alice.id).boardMaxBankMs).toBe(90_000)
+    // Preset « long » : 48 cases dont 30 questions, plafond de banque relevé, visible dès le lobby.
+    const { code: codeLong } = m.createGame(alice, 'x', 0, 'board', undefined, undefined, undefined, 'long')
+    const lobby = m.getState(codeLong, alice.id)
+    expect(lobby.boardSize).toBe(48)
+    expect(lobby.boardMaxBankMs).toBe(150_000)
+    m.joinGame(bob, codeLong)
+    m.startGame(alice.id, codeLong)
+    await tick()
+    const state = m.getState(codeLong, alice.id)
+    expect(state.board!.tiles).toHaveLength(48)
+    expect(state.board!.tiles.filter((t) => t.startsWith('quiz_'))).toHaveLength(30)
+    expect(() => m.createGame(alice, 'x', 0, 'board', undefined, undefined, undefined, 'geant')).toThrow(
+      /Taille de plateau inconnue/
+    )
+  })
+
   it('rejette une sélection de thèmes vide, un thème vide ou plus de 5 thèmes', () => {
     expect(() => manager.createGame(alice, 'x', 0, 'board', undefined, undefined, [])).toThrow(/au moins un thème/)
     expect(() => manager.createGame(alice, 'x', 0, 'board', undefined, undefined, ['  '])).toThrow(/vide/)
@@ -2185,5 +2210,186 @@ describe('purge des parties abandonnées', () => {
     // La partie purgée ne redémarre pas : aucun question:start émis, partie toujours introuvable.
     expect(evts.some((e) => e.event === 'question:start')).toBe(false)
     expect(() => m.getState(code, alice.id)).toThrow('Partie introuvable.')
+  })
+})
+
+describe('mode chrono', () => {
+  // Générateur par lots de 5 (Q0..Q4, Q5..Q9, …) : la file commune est consommée séquentiellement.
+  function genBatches() {
+    let batch = 0
+    return vi.fn(async () => {
+      const b = batch++
+      return Array.from({ length: 5 }, (_, i) => ({ text: `Q${b * 5 + i}`, answer: `R${b * 5 + i}`, accepted: [] }))
+    })
+  }
+
+  // vi.useFakeTimers() doit être actif avant l'appel : le timer d'élimination du premier tour
+  // est armé dès la fin de la génération initiale.
+  async function readyClockGame(m: GameManager, preset?: string): Promise<string> {
+    const { code } = m.createGame(alice, 'x', 0, 'clock', undefined, undefined, undefined, undefined, preset)
+    m.joinGame(bob, code)
+    m.startGame(alice.id, code)
+    await vi.advanceTimersByTimeAsync(0)
+    return code
+  }
+
+  it('création : preset normal par défaut (120 s), preset explicite, clé inconnue rejetée, préchauffage dès le lobby', () => {
+    const gen = genBatches()
+    const m = new GameManager(db, { generate: gen, now: () => clock.t })
+    const { code } = m.createGame(alice, 'x', 0, 'clock')
+    expect(m.getState(code, alice.id).clockInitialMs).toBe(120_000)
+    expect(m.getState(code, alice.id).status).toBe('lobby')
+    // Le premier lot de la file commune part dès la création du lobby, en génération rapide
+    // (réponses courtes non ambiguës : pas de vote de repêchage dans ce mode).
+    expect(gen).toHaveBeenCalledWith('x', 5, expect.anything(), true)
+    const { code: c2 } = m.createGame(alice, 'x', 0, 'clock', undefined, undefined, undefined, undefined, 'short')
+    expect(m.getState(c2, alice.id).clockInitialMs).toBe(60_000)
+    expect(() =>
+      m.createGame(alice, 'x', 0, 'clock', undefined, undefined, undefined, undefined, 'geant')
+    ).toThrow(/Durée de chrono inconnue/)
+  })
+
+  it('cycle complet : pendule (bonne réponse fige le temps et passe la main), mauvaise réponse = nouvelle question, timeout = élimination et podium', async () => {
+    const gen = genBatches()
+    const m = new GameManager(db, { generate: gen, now: () => clock.t })
+    const evts: ManagerEvent[] = []
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    const lastOf = (event: string) => [...evts].reverse().find((e) => e.event === event)
+
+    vi.useFakeTimers()
+    try {
+      const code = await readyClockGame(m, 'short')
+      const state = m.getState(code, alice.id)
+      expect(state.status).toBe('clock')
+      const [first, second] = state.clock!.turnOrder
+      expect(state.clock!.activeUserId).toBe(first)
+      expect(state.clock!.remainingMs[first]).toBe(60_000)
+      expect(state.clock!.remainingMs[second]).toBe(60_000)
+      // La question du joueur actif est broadcastée : les autres suivent en direct.
+      const q0 = lastOf('clock:question')!
+      expect(q0.toUserId).toBeUndefined()
+      expect(q0.payload).toMatchObject({ userId: first, idx: 0, text: 'Q0' })
+
+      // Mauvaise réponse à 10 s : question brûlée (réponse révélée à tous), nouvelle question au
+      // même joueur, son chrono continue de filer.
+      await advance(10_000)
+      m.clockAnswer(first, code, 'faux', false)
+      expect((lastOf('clock:verdict')!.payload as { correct: boolean; answer?: string }).answer).toBe('R0')
+      expect(lastOf('clock:question')!.payload).toMatchObject({ userId: first, idx: 1, text: 'Q1' })
+
+      // Bonne réponse à 25 s de jeu : le temps restant est figé (60 − 25 = 35 s), la main passe.
+      await advance(15_000)
+      m.clockAnswer(first, code, 'R1', false)
+      const turn = lastOf('clock:turn')!.payload as { userId: number; remainingMs: Record<number, number> }
+      expect(turn.userId).toBe(second)
+      expect(turn.remainingMs[first]).toBe(35_000)
+      expect(turn.remainingMs[second]).toBe(60_000)
+      expect(lastOf('clock:question')!.payload).toMatchObject({ userId: second, idx: 2, text: 'Q2' })
+      // Hors de son tour, impossible de répondre.
+      expect(() => m.clockAnswer(first, code, 'R2', false)).toThrow(/pas votre tour/)
+
+      // Le second laisse filer toute sa banque : élimination (réponse de sa question révélée),
+      // dernier survivant → podium immédiat.
+      await advance(60_000)
+      expect((lastOf('player:eliminated')!.payload as { userIds: number[] }).userIds).toEqual([second])
+      expect((lastOf('clock:eliminated')!.payload as { answer?: string }).answer).toBe('R2')
+      const finished = lastOf('game:finished')!.payload as {
+        ranking: { userId: number; rank: number }[]
+        review: { index: number }[]
+      }
+      const rankOf = (id: number) => finished.ranking.find((r) => r.userId === id)!.rank
+      expect(rankOf(first)).toBe(1)
+      expect(rankOf(second)).toBe(2)
+      // La revue ne contient que les questions réellement servies, pas la file générée d'avance.
+      expect(finished.review.map((r) => r.index)).toEqual([0, 1, 2])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('« passer » brûle la question (réponse révélée) et en sert une nouvelle sans figer le chrono', async () => {
+    const gen = genBatches()
+    const m = new GameManager(db, { generate: gen, now: () => clock.t })
+    const evts: ManagerEvent[] = []
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    const lastOf = (event: string) => [...evts].reverse().find((e) => e.event === event)
+    vi.useFakeTimers()
+    try {
+      const code = await readyClockGame(m, 'short')
+      const first = m.getState(code, alice.id).clock!.activeUserId
+      // Skip : le texte est ignoré (même juste), compté faux.
+      m.clockAnswer(first, code, 'R0', true)
+      const verdict = lastOf('clock:verdict')!.payload as { correct: boolean; skip: boolean; answer?: string }
+      expect(verdict).toMatchObject({ correct: false, skip: true, answer: 'R0' })
+      // Nouvelle question servie au même joueur, toujours actif.
+      expect(lastOf('clock:question')!.payload).toMatchObject({ userId: first, idx: 1 })
+      expect(m.getState(code, alice.id).clock!.activeUserId).toBe(first)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('file épuisée : chrono du joueur actif gelé pendant la génération, reprise sur le même tour', async () => {
+    let resolveSecond!: (qs: { text: string; answer: string; accepted: string[] }[]) => void
+    let calls = 0
+    const gen = vi.fn((): Promise<{ text: string; answer: string; accepted: string[] }[]> => {
+      calls += 1
+      if (calls === 1) return Promise.resolve([{ text: 'Q0', answer: 'R0', accepted: [] }])
+      return new Promise((r) => {
+        resolveSecond = r
+      })
+    })
+    const m = new GameManager(db, { generate: gen, now: () => clock.t })
+    const evts: ManagerEvent[] = []
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    const lastOf = (event: string) => [...evts].reverse().find((e) => e.event === event)
+    vi.useFakeTimers()
+    try {
+      const code = await readyClockGame(m, 'short')
+      const first = m.getState(code, alice.id).clock!.activeUserId
+      // Une seule question en stock : la rater épuise la file → pause, chrono gelé à 50 s.
+      await advance(10_000)
+      m.clockAnswer(first, code, 'faux', false)
+      expect(lastOf('clock:paused')).toBeDefined()
+      const paused = m.getState(code, alice.id)
+      expect(paused.clock!.paused).toBe(true)
+      expect(paused.clock!.remainingMs[first]).toBe(50_000)
+      // Le temps qui passe en pause ne compte pas : personne n'est éliminé.
+      await advance(120_000)
+      expect(m.getState(code, alice.id).clock!.remainingMs[first]).toBe(50_000)
+      expect(lastOf('player:eliminated')).toBeUndefined()
+      // Lot suivant prêt : reprise du même tour, chrono reparti de 50 s, nouvelle question.
+      resolveSecond(Array.from({ length: 5 }, (_, i) => ({ text: `Q${1 + i}`, answer: `R${1 + i}`, accepted: [] })))
+      await advance(0)
+      const turn = lastOf('clock:turn')!.payload as { userId: number; remainingMs: Record<number, number> }
+      expect(turn.userId).toBe(first)
+      expect(turn.remainingMs[first]).toBe(50_000)
+      expect(lastOf('clock:question')!.payload).toMatchObject({ idx: 1, text: 'Q1' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('anti-triche : quitter la fenêtre pendant sa question la brûle (spectateurs ignorés)', async () => {
+    const gen = genBatches()
+    const m = new GameManager(db, { generate: gen, now: () => clock.t })
+    const evts: ManagerEvent[] = []
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    const lastOf = (event: string) => [...evts].reverse().find((e) => e.event === event)
+    vi.useFakeTimers()
+    try {
+      const code = await readyClockGame(m, 'short')
+      const [first, second] = m.getState(code, alice.id).clock!.turnOrder
+      // Un spectateur (pas son tour) qui quitte la fenêtre : rien ne se passe.
+      m.reportWindowLeft(second, code)
+      expect(lastOf('player:forfeited')).toBeUndefined()
+      // Le joueur actif, lui, brûle sa question : verdict faux + nouvelle question.
+      m.reportWindowLeft(first, code)
+      expect((lastOf('player:forfeited')!.payload as { userId: number }).userId).toBe(first)
+      expect((lastOf('clock:verdict')!.payload as { correct: boolean }).correct).toBe(false)
+      expect(lastOf('clock:question')!.payload).toMatchObject({ userId: first, idx: 1 })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

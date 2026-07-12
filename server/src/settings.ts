@@ -1,12 +1,14 @@
 import type { DB } from './db.js'
 import type { Tolerance } from './matching.js'
+// Valeur par défaut déplacée dans config.ts ; ré-exportée ici pour les importeurs historiques.
+import { DEFAULT_ANSWER_TOLERANCE } from './config.js'
 
 // Tolérance orthographique de la validation automatique des réponses (0 = stricte,
 // 1 = équilibrée, 2 = large — seuils dans matching.ts). Réglable depuis le panneau d'admin,
 // appliquée à TOUS les modes à validation automatique : défi du jour, révision, plateau,
 // survie/run et la validation auto du multijoueur.
 const ANSWER_TOLERANCE_KEY = 'answer_tolerance'
-export const DEFAULT_ANSWER_TOLERANCE: Tolerance = 1
+export { DEFAULT_ANSWER_TOLERANCE }
 
 export function getAnswerTolerance(db: DB): Tolerance {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(ANSWER_TOLERANCE_KEY) as

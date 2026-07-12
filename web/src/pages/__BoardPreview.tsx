@@ -11,6 +11,31 @@ const tiles: TileType[] = [
   'steal', 'quiz_sciences', 'quiz_histoire', 'quiz_geographie', 'quiz_musique', 'quiz_sport',
 ]
 
+// Tailles de plateau des presets serveur (short/normal/long) avec leur plafond de banque, pour
+// prévisualiser le serpentin et l'échelle des jauges à chaque taille.
+const SIZE_OPTIONS = [
+  { size: 24, maxBankMs: 90_000 },
+  { size: 36, maxBankMs: 120_000 },
+  { size: 48, maxBankMs: 150_000 },
+] as const
+
+const THEME_TILES: TileType[] = ['quiz_sciences', 'quiz_geographie', 'quiz_histoire', 'quiz_sport', 'quiz_musique']
+const SPECIAL_TILES: TileType[] = ['trap', 'steal', 'rocket', 'trap', 'steal', 'mystery']
+
+// Plateau factice déterministe pour les tailles étendues : cases spéciales espacées régulièrement,
+// cases à question en rotation de thèmes (la vraie distribution vient du serveur).
+function makeTiles(size: number): TileType[] {
+  if (size === 24) return tiles
+  const out: TileType[] = []
+  let themeIdx = 0
+  let specialIdx = 0
+  for (let i = 0; i < size; i++) {
+    if (i % 3 === 2) out.push(SPECIAL_TILES[specialIdx++ % SPECIAL_TILES.length])
+    else out.push(THEME_TILES[themeIdx++ % THEME_TILES.length])
+  }
+  return out
+}
+
 const players: Player[] = [
   { userId: 1, pseudo: 'Fabien', avatar: 'fox', score: 0, connected: true, winStreak: 0, totalScore: 0, streak: 0 },
   { userId: 2, pseudo: 'Léa', avatar: 'cat', score: 0, connected: true, winStreak: 0, totalScore: 0, streak: 0 },
@@ -18,16 +43,20 @@ const players: Player[] = [
   { userId: 4, pseudo: 'Zoé', avatar: 'bee', score: 0, connected: false, winStreak: 0, totalScore: 0, streak: 0 },
 ]
 
-const board: BoardView = {
-  tiles,
-  positions: { 1: 7, 2: 3, 3: 12, 4: 0 },
-  timeBanks: { 1: 34_000, 2: 21_000, 3: 47_000, 4: 12_000 },
-  turnOrder: [1, 2, 3, 4],
-  currentTurnIdx: 0,
-  finishedOrder: [],
-  phase: 'roll',
-  deadline: Date.now() + 12_000,
+function makeBoard(size: number): BoardView {
+  return {
+    tiles: makeTiles(size),
+    positions: { 1: 7, 2: 3, 3: 12, 4: 0 },
+    timeBanks: { 1: 34_000, 2: 21_000, 3: 47_000, 4: 12_000 },
+    turnOrder: [1, 2, 3, 4],
+    currentTurnIdx: 0,
+    finishedOrder: [],
+    phase: 'roll',
+    deadline: Date.now() + 12_000,
+  }
 }
+
+const board: BoardView = makeBoard(24)
 
 const QUESTION_TEXT = 'Quelle capitale asiatique abrite le quartier d’affaires de Shinjuku ?'
 
@@ -97,6 +126,9 @@ export default function BoardPreview() {
   const [quizKey, setQuizKey] = useState('plateau')
   const [answerText, setAnswerText] = useState('')
   const [pendingRoll, setPendingRoll] = useState<RolledEvent | null>(null)
+  const [sizeIdx, setSizeIdx] = useState(0)
+  const { size, maxBankMs } = SIZE_OPTIONS[sizeIdx]
+  const sizedBoard = size === 24 ? board : makeBoard(size)
 
   // `?effect=piège` (recherche partielle sur les clés) : déclenche le scénario au chargement,
   // pratique pour les captures d'écran automatisées.
@@ -110,6 +142,20 @@ export default function BoardPreview() {
     <>
       <Background />
       <div className="mx-auto max-w-5xl px-4 pt-4 pb-16">
+        <div className="mb-2 flex flex-wrap justify-center gap-2">
+          {SIZE_OPTIONS.map((o, i) => (
+            <button
+              key={o.size}
+              type="button"
+              onClick={() => setSizeIdx(i)}
+              className={`cursor-pointer rounded-lg border px-3 py-1 text-sm ${
+                sizeIdx === i ? 'border-neon-violet text-neon-violet' : 'border-white/15 text-slate-400'
+              }`}
+            >
+              {o.size} cases
+            </button>
+          ))}
+        </div>
         <div className="mb-2 flex flex-wrap justify-center gap-2">
           {Object.keys(quizStates).map((k) => (
             <button
@@ -141,11 +187,12 @@ export default function BoardPreview() {
           ))}
         </div>
         <BoardScreen
-          board={board}
+          board={sizedBoard}
           players={players}
           myUserId={1}
-          displayPositions={board.positions}
-          displayTimeBanks={board.timeBanks}
+          maxBankMs={maxBankMs}
+          displayPositions={sizedBoard.positions}
+          displayTimeBanks={sizedBoard.timeBanks}
           pendingRoll={pendingRoll}
           quiz={quizStates[quizKey]}
           answerText={answerText}

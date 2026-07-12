@@ -1,8 +1,5 @@
 import { useRef } from 'react'
-
-// Doit rester synchronisée avec REACTION_EMOJIS côté serveur (server/src/sockets.ts)
-const EMOJIS = ['😂', '🔥', '😱', '👏', '🙈', '🤔']
-const THROTTLE_MS = 500
+import { REACTION_EMOJIS as EMOJIS, REACTION_THROTTLE_MS as THROTTLE_MS } from '../config'
 
 type Props = { onReact: (emoji: string) => void }
 

@@ -3,8 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { socket } from '../socket'
 import { fanfare } from '../sound'
 import Avatar from './Avatar'
-
-const LIFETIME_MS = 4500
+import { ACHIEVEMENT_TOAST_MS as LIFETIME_MS } from '../config'
 
 type Tier = 'bronze' | 'silver' | 'gold'
 type Entry = { id: number; pseudo: string; avatar: string; label: string; emoji: string; tier: Tier }

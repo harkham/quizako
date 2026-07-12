@@ -9,7 +9,7 @@ import CodeInput from '../components/CodeInput'
 import HeroParticles from '../components/HeroParticles'
 import FloatingQuizSymbols from '../components/FloatingQuizSymbols'
 import { themeMeta } from '../components/BoardTrack'
-import { PRESET_BOARD_THEMES, themeKey } from '../screens/types'
+import { BOARD_SIZE_PRESETS, CLOCK_PRESETS, PRESET_BOARD_THEMES, themeKey, type BoardSizeKey, type ClockPresetKey } from '../screens/types'
 
 const container: Variants = {
   hidden: {},
@@ -82,12 +82,17 @@ function BonusRow({
 
 export default function Home() {
   const navigate = useNavigate()
-  const [mode, setMode] = useState<'normal' | 'survival' | 'board'>('normal')
+  const [mode, setMode] = useState<'normal' | 'survival' | 'board' | 'clock'>('normal')
   const [theme, setTheme] = useState('')
   const [numQuestions, setNumQuestions] = useState(10)
   const [lives, setLives] = useState(3)
+  // Banque de temps du mode Chrono : preset fermé (miroir de CLOCK_PRESETS côté serveur).
+  const [clockPreset, setClockPreset] = useState<ClockPresetKey>('normal')
   // Thèmes des cases du plateau : libellés libres (presets par défaut), 1 à 5 emplacements.
   const [boardThemes, setBoardThemes] = useState<string[]>(PRESET_BOARD_THEMES.map((t) => t.label))
+  // Taille du plateau : « Normale » (36 cases) par défaut — le 24 cases historique est le preset
+  // « Courte ».
+  const [boardSize, setBoardSize] = useState<BoardSizeKey>('normal')
   const [customTheme, setCustomTheme] = useState('')
   const [bonusesEnabled, setBonusesEnabled] = useState(true)
   const [firstLetterUses, setFirstLetterUses] = useState(1)
@@ -118,10 +123,10 @@ export default function Home() {
     setError('')
     setCreating(true)
     try {
-      // Mode Plateau : pas de jokers (les bonus de temps du plateau en tiennent lieu) — il faut
+      // Modes Plateau et Chrono : pas de jokers (le temps y est déjà l'enjeu central) — il faut
       // envoyer explicitement {} sinon le serveur applique sa config de jokers par défaut.
       const jokers =
-        mode === 'board'
+        mode === 'board' || mode === 'clock'
           ? {}
           : bonusesEnabled
             ? {
@@ -135,8 +140,10 @@ export default function Home() {
         mode === 'survival'
           ? { theme, mode: 'survival', lives, jokers }
           : mode === 'board'
-            ? { theme, mode: 'board', jokers, boardThemes }
-            : { theme, numQuestions, jokers }
+            ? { theme, mode: 'board', jokers, boardThemes, boardSize }
+            : mode === 'clock'
+              ? { theme, mode: 'clock', jokers, clockPreset }
+              : { theme, numQuestions, jokers }
       )
       navigate(`/game/${res.code}`)
     } catch (err) {
@@ -218,6 +225,15 @@ export default function Home() {
               >
                 Plateau
               </button>
+              <button
+                type="button"
+                onClick={() => setMode('clock')}
+                className={`flex-1 rounded-md py-1.5 transition-colors ${
+                  mode === 'clock' ? 'bg-neon-violet/20 text-violet-200' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Chrono
+              </button>
             </div>
             <p className="text-sm text-slate-400">
               {mode === 'board'
@@ -257,8 +273,57 @@ export default function Home() {
                 />
               </label>
             )}
+            {mode === 'clock' && (
+              <>
+                <div className="flex flex-col gap-2">
+                  <span className="text-sm text-slate-300">Banque de temps par joueur :</span>
+                  <div className="flex gap-2 rounded-lg border border-white/10 bg-white/5 p-1 text-sm font-medium">
+                    {CLOCK_PRESETS.map((p) => (
+                      <button
+                        type="button"
+                        key={p.key}
+                        onClick={() => setClockPreset(p.key)}
+                        className={`flex-1 rounded-md py-1.5 transition-colors ${
+                          clockPreset === p.key ? 'bg-neon-violet/20 text-violet-200' : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {p.label}
+                        <span className="mt-0.5 block text-[0.65rem] font-normal text-slate-500">
+                          {p.seconds >= 120 ? `${p.seconds / 60} min` : `${p.seconds} s`}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <p className="text-xs text-slate-500">
+                  ⏱️ Ton chrono ne tourne qu'à ton tour : bonne réponse, la main passe ; mauvaise réponse,
+                  nouvelle question et le temps file. Plus de temps = éliminé, le dernier survivant gagne.
+                  Pas de jokers dans ce mode.
+                </p>
+              </>
+            )}
             {mode === 'board' && (
               <>
+                <div className="flex flex-col gap-2">
+                  <span className="text-sm text-slate-300">Durée de la partie :</span>
+                  <div className="flex gap-2 rounded-lg border border-white/10 bg-white/5 p-1 text-sm font-medium">
+                    {BOARD_SIZE_PRESETS.map((p) => (
+                      <button
+                        type="button"
+                        key={p.key}
+                        onClick={() => setBoardSize(p.key)}
+                        className={`flex-1 rounded-md py-1.5 transition-colors ${
+                          boardSize === p.key ? 'bg-neon-violet/20 text-violet-200' : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {p.label}
+                        <span className="mt-0.5 block text-[0.65rem] font-normal text-slate-500">
+                          {p.tiles} cases · {p.hint}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <div className="flex flex-col gap-2">
                   <span className="text-sm text-slate-300">Thèmes des cases (1 à 5) :</span>
                   <div className="flex flex-wrap gap-2">
@@ -329,7 +394,7 @@ export default function Home() {
                 </p>
               </>
             )}
-            {mode !== 'board' && (
+            {mode !== 'board' && mode !== 'clock' && (
               <>
                 <div className="flex gap-2 rounded-lg border border-white/10 bg-white/5 p-1 text-sm font-medium">
                   <button

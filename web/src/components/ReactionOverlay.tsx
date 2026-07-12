@@ -2,9 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { socket } from '../socket'
 import Avatar from './Avatar'
-
-const MAX_VISIBLE = 15
-const LIFETIME_MS = 2000
+import { REACTION_MAX_VISIBLE as MAX_VISIBLE, REACTION_LIFETIME_MS as LIFETIME_MS } from '../config'
 
 type Floating = { id: number; emoji: string; pseudo: string; avatar: string; x: number }
 

@@ -4,8 +4,14 @@ import Avatar from './Avatar'
 import { rocketLaunch as rocketLaunchSound } from '../sound'
 import type { BoardTheme, BoardThemeDef, TileType } from '../screens/types'
 
+// Serpentin en rangées de 6 cases : colonne 0 réservée au Départ, cases dans les colonnes 1..6,
+// Arrivée sur une rangée supplémentaire sous la dernière case. La géométrie entière est dérivée
+// du nombre de cases reçu du serveur (24/36/48 selon le preset choisi par l'hôte).
 export const COLS = 7
-export const ROWS = 5
+const TILES_PER_ROW = 6
+export function boardRows(tileCount: number): number {
+  return Math.ceil(tileCount / TILES_PER_ROW) + 1
+}
 
 export type TileMeta = { icon: string; label: string; color: string; glow: string }
 
@@ -17,6 +23,27 @@ const SPECIAL_TILE_META: Record<string, TileMeta> = {
   steal: { icon: '🦝', label: 'Chapardeur', color: '#a78bfa', glow: 'rgba(167,139,250,0.65)' },
   rocket: { icon: '🚀', label: 'Fusée', color: '#f472b6', glow: 'rgba(244,114,182,0.7)' },
   mystery: { icon: '❓', label: 'Mystère', color: '#8b5cf6', glow: 'rgba(139,92,246,0.8)' },
+}
+
+// Descriptions affichées dans l'infobulle au survol d'une case. Les valeurs (secondes, nombre de
+// cases) reflètent les constantes serveur de server/src/board.ts (TILE_DELTAS, STEAL_AMOUNT_MS,
+// QUESTION_BONUS_MS, rebond fusée +3).
+const SPECIAL_TILE_DESC: Record<string, string> = {
+  bonus_small: '+5 s de banque de temps.',
+  bonus_big: '+10 s de banque de temps.',
+  jackpot: '+15 s de banque de temps !',
+  trap: '−5 s de banque de temps.',
+  steal: 'Vole 5 s de banque au joueur le mieux fourni.',
+  rocket: 'Propulse 3 cases en avant, puis applique la case d’atterrissage.',
+  mystery: 'Effet surprise : bonus, piège, vol ou fusée au hasard.',
+}
+
+export function tileDescription(type: TileType, themes?: BoardThemeDef[]): string {
+  if (type.startsWith('quiz_')) {
+    const label = themeMeta(type.slice('quiz_'.length), themes).label
+    return `Question ${label} : bonne réponse = +10 s de banque, sinon les autres peuvent voler 5 s.`
+  }
+  return SPECIAL_TILE_DESC[type] ?? ''
 }
 
 // Méta figée des 5 thèmes prédéfinis (icône/couleur reconnaissables d'une partie à l'autre).
@@ -52,20 +79,22 @@ export function tileMeta(type: TileType, themes?: BoardThemeDef[]): TileMeta {
   return type.startsWith('quiz_') ? themeMeta(type.slice('quiz_'.length), themes) : SPECIAL_TILE_META[type]
 }
 
-// Position (0 = Départ, 25 = Arrivée, 1..24 = tiles[i-1]) → coordonnées de grille (col, row),
-// disposition en serpentin 7 colonnes x 5 lignes (rangées alternées).
-export function tileGrid(pos: number): { col: number; row: number } {
+// Position (0 = Départ, tileCount + 1 = Arrivée, 1..tileCount = tiles[i-1]) → coordonnées de
+// grille (col, row), disposition en serpentin à rangées alternées. L'Arrivée se place sous la
+// dernière case, dans la même colonne (prolongement naturel du parcours).
+export function tileGrid(pos: number, tileCount: number): { col: number; row: number } {
   if (pos <= 0) return { col: 0, row: 0 }
-  if (pos >= 25) return { col: 1, row: 4 }
-  const i = pos - 1
-  const row = Math.floor(i / 6)
-  const posInRow = i % 6
-  const col = row % 2 === 0 ? posInRow + 1 : 6 - posInRow
+  const clamped = Math.min(pos, tileCount + 1)
+  const i = (clamped === tileCount + 1 ? tileCount : clamped) - 1
+  const row = Math.floor(i / TILES_PER_ROW)
+  const posInRow = i % TILES_PER_ROW
+  const col = row % 2 === 0 ? posInRow + 1 : TILES_PER_ROW - posInRow
+  if (clamped === tileCount + 1) return { col, row: row + 1 }
   return { col, row }
 }
 
-export function tileCenter(pos: number, cell: number): { x: number; y: number } {
-  const { col, row } = tileGrid(pos)
+export function tileCenter(pos: number, cell: number, tileCount: number): { x: number; y: number } {
+  const { col, row } = tileGrid(pos, tileCount)
   return { x: col * cell + cell / 2, y: row * cell + cell / 2 }
 }
 
@@ -93,9 +122,25 @@ type Props = {
   themes?: BoardThemeDef[]
 }
 
-function TileCell({ pos, type, cell, themes }: { pos: number; type: TileType; cell: number; themes?: BoardThemeDef[] }) {
+function TileCell({
+  pos,
+  type,
+  cell,
+  tileCount,
+  themes,
+  onHover,
+  onTap,
+}: {
+  pos: number
+  type: TileType
+  cell: number
+  tileCount: number
+  themes?: BoardThemeDef[]
+  onHover: (pos: number | null) => void
+  onTap: (pos: number) => void
+}) {
   const meta = tileMeta(type, themes)
-  const { col, row } = tileGrid(pos)
+  const { col, row } = tileGrid(pos, tileCount)
   const gap = Math.max(3, Math.round(cell * 0.055))
   const size = cell - gap * 2
   const showLabel = cell >= 84
@@ -108,7 +153,11 @@ function TileCell({ pos, type, cell, themes }: { pos: number; type: TileType; ce
       animate={{ opacity: 1, scale: 1 }}
       transition={{ type: 'spring', stiffness: 260, damping: 20, delay: pos * 0.03 }}
       className={`absolute flex flex-col items-center justify-center ${isRocket ? 'animate-gradient-shift' : ''}`}
+      onMouseEnter={() => onHover(pos)}
+      onMouseLeave={() => onHover(null)}
+      onClick={() => onTap(pos)}
       style={{
+        cursor: 'help',
         left: col * cell + gap,
         top: row * cell + gap,
         width: size,
@@ -136,7 +185,6 @@ function TileCell({ pos, type, cell, themes }: { pos: number; type: TileType; ce
         style={{ fontSize: size * (showLabel ? 0.34 : 0.42), lineHeight: 1, filter: `drop-shadow(0 0 ${Math.round(size * 0.12)}px ${meta.glow})` }}
         role="img"
         aria-label={meta.label}
-        title={meta.label}
       >
         {meta.icon}
       </span>
@@ -157,8 +205,22 @@ function TileCell({ pos, type, cell, themes }: { pos: number; type: TileType; ce
   )
 }
 
-function EndCell({ pos, label, icon, variant, cell }: { pos: number; label: string; icon: string; variant: 'start' | 'finish'; cell: number }) {
-  const { col, row } = tileGrid(pos)
+function EndCell({
+  pos,
+  label,
+  icon,
+  variant,
+  cell,
+  tileCount,
+}: {
+  pos: number
+  label: string
+  icon: string
+  variant: 'start' | 'finish'
+  cell: number
+  tileCount: number
+}) {
+  const { col, row } = tileGrid(pos, tileCount)
   const gap = Math.max(2, Math.round(cell * 0.03))
   const size = cell - gap * 2
   const gold = variant === 'finish'
@@ -167,7 +229,7 @@ function EndCell({ pos, label, icon, variant, cell }: { pos: number; label: stri
     <motion.div
       initial={{ opacity: 0, scale: 0.4 }}
       animate={{ opacity: 1, scale: 1 }}
-      transition={{ type: 'spring', stiffness: 260, damping: 20, delay: (pos === 0 ? 0 : 26) * 0.03 }}
+      transition={{ type: 'spring', stiffness: 260, damping: 20, delay: (pos === 0 ? 0 : tileCount + 2) * 0.03 }}
       className="absolute flex flex-col items-center justify-center"
       style={{
         left: col * cell + gap,
@@ -205,6 +267,7 @@ function MovingPawn({
   to,
   bounceTo,
   cell,
+  tileCount,
   onStepSound,
   onArrived,
 }: {
@@ -213,6 +276,7 @@ function MovingPawn({
   to: number
   bounceTo?: number
   cell: number
+  tileCount: number
   onStepSound?: () => void
   onArrived?: (finalPos: number) => void
 }) {
@@ -254,7 +318,7 @@ function MovingPawn({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [from, to, bounceTo])
 
-  const { x, y } = tileCenter(pos, cell)
+  const { x, y } = tileCenter(pos, cell, tileCount)
   const pawn = Math.round(cell * 0.46)
   return (
     <motion.div
@@ -298,14 +362,18 @@ function MovingPawn({
 }
 
 export default function BoardTrack({ tiles, players, positions, activeUserId, finishedIds, pendingRoll, onPawnStep, onArrived, cell, themes }: Props) {
+  // Case survolée (ou touchée sur mobile) : une infobulle décrit son effet.
+  const [hoverPos, setHoverPos] = useState<number | null>(null)
+  const tileCount = tiles.length
+  const finishPos = tileCount + 1
   const width = COLS * cell
-  const height = ROWS * cell
+  const height = boardRows(tileCount) * cell
   const pawn = Math.round(cell * 0.42)
 
-  // Tracé lumineux continu Départ → case 1..24 → Arrivée.
+  // Tracé lumineux continu Départ → case 1..tileCount → Arrivée.
   const points: string[] = []
-  for (let pos = 0; pos <= 25; pos++) {
-    const { x, y } = tileCenter(pos, cell)
+  for (let pos = 0; pos <= finishPos; pos++) {
+    const { x, y } = tileCenter(pos, cell, tileCount)
     points.push(`${x},${y}`)
   }
   const dash = Math.max(4, cell * 0.09)
@@ -352,14 +420,23 @@ export default function BoardTrack({ tiles, players, positions, activeUserId, fi
         />
       </svg>
 
-      <EndCell pos={0} icon="🏠" label="Départ" variant="start" cell={cell} />
+      <EndCell pos={0} icon="🏠" label="Départ" variant="start" cell={cell} tileCount={tileCount} />
       {tiles.map((t, i) => (
-        <TileCell key={i} pos={i + 1} type={t} cell={cell} themes={themes} />
+        <TileCell
+          key={i}
+          pos={i + 1}
+          type={t}
+          cell={cell}
+          tileCount={tileCount}
+          themes={themes}
+          onHover={setHoverPos}
+          onTap={(p) => setHoverPos((cur) => (cur === p ? null : p))}
+        />
       ))}
-      <EndCell pos={25} icon="🏆" label="Arrivée" variant="finish" cell={cell} />
+      <EndCell pos={finishPos} icon="🏆" label="Arrivée" variant="finish" cell={cell} tileCount={tileCount} />
 
       {[...groups.entries()].map(([pos, group]) => {
-        const { x, y } = tileCenter(pos, cell)
+        const { x, y } = tileCenter(pos, cell, tileCount)
         return group.map((p, gi) => {
           const fan = group.length > 1 ? (gi - (group.length - 1) / 2) * cell * 0.22 : 0
           const isActive = p.userId === activeUserId
@@ -393,6 +470,46 @@ export default function BoardTrack({ tiles, players, positions, activeUserId, fi
         })
       })}
 
+      {hoverPos !== null &&
+        tiles[hoverPos - 1] !== undefined &&
+        (() => {
+          const type = tiles[hoverPos - 1]
+          const meta = tileMeta(type, themes)
+          const { x, y } = tileCenter(hoverPos, cell, tileCount)
+          const { row } = tileGrid(hoverPos, tileCount)
+          // Première rangée : infobulle sous la case pour ne pas sortir du plateau en haut.
+          const below = row === 0
+          const tipWidth = Math.min(190, width - 8)
+          const left = Math.min(Math.max(x - tipWidth / 2, 4), width - tipWidth - 4)
+          return (
+            <motion.div
+              initial={{ opacity: 0, scale: 0.92, y: below ? -4 : 4 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              className="pointer-events-none absolute z-30 rounded-xl border border-white/15 bg-slate-950/90 px-3 py-2 backdrop-blur-md"
+              style={{
+                left,
+                width: tipWidth,
+                top: below ? y + cell / 2 + 6 : undefined,
+                bottom: below ? undefined : height - y + cell / 2 + 6,
+                boxShadow: `0 8px 24px rgba(0,0,0,0.55), 0 0 12px ${meta.glow}`,
+              }}
+            >
+              <div className="flex items-center gap-1.5">
+                <span style={{ fontSize: 14, lineHeight: 1 }} aria-hidden>
+                  {meta.icon}
+                </span>
+                <span
+                  className="font-display text-xs font-bold tracking-wide uppercase"
+                  style={{ color: `color-mix(in srgb, ${meta.color} 65%, white)` }}
+                >
+                  {meta.label}
+                </span>
+              </div>
+              <p className="mt-1 text-xs leading-snug text-slate-300">{tileDescription(type, themes)}</p>
+            </motion.div>
+          )
+        })()}
+
       {pendingRoll &&
         (() => {
           const player = players.find((p) => p.userId === pendingRoll.userId)
@@ -404,6 +521,7 @@ export default function BoardTrack({ tiles, players, positions, activeUserId, fi
               to={pendingRoll.to}
               bounceTo={pendingRoll.bounceTo}
               cell={cell}
+              tileCount={tileCount}
               onStepSound={onPawnStep}
               onArrived={(finalPos) => onArrived?.(pendingRoll.userId, finalPos)}
             />

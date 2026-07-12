@@ -8,13 +8,8 @@ export type JokerDef = {
   penaltyPoints: number
 }
 
-export const JOKERS: Record<JokerId, JokerDef> = {
-  first_letter: { id: 'first_letter', label: 'Première lettre', defaultUses: 3, maxUses: 10, penaltyPoints: 50 },
-  extra_time: { id: 'extra_time', label: '+30 secondes', defaultUses: 2, maxUses: 10, penaltyPoints: 0 },
-  lone_wolf: { id: 'lone_wolf', label: 'Cavalier seul', defaultUses: 1, maxUses: 10, penaltyPoints: 0 },
-}
-
-export const EXTRA_TIME_MS = 30_000
+// Définitions déplacées dans config.ts ; ré-exportées ici pour les importeurs historiques.
+export { JOKERS, EXTRA_TIME_MS } from './config.js'
 
 const LEADING_ARTICLE = /^(le|la|les|un|une|des|l|the|a|an)[\s'’]+/i
 

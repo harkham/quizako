@@ -32,9 +32,24 @@ export function themeKey(label: string): string {
     .trim()
     .replace(/\s+/g, ' ')
 }
-// Plafond de la banque de temps (miroir de MAX_TIME_BANK_MS côté serveur) : les jauges sont
-// pleines à cette valeur, les gains au-delà sont écrêtés par le serveur.
-export const MAX_TIME_BANK_MS = 90_000
+// Presets et plafonds déplacés dans config.ts ; ré-exportés ici pour les importeurs historiques.
+import { BOARD_SIZE_PRESETS, CLOCK_PRESETS } from '../config'
+export { MAX_TIME_BANK_MS, BOARD_SIZE_PRESETS, CLOCK_PRESETS } from '../config'
+export type BoardSizeKey = (typeof BOARD_SIZE_PRESETS)[number]['key']
+export type ClockPresetKey = (typeof CLOCK_PRESETS)[number]['key']
+
+// Mode Chrono (pendule d'échecs) : projection publique de l'état du serveur. `question` est
+// broadcastée à tous (un seul joueur répond, les autres regardent), `endsAt` est le deadline
+// absolu du joueur actif (absent en pause), les banques des autres joueurs sont figées.
+export type ClockView = {
+  turnOrder: number[]
+  activeUserId: number
+  remainingMs: Record<number, number>
+  endsAt?: number
+  eliminatedUserIds: number[]
+  question?: { idx: number; text: string }
+  paused: boolean
+}
 export type TileType =
   | `quiz_${string}`
   | 'bonus_small'
@@ -73,9 +88,9 @@ export type RunView = {
 export type GameState = {
   code: string
   theme: string
-  status: 'generating' | 'lobby' | 'question' | 'reveal' | 'finished' | 'failed' | 'board' | 'run_intro' | 'run'
+  status: 'generating' | 'lobby' | 'question' | 'reveal' | 'finished' | 'failed' | 'board' | 'run_intro' | 'run' | 'clock'
   hostUserId: number
-  mode: 'normal' | 'survival' | 'board'
+  mode: 'normal' | 'survival' | 'board' | 'clock'
   numQuestions: number
   currentIndex: number
   players: Player[]
@@ -89,8 +104,14 @@ export type GameState = {
   jokerUsesLeft?: Partial<Record<JokerId, number>>
   // Mode 'board' : thèmes des cases à question choisis par l'hôte (affichés dès le lobby).
   boardThemes?: BoardThemeDef[]
+  // Mode 'board' : nombre de cases et plafond de banque du preset choisi (dès le lobby).
+  boardSize?: number
+  boardMaxBankMs?: number
   board?: BoardView
   run?: RunView
+  // Mode 'clock' : banque de temps de départ (dès le lobby) et état de la pendule.
+  clockInitialMs?: number
+  clock?: ClockView
 }
 
 export type VoteView = {

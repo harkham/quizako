@@ -7,6 +7,10 @@ import Avatar from '../components/Avatar'
 import WinnerIntro from '../components/WinnerIntro'
 import { ding } from '../sound'
 import type { Award, QuestionReview, Ranking } from './types'
+import {
+  FINISHED_FIRST_REVEAL_MS as FIRST_REVEAL_MS,
+  FINISHED_REVEAL_INTERVAL_MS as REVEAL_INTERVAL_MS,
+} from '../config'
 
 type Props = {
   podium: Ranking
@@ -15,9 +19,6 @@ type Props = {
   review: QuestionReview[] | null
   onHome: () => void
 }
-
-const FIRST_REVEAL_MS = 800
-const REVEAL_INTERVAL_MS = 3000
 
 // Le serveur envoie les awards déjà triés dans l'ordre de cérémonie
 // (du dernier du classement au premier) : on les révèle un par un.

@@ -3,53 +3,24 @@ import { spawn } from 'node:child_process'
 export type GeneratedQuestion = { text: string; answer: string; accepted: string[]; factKey?: string; domain?: string }
 export type ExcludeHistory = { factKeys: string[]; answers: string[]; overusedDomains?: string[] }
 
-// Taxonomie fermée des domaines : chaque question générée est tagguée avec l'un d'eux, ce qui
-// permet de fenêtrer l'anti-répétition par domaine (plutôt que par chaîne de thème) et
-// d'équilibrer la variété en mode « Culture générale ».
-export const DOMAINS = [
-  'histoire',
-  'geographie',
-  'sciences',
-  'sport',
-  'cinema',
-  'musique',
-  'litterature',
-  'arts',
-  'gastronomie',
-  'divertissement',
-  'technologie',
-  'nature',
-] as const
-export const FALLBACK_DOMAIN = 'autre'
+// Constantes de génération (taxonomie des domaines, timeouts, tailles de lots, modèle CLI…)
+// déplacées dans config.ts ; DOMAINS et FALLBACK_DOMAIN sont ré-exportés pour les importeurs
+// historiques.
+import {
+  DOMAINS,
+  FALLBACK_DOMAIN,
+  GENERATION_TIMEOUT_MS as TIMEOUT_MS,
+  OVERSAMPLE_FACTOR,
+  MIN_CANDIDATES,
+  MIN_RETRY_CANDIDATES,
+  MAX_PROMPT_EXCLUDE,
+  FALLBACK_RECENT_ANSWERS,
+  CHUNK_SIZE,
+  MAX_CONCURRENT_CLAUDE,
+  CLAUDE_MODEL,
+} from './config.js'
 
-const TIMEOUT_MS = 90_000
-const OVERSAMPLE_FACTOR = 1.5
-// Planchers de candidats : pour un petit n (ex. 1 question), un sursample ×1,5 ne produit que
-// 2 candidats, trop peu face à l'historique d'exclusion — on génère toujours un minimum.
-const MIN_CANDIDATES = 6
-const MIN_RETRY_CANDIDATES = 4
-// Nombre max d'exclusions montrées au modèle dans le prompt (les listes complètes restent
-// appliquées par le filtre post-génération) : les listes étant triées de la plus récente à la
-// plus ancienne, le modèle voit les interdictions les plus utiles.
-const MAX_PROMPT_EXCLUDE = 150
-// Dernier recours de generateRound : l'exclusion par réponse est relâchée pour l'historique
-// lointain, mais les réponses les plus récentes (début des listes, ordonnées de la plus récente
-// à la plus ancienne) restent interdites — un doublon d'une partie ou d'un défi tout juste
-// joués serait flagrant.
-const FALLBACK_RECENT_ANSWERS = 40
-// Nombre max de questions demandées en un seul appel CLI : au-delà, un gros lot (ex. 30
-// questions) prend trop de temps à produire par le modèle et risque le timeout/la troncature.
-const CHUNK_SIZE = 10
-// Process `claude` simultanés autorisés sur tout le serveur (remplace l'ancienne sérialisation
-// stricte, qui forçait un seul appel à la fois même entre parties différentes). Le lancement
-// d'une partie plateau déclenche 6 appels d'un coup (5 pools de thème + 1 lot de runs) : la
-// limite doit les couvrir pour éviter une seconde vague qui double le temps de préparation.
-const MAX_CONCURRENT_CLAUDE = 6
-
-// Modèle imposé à la CLI : sans --model, elle utilise le modèle par défaut de la config
-// utilisateur (potentiellement le plus puissant/lent, ex. Fable) — inadapté à la génération de
-// questions, où Sonnet suffit largement et répond en ~15 s au lieu de plusieurs minutes.
-const CLAUDE_MODEL = process.env.QUIZ_CLAUDE_MODEL || 'claude-sonnet-5'
+export { DOMAINS, FALLBACK_DOMAIN }
 
 // Normalise pour comparaison (accents/casse/espaces), sans toucher à la ponctuation
 // interne (ex. les "|" et "_" d'un factKey restent intacts).

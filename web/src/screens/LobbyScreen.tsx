@@ -13,6 +13,14 @@ export default function LobbyScreen({ state, isHost, onStart }: Props) {
       <div>
         <p className="text-sm tracking-widest text-slate-400 uppercase">Salle d’attente</p>
         <h2 className="mt-1 text-xl font-semibold text-slate-100">{state.theme}</h2>
+        {state.mode === 'board' && state.boardSize !== undefined && (
+          <p className="mt-1 text-xs text-slate-400">Plateau de {state.boardSize} cases</p>
+        )}
+        {state.mode === 'clock' && state.clockInitialMs !== undefined && (
+          <p className="mt-1 text-xs text-slate-400">
+            ⏱️ Mode Chrono — {Math.round(state.clockInitialMs / 1000)} s de banque de temps par joueur
+          </p>
+        )}
         {state.mode === 'board' && state.boardThemes && (
           <div className="mt-2 flex flex-wrap justify-center gap-1.5">
             {state.boardThemes.map((t) => {

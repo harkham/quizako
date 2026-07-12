@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
+import { ADMIN_DB_PAGE_SIZE as DB_PAGE_SIZE } from '../config'
 import { useAuth } from '../auth'
 import PageTransition from '../components/PageTransition'
 import GlassCard from '../components/GlassCard'
@@ -148,8 +149,6 @@ function DuplicateSection({ title, hint, groups }: { title: string; hint: string
 type DbColumn = { name: string; type: string; pk: boolean }
 type DbTable = { name: string; rowCount: number; columns: DbColumn[] }
 type DbRows = { columns: DbColumn[]; rows: Record<string, unknown>[]; total: number; limit: number; offset: number }
-
-const DB_PAGE_SIZE = 50
 
 function CellValue({ value }: { value: unknown }) {
   if (value === null || value === undefined) return <span className="text-slate-600 italic">null</span>

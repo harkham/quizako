@@ -5,17 +5,14 @@ import { isMatch } from './matching.js'
 import { getAnswerTolerance } from './settings.js'
 import { generateQuestions, type ExcludeHistory } from './generation.js'
 
-const NUM_QUESTIONS = 10
-const DEFAULT_THEME = 'Culture générale'
-// Fenêtre d'anti-répétition : on interdit au défi du jour de retomber sur des faits/réponses
-// déjà servis par les défis précédents ou par les parties classiques récentes.
-const EXCLUDE_LIMIT = 200
-// Timer par question : anti-triche pour empêcher d'aller chercher la réponse ailleurs (téléphone…).
-// Le client affiche un compte à rebours de 20 s ; passé ce délai la question est marquée fausse.
-const QUESTION_LIMIT_MS = 20_000
-// Marge de tolérance côté serveur : couvre la latence réseau et le décalage de rendu entre le
-// moment où le serveur horodate le début (POST /start) et l'affichage réel côté client.
-const SERVER_GRACE_MS = 2_000
+// Constantes du défi quotidien déplacées dans config.ts (préfixe DAILY_).
+import {
+  DAILY_NUM_QUESTIONS as NUM_QUESTIONS,
+  DAILY_DEFAULT_THEME as DEFAULT_THEME,
+  DAILY_EXCLUDE_LIMIT as EXCLUDE_LIMIT,
+  DAILY_QUESTION_LIMIT_MS as QUESTION_LIMIT_MS,
+  DAILY_SERVER_GRACE_MS as SERVER_GRACE_MS,
+} from './config.js'
 
 type LeaderboardRow = { userId: number; pseudo: string; avatar: string; correctCount: number; totalMs: number }
 

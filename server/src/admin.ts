@@ -4,9 +4,12 @@ import { userFromRequest } from './auth.js'
 import { normalizeText } from './generation.js'
 import { getAnswerTolerance, setAnswerTolerance } from './settings.js'
 
-const SEARCH_LIMIT = 100
-const DB_ROWS_LIMIT_MAX = 200
-const DB_ROWS_LIMIT_DEFAULT = 50
+// Limites du panneau d'admin déplacées dans config.ts (préfixe ADMIN_).
+import {
+  ADMIN_SEARCH_LIMIT as SEARCH_LIMIT,
+  ADMIN_DB_ROWS_LIMIT_MAX as DB_ROWS_LIMIT_MAX,
+  ADMIN_DB_ROWS_LIMIT_DEFAULT as DB_ROWS_LIMIT_DEFAULT,
+} from './config.js'
 
 // Colonnes jamais renvoyées en clair par le navigateur de base (secrets d'authentification).
 const MASKED_COLUMNS = new Set(['password_hash', 'token'])

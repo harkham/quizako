@@ -3,8 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { socket } from '../socket'
 import type { Player } from '../screens/types'
 import Avatar from './Avatar'
-
-const LIFETIME_MS = 3000
+import { ELIMINATION_TOAST_MS as LIFETIME_MS } from '../config'
 
 type Entry = { id: number; pseudo: string; avatar: string }
 

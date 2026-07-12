@@ -7,6 +7,7 @@ import { buildApp } from './app.js'
 import { GameManager } from './gameManager.js'
 import { attachSockets } from './sockets.js'
 import { generateQuestions, generateAwards } from './generation.js'
+import { DEFAULT_DB_PATH, DEFAULT_PORT } from './config.js'
 
 // Filet de sécurité : une promesse rejetée non gérée (génération, timers de partie…) ne doit pas
 // tuer le serveur en silence — on logge la stack et on continue. Une exception synchrone non
@@ -20,7 +21,7 @@ process.on('uncaughtException', (err) => {
   process.exit(1)
 })
 
-const db = openDb(process.env.DB_PATH ?? './quiz.db')
+const db = openDb(process.env.DB_PATH ?? DEFAULT_DB_PATH)
 const app = buildApp(db)
 const manager = new GameManager(db, { generate: generateQuestions, generateAwards })
 attachSockets(app, db, manager)
@@ -36,7 +37,7 @@ if (existsSync(publicDir)) {
   })
 }
 
-const port = Number(process.env.PORT ?? 3000)
+const port = Number(process.env.PORT ?? DEFAULT_PORT)
 app
   .listen({ port, host: '0.0.0.0' })
   .then(() => console.log(`Quiz démarré sur le port ${port}`))
