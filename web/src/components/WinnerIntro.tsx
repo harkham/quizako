@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { motion } from 'motion/react'
+import { m } from 'motion/react'
 import confetti from 'canvas-confetti'
 import Avatar from './Avatar'
 import { ding } from '../sound'
@@ -17,22 +17,22 @@ function StarGain({ streak }: { streak: number }) {
           ⭐
         </span>
       ))}
-      <motion.span
+      <m.span
         initial={{ scale: 0, rotate: -160, opacity: 0 }}
         animate={{ scale: [0, 1.5, 1], rotate: 0, opacity: 1 }}
         transition={{ delay: STAR_POP_DELAY_MS / 1000, duration: 0.6, ease: 'backOut' }}
         className="text-2xl"
       >
         ⭐
-      </motion.span>
-      <motion.span
+      </m.span>
+      <m.span
         initial={{ opacity: 0, y: 0 }}
         animate={{ opacity: [0, 1, 0], y: -28 }}
         transition={{ delay: STAR_POP_DELAY_MS / 1000, duration: 1.1 }}
         className="absolute -top-1 -right-5 text-sm font-bold text-emerald-400"
       >
         +1
-      </motion.span>
+      </m.span>
     </div>
   )
 }
@@ -50,30 +50,30 @@ export default function WinnerIntro({ winners, onDone }: Props) {
   }, [onDone])
 
   return (
-    <motion.div
+    <m.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-8 bg-night/95 backdrop-blur-md"
     >
-      <motion.p
+      <m.p
         initial={{ opacity: 0, y: -12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.1 }}
         className="font-display text-sm tracking-[0.3em] text-gold uppercase"
       >
         🏆 Victoire !
-      </motion.p>
+      </m.p>
       <div className="flex flex-wrap items-center justify-center gap-10">
         {winners.map((w, i) => (
-          <motion.div
+          <m.div
             key={w.userId}
             initial={{ scale: 0.3, opacity: 0, y: 30 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
             transition={{ delay: 0.2 + i * 0.12, type: 'spring', stiffness: 200, damping: 15 }}
             className="flex flex-col items-center gap-3"
           >
-            <motion.div
+            <m.div
               animate={{
                 boxShadow: [
                   '0 0 0px rgba(250,204,21,0)',
@@ -85,12 +85,12 @@ export default function WinnerIntro({ winners, onDone }: Props) {
               className="rounded-full"
             >
               <Avatar seed={w.avatar} size={104} />
-            </motion.div>
+            </m.div>
             <p className="font-display text-xl font-black tracking-widest text-white uppercase">{w.pseudo}</p>
             <StarGain streak={w.winStreak} />
-          </motion.div>
+          </m.div>
         ))}
       </div>
-    </motion.div>
+    </m.div>
   )
 }

@@ -1,5 +1,5 @@
 import type { FormEvent, Ref } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
 import GlassCard from '../components/GlassCard'
 import NeonButton from '../components/NeonButton'
 import NeonInput from '../components/NeonInput'
@@ -66,7 +66,7 @@ export default function ClockScreen({
     <GlassCard glow="cyan" className="relative flex flex-col items-center gap-6 overflow-hidden py-8">
       <AnimatePresence>
         {paused && (
-          <motion.div
+          <m.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -74,7 +74,7 @@ export default function ClockScreen({
           >
             <span className="text-4xl">⏸️</span>
             <p className="font-display text-lg font-bold text-slate-200">Chrono en pause — nouvelles questions en route…</p>
-          </motion.div>
+          </m.div>
         )}
       </AnimatePresence>
 
@@ -121,7 +121,7 @@ export default function ClockScreen({
 
       <CircularTimer remainingMs={remainingMs} totalMs={initialMs} />
 
-      <motion.h2
+      <m.h2
         key={clock.question?.idx ?? 'wait'}
         initial={{ opacity: 0, x: 30 }}
         animate={{ opacity: 1, x: 0 }}
@@ -129,7 +129,7 @@ export default function ClockScreen({
         className="max-w-xl text-center text-2xl font-semibold text-balance"
       >
         {clock.question?.text ?? '…'}
-      </motion.h2>
+      </m.h2>
 
       {myTurn && clock.question !== undefined && (
         <form onSubmit={onSubmit} className="flex w-full max-w-md flex-col gap-3 sm:flex-row">

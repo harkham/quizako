@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { motion, useReducedMotion, type Variants } from 'motion/react'
+import { m, useReducedMotion, type Variants } from 'motion/react'
 import { emitAck } from '../socket'
 import GlassCard from '../components/GlassCard'
 import NeonButton from '../components/NeonButton'
@@ -35,7 +35,7 @@ function TiltCard({ glow, children }: { glow: 'violet' | 'cyan'; children: React
       : 'hover:shadow-[0_0_24px_2px_rgb(34_211_238/0.35)]'
 
   return (
-    <motion.div
+    <m.div
       variants={item}
       whileHover={reduced ? undefined : { scale: 1.02 }}
       transition={{ type: 'spring', stiffness: 200, damping: 20 }}
@@ -43,7 +43,7 @@ function TiltCard({ glow, children }: { glow: 'violet' | 'cyan'; children: React
       <GlassCard glow={glow} className={`flex h-full flex-col transition-shadow duration-300 ${hoverGlow}`}>
         {children}
       </GlassCard>
-    </motion.div>
+    </m.div>
   )
 }
 
@@ -165,7 +165,7 @@ export default function Home() {
   }
 
   return (
-    <motion.div
+    <m.div
       variants={container}
       initial="hidden"
       animate="show"
@@ -178,15 +178,15 @@ export default function Home() {
           aria-hidden
           className="absolute top-1/2 left-1/2 -z-10 h-48 w-[36rem] max-w-full -translate-x-1/2 -translate-y-1/2 rounded-full bg-neon-violet/25 blur-[90px] animate-halo-pulse"
         />
-        <motion.h1
+        <m.h1
           variants={item}
           className="animate-gradient-shift bg-gradient-to-r from-neon-violet via-neon-cyan to-neon-pink bg-[length:200%_auto] bg-clip-text font-display text-6xl font-black tracking-[0.2em] text-transparent select-none sm:text-8xl"
         >
           Quizako
-        </motion.h1>
-        <motion.p variants={item} className="mt-5 text-lg text-slate-300 sm:text-xl">
+        </m.h1>
+        <m.p variants={item} className="mt-5 text-lg text-slate-300 sm:text-xl">
           Défie tes amis en direct — crée une partie ou rejoins-en une.
-        </motion.p>
+        </m.p>
       </section>
 
       {error && <p className="mb-4 text-center text-sm text-rose-400">{error}</p>}
@@ -464,6 +464,6 @@ export default function Home() {
           </form>
         </TiltCard>
       </div>
-    </motion.div>
+    </m.div>
   )
 }

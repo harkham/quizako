@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { animate, motion, useMotionValue, useMotionValueEvent, useTransform } from 'motion/react'
+import { animate, m, useMotionValue, useMotionValueEvent, useTransform } from 'motion/react'
 import Avatar from './Avatar'
 import LevelBadge from './LevelBadge'
 import { levelFromXp } from '../level'
@@ -37,26 +37,26 @@ export default function LevelProgressBar({ pseudo, avatar, xpBefore, xpAfter }: 
           <span className="truncate font-medium">{pseudo}</span>
           <span className="flex shrink-0 items-center gap-2">
             {level > before.level && (
-              <motion.span
+              <m.span
                 initial={{ opacity: 0, scale: 0.8 }}
                 animate={{ opacity: 1, scale: 1 }}
                 className="font-semibold text-neon-cyan"
               >
                 Niveau supérieur ! 🎉
-              </motion.span>
+              </m.span>
             )}
             {gained > 0 && (
-              <motion.span
+              <m.span
                 className="font-display font-semibold text-neon-violet"
                 style={{ opacity: remainingOpacity }}
               >
                 {remaining}
-              </motion.span>
+              </m.span>
             )}
           </span>
         </div>
         <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-white/10">
-          <motion.div
+          <m.div
             className="h-full rounded-full bg-gradient-to-r from-neon-cyan to-neon-violet"
             style={{ width }}
           />

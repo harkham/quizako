@@ -1,5 +1,5 @@
 import type { FormEvent, Ref } from 'react'
-import { motion } from 'motion/react'
+import { m } from 'motion/react'
 import GlassCard from '../components/GlassCard'
 import NeonButton from '../components/NeonButton'
 import NeonInput from '../components/NeonInput'
@@ -79,7 +79,7 @@ export default function QuestionScreen({
           : `Question ${question.index + 1} / ${question.total}`}
       </p>
       <CircularTimer remainingMs={remainingMs} totalMs={totalMs} />
-      <motion.h2
+      <m.h2
         key={question.index}
         initial={{ opacity: 0, x: 40 }}
         animate={{ opacity: 1, x: 0 }}
@@ -87,7 +87,7 @@ export default function QuestionScreen({
         className="max-w-xl text-center text-2xl font-semibold text-balance"
       >
         {question.text}
-      </motion.h2>
+      </m.h2>
       {(jokerAvailable || extraTimeAvailable || loneWolfAvailable) && !isEliminated && !answered && (
         <div className="flex flex-col items-center gap-1">
           <div className="flex flex-wrap justify-center gap-2">
@@ -137,14 +137,14 @@ export default function QuestionScreen({
         <p className="text-sm text-slate-400">💀 Tu es éliminé — spectateur</p>
       ) : answered ? (
         <div className="flex flex-col items-center gap-2 py-2">
-          <motion.div
+          <m.div
             initial={{ scale: 0 }}
             animate={{ scale: 1 }}
             transition={{ type: 'spring', stiffness: 300, damping: 16 }}
             className="text-3xl"
           >
             📨
-          </motion.div>
+          </m.div>
           <p className="text-sm text-slate-400">
             Réponse envoyée — {answeredCount}/{playerCount} ont répondu
           </p>

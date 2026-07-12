@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { motion, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from 'motion/react'
 import { diceTumble } from '../sound'
 
 type Props = {
@@ -109,7 +109,7 @@ export default function Dice3D({ result, rollToken, onRollComplete, size = 'lg' 
 
   return (
     <div style={{ width: dim, height: dim, perspective: dim * 6 }} className="shrink-0">
-      <motion.div
+      <m.div
         className="relative"
         style={{ width: dim, height: dim, transformStyle: 'preserve-3d' }}
         animate={{ rotateX: rotation.x, rotateY: rotation.y }}
@@ -128,7 +128,7 @@ export default function Dice3D({ result, rollToken, onRollComplete, size = 'lg' 
         {faces.map((f) => (
           <Face key={f.value} value={f.value} transform={f.transform} size={dim} />
         ))}
-      </motion.div>
+      </m.div>
     </div>
   )
 }

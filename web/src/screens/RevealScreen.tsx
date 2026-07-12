@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { motion } from 'motion/react'
+import { m } from 'motion/react'
 import GlassCard from '../components/GlassCard'
 import NeonButton from '../components/NeonButton'
 import AnimatedNumber from '../components/AnimatedNumber'
@@ -55,16 +55,16 @@ export default function RevealScreen({ result, votes, myUserId, isHost, playerLi
       <div className="flex flex-col gap-5">
         <GlassCard glow="cyan" className="text-center">
           <p className="text-sm tracking-widest text-slate-400 uppercase">La réponse était</p>
-          <motion.h2
+          <m.h2
             initial={{ opacity: 0, scale: 0.7, filter: 'blur(8px)' }}
             animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
             transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
             className="mt-2 font-display text-3xl font-black text-neon-cyan"
           >
             {result.answer}
-          </motion.h2>
+          </m.h2>
           {result.fastest && (
-            <motion.p
+            <m.p
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.5 }}
@@ -74,12 +74,12 @@ export default function RevealScreen({ result, votes, myUserId, isHost, playerLi
               <Avatar seed={result.fastest.avatar} size={18} className="mx-1 align-middle" />
               <span className="font-semibold">{result.fastest.pseudo}</span>{' '}
               ({(result.fastest.responseMs / 1000).toFixed(1).replace('.', ',')} s)
-            </motion.p>
+            </m.p>
           )}
         </GlassCard>
 
         {myCombo && (
-          <motion.div
+          <m.div
             initial={{ opacity: 0, scale: 0.6, y: 10 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             transition={{ type: 'spring', stiffness: 320, damping: 15, delay: 0.35 }}
@@ -93,12 +93,12 @@ export default function RevealScreen({ result, votes, myUserId, isHost, playerLi
               Bonus de combo <span className="font-bold text-white">+{myCombo.bonus}</span> pts — total{' '}
               <span className="font-display font-bold text-neon-cyan">+{myCombo.points}</span> pts !
             </p>
-          </motion.div>
+          </m.div>
         )}
 
         <GlassCard className="flex flex-col gap-2">
           {result.results.map((r, i) => (
-            <motion.div
+            <m.div
               key={r.userId}
               initial={{ opacity: 0, x: -24 }}
               animate={{ opacity: 1, x: 0 }}
@@ -129,7 +129,7 @@ export default function RevealScreen({ result, votes, myUserId, isHost, playerLi
                 {r.points > 0 ? '+' : ''}
                 {r.points}
               </span>
-            </motion.div>
+            </m.div>
           ))}
         </GlassCard>
 
@@ -167,7 +167,7 @@ export default function RevealScreen({ result, votes, myUserId, isHost, playerLi
         })}
 
         {isHost && votes.length === 0 && (
-          <motion.div
+          <m.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={{ delay: 1.2 }}
@@ -176,7 +176,7 @@ export default function RevealScreen({ result, votes, myUserId, isHost, playerLi
             <NeonButton size="lg" onClick={onNext}>
               {result.isLast ? '🏆 Voir le podium' : 'Question suivante →'}
             </NeonButton>
-          </motion.div>
+          </m.div>
         )}
       </div>
 
@@ -193,7 +193,7 @@ export default function RevealScreen({ result, votes, myUserId, isHost, playerLi
           const finalEntry = result.ranking.find((x) => x.userId === r.userId)!
           const prevScore = finalEntry.score - (pointsByUser.get(r.userId) ?? 0)
           return (
-            <motion.div
+            <m.div
               key={r.userId}
               layout
               transition={{ type: 'spring', stiffness: 300, damping: 28 }}
@@ -216,7 +216,7 @@ export default function RevealScreen({ result, votes, myUserId, isHost, playerLi
               <span className="font-display font-bold text-slate-200">
                 <AnimatedNumber from={prevScore} value={finalEntry.score} /> pts
               </span>
-            </motion.div>
+            </m.div>
           )
         })}
       </GlassCard>

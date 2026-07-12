@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { motion, useMotionValue, useReducedMotion, useSpring, useTime, useTransform, type MotionValue } from 'motion/react'
+import { m, useMotionValue, useReducedMotion, useSpring, useTime, useTransform, type MotionValue } from 'motion/react'
 
 type Kind = 'q' | 'bang' | 'bulb' | 'bolt' | 'spark'
 type Depth = 'far' | 'mid' | 'near'
@@ -100,7 +100,7 @@ function Glyph({ item }: { item: Item }) {
 
 function Layer({ depth, x, y }: { depth: Depth; x: MotionValue<number>; y: MotionValue<number> }) {
   return (
-    <motion.div style={{ x, y }} className={`absolute inset-0 ${DEPTH_CLASS[depth]}`}>
+    <m.div style={{ x, y }} className={`absolute inset-0 ${DEPTH_CLASS[depth]}`}>
       {ITEMS.filter((it) => it.depth === depth).map((it, i) => (
         <span
           key={i}
@@ -117,7 +117,7 @@ function Layer({ depth, x, y }: { depth: Depth; x: MotionValue<number>; y: Motio
           <Glyph item={it} />
         </span>
       ))}
-    </motion.div>
+    </m.div>
   )
 }
 

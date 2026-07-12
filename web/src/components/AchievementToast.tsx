@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
 import { socket } from '../socket'
 import { fanfare } from '../sound'
 import Avatar from './Avatar'
@@ -44,7 +44,7 @@ export default function AchievementToast() {
     <div className="pointer-events-none fixed right-6 bottom-6 z-10 flex flex-col items-end gap-2" aria-hidden>
       <AnimatePresence>
         {entries.map((e) => (
-          <motion.div
+          <m.div
             key={e.id}
             initial={{ opacity: 0, x: 40, scale: 0.8 }}
             animate={{ opacity: 1, x: 0, scale: 1 }}
@@ -58,7 +58,7 @@ export default function AchievementToast() {
               <Avatar seed={e.avatar} size={22} />
               <strong>{e.pseudo}</strong> — {e.label}
             </div>
-          </motion.div>
+          </m.div>
         ))}
       </AnimatePresence>
     </div>

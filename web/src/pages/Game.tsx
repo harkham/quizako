@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
 import { socket, emitAck } from '../socket'
 import { useAuth } from '../auth'
 import { tick, ding, fanfare, combo, buzz, runEndHorn, isMuted, setMuted } from '../sound'
@@ -945,7 +945,7 @@ export default function Game() {
       </div>
 
       <AnimatePresence mode="wait">
-        <motion.div
+        <m.div
           key={screenKey}
           initial={{ opacity: 0, y: 28, scale: 0.985 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -1106,7 +1106,7 @@ export default function Game() {
               onHome={() => navigate('/')}
             />
           )}
-        </motion.div>
+        </m.div>
       </AnimatePresence>
 
       <ReactionOverlay />

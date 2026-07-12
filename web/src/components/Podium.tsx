@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { motion } from 'motion/react'
+import { m } from 'motion/react'
 import confetti from 'canvas-confetti'
 import AnimatedNumber from './AnimatedNumber'
 import AvatarWithLevel from './AvatarWithLevel'
@@ -58,7 +58,7 @@ export default function Podium({ ranking }: { ranking: RankingEntry[] }) {
           const cfg = STEP[Math.min(rank, 3) as 1 | 2 | 3]
           return (
             <div key={rank} className="flex min-w-0 w-20 flex-col items-center gap-2 sm:w-36">
-              <motion.div
+              <m.div
                 initial={{ opacity: 0, y: 16 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: cfg.delay + 0.35 }}
@@ -93,15 +93,15 @@ export default function Podium({ ranking }: { ranking: RankingEntry[] }) {
                     </div>
                   ))}
                 </div>
-              </motion.div>
-              <motion.div
+              </m.div>
+              <m.div
                 initial={{ scaleY: 0 }}
                 animate={{ scaleY: 1 }}
                 transition={{ delay: cfg.delay, type: 'spring', stiffness: 160, damping: 20 }}
                 className={`w-full origin-bottom rounded-t-xl border border-b-0 bg-gradient-to-t from-white/5 to-white/15 ${cfg.height} ${cfg.glow} flex items-start justify-center pt-3`}
               >
                 <span className={`font-display text-2xl font-black ${cfg.color}`}>{rank}</span>
-              </motion.div>
+              </m.div>
             </div>
           )
         })}
@@ -109,7 +109,7 @@ export default function Podium({ ranking }: { ranking: RankingEntry[] }) {
       {otherRanks.length > 0 && (
         <div className="flex w-full max-w-sm flex-col gap-1.5">
           {otherRanks.flatMap((rank) => groups.get(rank)!).map((p, i) => (
-            <motion.div
+            <m.div
               key={p.userId}
               initial={{ opacity: 0, x: -16 }}
               animate={{ opacity: 1, x: 0 }}
@@ -125,7 +125,7 @@ export default function Podium({ ranking }: { ranking: RankingEntry[] }) {
                   ? `${p.correctCount} ${p.correctCount > 1 ? 'bonnes réponses' : 'bonne réponse'}`
                   : `${p.score.toLocaleString('fr-FR')} pts`}
               </span>
-            </motion.div>
+            </m.div>
           ))}
         </div>
       )}
@@ -134,7 +134,7 @@ export default function Podium({ ranking }: { ranking: RankingEntry[] }) {
           .slice()
           .sort((a, b) => a.rank - b.rank)
           .map((entry, i) => (
-            <motion.div
+            <m.div
               key={entry.userId}
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
@@ -146,7 +146,7 @@ export default function Podium({ ranking }: { ranking: RankingEntry[] }) {
                 xpBefore={entry.xpBefore}
                 xpAfter={entry.xpAfter}
               />
-            </motion.div>
+            </m.div>
           ))}
       </div>
     </div>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
 import { socket } from '../socket'
 import Avatar from './Avatar'
 import { FORFEIT_TOAST_MS as LIFETIME_MS } from '../config'
@@ -28,7 +28,7 @@ export default function ForfeitToast() {
     <div className="pointer-events-none fixed inset-x-0 top-32 z-10 flex flex-col items-center gap-2" aria-hidden>
       <AnimatePresence>
         {entries.map((e) => (
-          <motion.div
+          <m.div
             key={e.id}
             initial={{ opacity: 0, y: -16, scale: 0.9 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -38,7 +38,7 @@ export default function ForfeitToast() {
           >
             🚪 <Avatar seed={e.avatar} size={18} /> {e.pseudo} a quitté la fenêtre —{' '}
             {e.penalty === 'lose_heart' ? '−1 ❤️ et −200 points' : '-200 points'}
-          </motion.div>
+          </m.div>
         ))}
       </AnimatePresence>
     </div>

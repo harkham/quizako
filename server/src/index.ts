@@ -28,7 +28,17 @@ attachSockets(app, db, manager)
 
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public')
 if (existsSync(publicDir)) {
-  app.register(fastifyStatic, { root: publicDir })
+  app.register(fastifyStatic, {
+    root: publicDir,
+    preCompressed: true,
+    cacheControl: false,
+    setHeaders(res, path) {
+      // Les assets Vite sont hashés dans leur nom : cache immuable. Le reste (index.html…)
+      // doit être revalidé pour que les déploiements soient pris en compte.
+      if (path.includes('/assets/')) res.setHeader('cache-control', 'public, max-age=31536000, immutable')
+      else res.setHeader('cache-control', 'no-cache')
+    },
+  })
   app.setNotFoundHandler((req, reply) => {
     if (req.url.startsWith('/api/') || req.url.startsWith('/socket.io/')) {
       return reply.code(404).send({ error: 'Introuvable.' })

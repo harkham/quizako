@@ -1,20 +1,26 @@
-import type { ReactNode } from 'react'
+import { lazy, Suspense, type ReactNode } from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { LazyMotion } from 'motion/react'
 import { AuthProvider, useAuth } from './auth'
 import Background from './components/Background'
 import AppBar from './components/AppBar'
 import Loading from './components/Loading'
 import Login from './pages/Login'
-import Register from './pages/Register'
 import Home from './pages/Home'
-import Game from './pages/Game'
-import Profile from './pages/Profile'
-import Leaderboard from './pages/Leaderboard'
-import History from './pages/History'
-import Practice from './pages/Practice'
-import Daily from './pages/Daily'
-import Admin from './pages/Admin'
-import BoardPreview from './pages/__BoardPreview'
+
+const Register = lazy(() => import('./pages/Register'))
+const Game = lazy(() => import('./pages/Game'))
+const Profile = lazy(() => import('./pages/Profile'))
+const Leaderboard = lazy(() => import('./pages/Leaderboard'))
+const History = lazy(() => import('./pages/History'))
+const Practice = lazy(() => import('./pages/Practice'))
+const Daily = lazy(() => import('./pages/Daily'))
+const Admin = lazy(() => import('./pages/Admin'))
+const BoardPreview = lazy(() => import('./pages/__BoardPreview'))
+
+// domAnimation est chargé en async : les composants <m.*> rendent leur état initial
+// statiquement puis s'animent dès que le chunk de features arrive.
+const loadMotionFeatures = () => import('./motionFeatures').then((mod) => mod.default)
 
 function Layout({ children }: { children: ReactNode }) {
   return (
@@ -34,25 +40,29 @@ function Private({ children }: { children: ReactNode }) {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
-        <Background />
-        <div className="min-h-screen pt-4">
-          <Routes>
-            <Route path="/login" element={<Login />} />
-            <Route path="/register" element={<Register />} />
-            <Route path="/" element={<Private><Home /></Private>} />
-            <Route path="/game/:code" element={<Private><Game /></Private>} />
-            <Route path="/profile" element={<Private><Profile /></Private>} />
-            <Route path="/leaderboard" element={<Private><Leaderboard /></Private>} />
-            <Route path="/history" element={<Private><History /></Private>} />
-            <Route path="/practice" element={<Private><Practice /></Private>} />
-            <Route path="/daily" element={<Private><Daily /></Private>} />
-            <Route path="/admin" element={<Private><Admin /></Private>} />
-            <Route path="/__board-preview" element={<BoardPreview />} />
-          </Routes>
-        </div>
-      </BrowserRouter>
-    </AuthProvider>
+    <LazyMotion features={loadMotionFeatures} strict>
+      <AuthProvider>
+        <BrowserRouter>
+          <Background />
+          <div className="min-h-screen pt-4">
+            <Suspense fallback={<Loading />}>
+              <Routes>
+                <Route path="/login" element={<Login />} />
+                <Route path="/register" element={<Register />} />
+                <Route path="/" element={<Private><Home /></Private>} />
+                <Route path="/game/:code" element={<Private><Game /></Private>} />
+                <Route path="/profile" element={<Private><Profile /></Private>} />
+                <Route path="/leaderboard" element={<Private><Leaderboard /></Private>} />
+                <Route path="/history" element={<Private><History /></Private>} />
+                <Route path="/practice" element={<Private><Practice /></Private>} />
+                <Route path="/daily" element={<Private><Daily /></Private>} />
+                <Route path="/admin" element={<Private><Admin /></Private>} />
+                <Route path="/__board-preview" element={<BoardPreview />} />
+              </Routes>
+            </Suspense>
+          </div>
+        </BrowserRouter>
+      </AuthProvider>
+    </LazyMotion>
   )
 }

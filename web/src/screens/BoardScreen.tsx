@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { AnimatePresence, m, useReducedMotion } from 'motion/react'
 import GlassCard from '../components/GlassCard'
 import NeonButton from '../components/NeonButton'
 import NeonInput from '../components/NeonInput'
@@ -154,7 +154,7 @@ function GoldRain({ show }: { show: boolean }) {
   return (
     <div className="pointer-events-none absolute inset-0 z-50 overflow-hidden" aria-hidden>
       {Array.from({ length: 16 }, (_, i) => (
-        <motion.span
+        <m.span
           key={i}
           className="absolute text-xl"
           style={{ left: `${(i * 37) % 100}%` }}
@@ -163,7 +163,7 @@ function GoldRain({ show }: { show: boolean }) {
           transition={{ duration: 1.1 + (i % 5) * 0.1, delay: i * 0.05, ease: 'easeIn' }}
         >
           💰
-        </motion.span>
+        </m.span>
       ))}
     </div>
   )
@@ -177,7 +177,7 @@ function ParticleBurst({ show, color }: { show: boolean; color: string }) {
       {Array.from({ length: 10 }, (_, i) => {
         const angle = (i / 10) * Math.PI * 2
         return (
-          <motion.span
+          <m.span
             key={i}
             className="absolute h-2 w-2 rounded-full"
             style={{ background: color, boxShadow: `0 0 8px ${color}` }}
@@ -244,7 +244,7 @@ function EffectOverlay({
     )
 
   return (
-    <motion.div
+    <m.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -252,7 +252,7 @@ function EffectOverlay({
     >
       <div className="absolute inset-0" style={{ background: 'rgba(10,10,20,0.6)', backdropFilter: 'blur(3px)' }} />
 
-      <motion.div
+      <m.div
         aria-hidden
         className="absolute border-2"
         style={{
@@ -269,7 +269,7 @@ function EffectOverlay({
       />
 
       <div className="absolute inset-0 flex items-center justify-center p-3">
-        <motion.div
+        <m.div
           initial={{ scale: 0.7, y: 16, opacity: 0 }}
           animate={{ scale: 1, y: 0, opacity: 1 }}
           transition={{ type: 'spring', stiffness: 300, damping: 20 }}
@@ -290,7 +290,7 @@ function EffectOverlay({
             </div>
           )}
 
-          <motion.span
+          <m.span
             className="text-5xl sm:text-6xl"
             style={{ filter: `drop-shadow(0 0 14px ${meta.glow})` }}
             initial={{ scale: 0, rotate: -20 }}
@@ -300,14 +300,14 @@ function EffectOverlay({
             aria-label={meta.label}
           >
             {meta.icon}
-          </motion.span>
+          </m.span>
 
           <span className="font-display text-sm font-bold tracking-widest uppercase" style={{ color: meta.color }}>
             {meta.label}
           </span>
 
           {showDelta && (
-            <motion.span
+            <m.span
               className="font-display text-4xl font-bold sm:text-5xl"
               style={{ color: deltaColor, textShadow: `0 0 18px ${deltaColor}` }}
               initial={{ scale: 0.4, opacity: 0 }}
@@ -316,7 +316,7 @@ function EffectOverlay({
             >
               {gain ? '+' : '−'}
               {secs}s
-            </motion.span>
+            </m.span>
           )}
 
           <p className="mt-1 flex flex-wrap items-center justify-center gap-1.5 text-sm text-slate-200 sm:text-base">
@@ -338,9 +338,9 @@ function EffectOverlay({
               <>{name(player, '#22d3ee')} perd {secs} secondes de temps de jeu</>
             )}
           </p>
-        </motion.div>
+        </m.div>
       </div>
-    </motion.div>
+    </m.div>
   )
 }
 
@@ -408,14 +408,14 @@ function BoardQuizOverlay({
     : undefined
 
   return (
-    <motion.div
+    <m.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       className="absolute inset-0 z-50 flex items-center justify-center p-4"
       style={{ background: 'rgba(10,10,20,0.72)', backdropFilter: 'blur(6px)' }}
     >
-      <motion.div
+      <m.div
         initial={{ scale: 0.85, y: 18, opacity: 0 }}
         animate={{ scale: 1, y: 0, opacity: 1 }}
         transition={{ type: 'spring', stiffness: 260, damping: 22 }}
@@ -526,8 +526,8 @@ function BoardQuizOverlay({
             )}
           </>
         )}
-      </motion.div>
-    </motion.div>
+      </m.div>
+    </m.div>
   )
 }
 
@@ -635,7 +635,7 @@ export default function BoardScreen({
           <div className="text-center xl:col-start-2 xl:row-start-1">
             <p className="font-display text-xs font-bold tracking-widest text-slate-400 uppercase">Phase plateau</p>
             <AnimatePresence mode="wait">
-              <motion.h2
+              <m.h2
                 key={activeUserId}
                 initial={{ opacity: 0, y: -8 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -644,7 +644,7 @@ export default function BoardScreen({
               >
                 {activePlayer && <Avatar seed={activePlayer.avatar} size={26} />}
                 Au tour de <span className="text-neon-cyan">{activePlayer?.pseudo ?? '…'}</span>
-              </motion.h2>
+              </m.h2>
             </AnimatePresence>
             {isMyTurn && board.deadline && stage === 'idle' && quiz === null && (
               <p className="mt-1 text-xs text-slate-500">Lance sous {Math.ceil(remaining / 1000)}s ou le serveur lance pour toi</p>
@@ -658,7 +658,7 @@ export default function BoardScreen({
             ref={boardWrapRef}
             className="relative w-full overflow-x-auto pb-2 xl:col-start-1 xl:row-span-3 xl:row-start-1 xl:pb-0"
           >
-        <motion.div
+        <m.div
           key={shakeKey}
           animate={shakeKey > 0 ? { x: [0, -6, 5, -4, 3, 0] } : {}}
           transition={{ duration: 0.4 }}
@@ -698,14 +698,14 @@ export default function BoardScreen({
 
             {stage === 'mystery' && (
               <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center">
-                <motion.div
+                <m.div
                   initial={{ rotateY: 0, scale: 0.6, opacity: 0 }}
                   animate={{ rotateY: [0, 180, 360, 540], scale: 1, opacity: 1 }}
                   transition={{ duration: MYSTERY_SUSPENSE_MS / 1000, ease: 'easeInOut' }}
                   className="flex h-24 w-20 items-center justify-center rounded-xl border border-neon-violet/60 bg-night-soft text-5xl shadow-glow-violet"
                 >
                   ❓
-                </motion.div>
+                </m.div>
               </div>
             )}
 
@@ -730,7 +730,7 @@ export default function BoardScreen({
               )}
             </AnimatePresence>
           </div>
-        </motion.div>
+        </m.div>
       </div>
 
           <div className="flex flex-col items-center gap-3 xl:col-start-2 xl:row-start-2">

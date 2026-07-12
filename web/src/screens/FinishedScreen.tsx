@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { motion } from 'motion/react'
+import { m } from 'motion/react'
 import GlassCard from '../components/GlassCard'
 import NeonButton from '../components/NeonButton'
 import Podium from '../components/Podium'
@@ -40,13 +40,13 @@ export default function FinishedScreen({ podium, awards, awardsFailed, review, o
   }, [awards, revealed])
 
   const waiting = (
-    <motion.p
+    <m.p
       animate={{ opacity: [0.4, 1, 0.4] }}
       transition={{ duration: 1.8, repeat: Infinity }}
       className="text-center text-sm text-slate-300"
     >
       🏆 Le jury délibère…
-    </motion.p>
+    </m.p>
   )
 
   if (showIntro) {
@@ -67,7 +67,7 @@ export default function FinishedScreen({ podium, awards, awardsFailed, review, o
       ) : (
         <div className="flex w-full max-w-md flex-col gap-3">
           {awards.slice(0, revealed).map((a) => (
-            <motion.div
+            <m.div
               key={a.userId}
               initial={{ opacity: 0, y: 24, scale: 0.8 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -80,7 +80,7 @@ export default function FinishedScreen({ podium, awards, awardsFailed, review, o
                 {a.pseudo}
               </p>
               <p className="mt-1 text-sm text-slate-400">{a.reason}</p>
-            </motion.div>
+            </m.div>
           ))}
           {revealed < awards.length && waiting}
         </div>

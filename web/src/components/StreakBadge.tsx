@@ -1,4 +1,4 @@
-import { motion } from 'motion/react'
+import { m } from 'motion/react'
 
 // Courbe dupliquée depuis le serveur (scoring.ts / streakBonus) pour dériver le bonus à partir de
 // la seule série broadcastée dans PlayerView. Garder les deux synchronisées.
@@ -29,7 +29,7 @@ export default function StreakBadge({ streak, bonus, size = 'sm', className = ''
   const tier = TIERS[value] ?? TIERS[100]
   const lg = size === 'lg'
   return (
-    <motion.span
+    <m.span
       initial={{ scale: 0, rotate: -14 }}
       animate={{ scale: 1, rotate: 0 }}
       transition={{ type: 'spring', stiffness: 500, damping: 13 }}
@@ -39,15 +39,15 @@ export default function StreakBadge({ streak, bonus, size = 'sm', className = ''
         lg ? 'gap-1 px-3.5 py-1 text-xl' : 'px-1.5 py-0.5 text-xs'
       } ${className}`}
     >
-      <motion.span
+      <m.span
         aria-hidden
         animate={{ scale: [1, 1.25, 1] }}
         transition={{ duration: 1.1, repeat: Infinity, ease: 'easeInOut' }}
         className={lg ? 'text-2xl' : ''}
       >
         🔥
-      </motion.span>
+      </m.span>
       +{value}
-    </motion.span>
+    </m.span>
   )
 }

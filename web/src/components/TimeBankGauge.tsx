@@ -1,4 +1,4 @@
-import { motion } from 'motion/react'
+import { m } from 'motion/react'
 import Avatar from './Avatar'
 import AnimatedNumber from './AnimatedNumber'
 
@@ -36,7 +36,7 @@ export default function TimeBankGauge({
     <div className={`flex flex-col items-center gap-1.5 ${className}`}>
       <div className="relative">
         {active && (
-          <motion.div
+          <m.div
             aria-hidden
             className="absolute inset-0 -m-2 rounded-full bg-neon-cyan/40 blur-md animate-halo-pulse"
           />
@@ -58,7 +58,7 @@ export default function TimeBankGauge({
         className={`relative overflow-hidden rounded-full border border-white/15 bg-white/5 backdrop-blur-sm ${vial}`}
         style={{ boxShadow: 'inset 0 2px 10px rgba(0,0,0,0.55)' }}
       >
-        <motion.div
+        <m.div
           className="absolute inset-x-0 bottom-0 rounded-full"
           style={{ background: `linear-gradient(to top, ${color}, color-mix(in srgb, ${color} 60%, white))` }}
           animate={{ height: `${pct}%`, boxShadow: `0 0 12px ${color}` }}

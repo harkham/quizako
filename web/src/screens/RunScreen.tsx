@@ -1,5 +1,5 @@
 import type { FormEvent, Ref } from 'react'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { AnimatePresence, m, useReducedMotion } from 'motion/react'
 import GlassCard from '../components/GlassCard'
 import NeonButton from '../components/NeonButton'
 import NeonInput from '../components/NeonInput'
@@ -68,7 +68,7 @@ export default function RunScreen({
     <GlassCard glow="cyan" className="relative flex flex-col items-center gap-6 overflow-hidden py-8">
       <AnimatePresence>
         {flash && !iAmDone && (
-          <motion.div
+          <m.div
             key={`${lastVerdict?.correctCount}-${lastVerdict?.streak}-${lastVerdict?.text}`}
             initial={{ opacity: 0.55 }}
             animate={{ opacity: 0 }}
@@ -81,7 +81,7 @@ export default function RunScreen({
 
       <AnimatePresence>
         {paused && !iAmDone && (
-          <motion.div
+          <m.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -89,20 +89,20 @@ export default function RunScreen({
           >
             <span className="text-4xl">⏸️</span>
             <p className="font-display text-lg font-bold text-slate-200">Quiz en pause</p>
-          </motion.div>
+          </m.div>
         )}
       </AnimatePresence>
 
       <AnimatePresence>
         {recap && (
-          <motion.div
+          <m.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             className="absolute inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-night/90 backdrop-blur-md"
           >
             <Avatar seed={recap.avatar} size={80} className="ring-4 ring-neon-pink shadow-glow-violet" />
-            <motion.div
+            <m.div
               initial={{ scale: 0.4, rotate: -8 }}
               animate={{ scale: 1, rotate: 0 }}
               transition={{ type: 'spring', stiffness: 260, damping: 14 }}
@@ -113,8 +113,8 @@ export default function RunScreen({
                 <span className="font-display text-3xl font-black text-neon-cyan">{recap.correctCount}</span> bonnes réponses !
               </p>
               {recap.bestStreak > 1 && <p className="text-sm text-slate-400">🔥 Meilleure série : {recap.bestStreak}</p>}
-            </motion.div>
-          </motion.div>
+            </m.div>
+          </m.div>
         )}
       </AnimatePresence>
 
@@ -131,19 +131,19 @@ export default function RunScreen({
               ✅ <span className="font-display font-bold text-neon-cyan">{run.correctCount[myUserId] ?? 0}</span>
             </span>
             {(run.currentStreak[myUserId] ?? 0) > 0 && (
-              <motion.span
+              <m.span
                 animate={reduced ? undefined : { scale: [1, 1.15, 1] }}
                 transition={{ duration: 1, repeat: Infinity }}
                 className="flex items-center gap-1 font-semibold text-orange-300"
               >
                 🔥 {run.currentStreak[myUserId]}
-              </motion.span>
+              </m.span>
             )}
           </div>
 
           <AnimatePresence>
             {lastVerdict?.comboBonusMs && (
-              <motion.div
+              <m.div
                 initial={{ opacity: 0, y: 10, scale: 0.6 }}
                 animate={{ opacity: 1, y: -6, scale: 1.15 }}
                 exit={{ opacity: 0, y: -24, scale: 1 }}
@@ -151,11 +151,11 @@ export default function RunScreen({
                 className="font-display text-xl font-black text-emerald-300 drop-shadow-[0_0_14px_rgba(52,211,153,0.7)]"
               >
                 COMBO +{Math.round(lastVerdict.comboBonusMs / 1000)}s !
-              </motion.div>
+              </m.div>
             )}
           </AnimatePresence>
 
-          <motion.h2
+          <m.h2
             key={run.question?.idx ?? 'wait'}
             initial={{ opacity: 0, x: 30 }}
             animate={{ opacity: 1, x: 0 }}
@@ -163,7 +163,7 @@ export default function RunScreen({
             className="max-w-xl text-center text-2xl font-semibold text-balance"
           >
             {run.question?.text ?? '…'}
-          </motion.h2>
+          </m.h2>
 
           <form onSubmit={onSubmit} className="flex w-full max-w-md flex-col gap-3 sm:flex-row">
             <NeonInput

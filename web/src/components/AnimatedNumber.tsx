@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { motion, useSpring, useTransform } from 'motion/react'
+import { m, useSpring, useTransform } from 'motion/react'
 
 type Props = { value: number; from?: number; className?: string }
 
@@ -11,5 +11,5 @@ export default function AnimatedNumber({ value, from = 0, className }: Props) {
   }, [value, spring])
 
   const display = useTransform(spring, (v) => Math.round(v).toLocaleString('fr-FR'))
-  return <motion.span className={className}>{display}</motion.span>
+  return <m.span className={className}>{display}</m.span>
 }

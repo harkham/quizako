@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { motion, useReducedMotion } from 'motion/react'
+import { m, useReducedMotion } from 'motion/react'
 import GlassCard from '../components/GlassCard'
 import Avatar from '../components/Avatar'
 import { countdownBeep } from '../sound'
@@ -51,27 +51,27 @@ export default function RunIntroScreen({ players, timeBanks, myUserId }: Props) 
       />
       <p className="font-display text-sm tracking-widest text-slate-400 uppercase">Tous ensemble, mêmes questions</p>
 
-      <motion.h2
+      <m.h2
         initial={{ scale: 0.4, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
         transition={{ type: 'spring', stiffness: 200, damping: 16 }}
         className="text-center font-display text-4xl font-black text-neon-cyan sm:text-5xl"
       >
         Quiz final !
-      </motion.h2>
+      </m.h2>
 
-      <motion.p
+      <m.p
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.2 }}
         className="max-w-md text-center text-sm text-balance text-slate-300"
       >
         Chacun enchaîne les questions avec le temps gagné sur le plateau. Le plus de bonnes réponses l’emporte !
-      </motion.p>
+      </m.p>
 
       <div className="flex flex-wrap items-center justify-center gap-4">
         {ranked.map((p, i) => (
-          <motion.div
+          <m.div
             key={p.userId}
             initial={{ opacity: 0, scale: 0.6 }}
             animate={{ opacity: 1, scale: 1 }}
@@ -85,12 +85,12 @@ export default function RunIntroScreen({ players, timeBanks, myUserId }: Props) 
             <span className="font-display text-lg font-black text-neon-cyan">
               {Math.round((timeBanks[p.userId] ?? 0) / 1000)}s
             </span>
-          </motion.div>
+          </m.div>
         ))}
       </div>
 
       {count !== null && (
-        <motion.div
+        <m.div
           key={count}
           initial={{ scale: 2, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}
@@ -101,7 +101,7 @@ export default function RunIntroScreen({ players, timeBanks, myUserId }: Props) 
           <span className="font-display text-8xl font-black text-neon-pink drop-shadow-[0_0_30px_rgba(244,114,182,0.8)] sm:text-9xl">
             {count === 0 ? 'GO !' : count}
           </span>
-        </motion.div>
+        </m.div>
       )}
     </GlassCard>
   )

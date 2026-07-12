@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
 import { socket } from '../socket'
 import Avatar from './Avatar'
 import { REACTION_MAX_VISIBLE as MAX_VISIBLE, REACTION_LIFETIME_MS as LIFETIME_MS } from '../config'
@@ -29,7 +29,7 @@ export default function ReactionOverlay() {
     <div className="pointer-events-none fixed inset-x-0 bottom-16 z-10 h-64" aria-hidden>
       <AnimatePresence>
         {reactions.map((r) => (
-          <motion.div
+          <m.div
             key={r.id}
             initial={{ opacity: 0, y: 0, scale: 0.5 }}
             animate={{ opacity: 1, y: -180, scale: 1 }}
@@ -43,7 +43,7 @@ export default function ReactionOverlay() {
               <Avatar seed={r.avatar} size={14} />
               {r.pseudo}
             </span>
-          </motion.div>
+          </m.div>
         ))}
       </AnimatePresence>
     </div>

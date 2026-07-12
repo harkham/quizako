@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { motion } from 'motion/react'
+import { m } from 'motion/react'
 import Avatar from './Avatar'
 import { rocketLaunch as rocketLaunchSound } from '../sound'
 import type { BoardTheme, BoardThemeDef, TileType } from '../screens/types'
@@ -148,7 +148,7 @@ function TileCell({
   const isMystery = type === 'mystery'
   const isRocket = type === 'rocket'
   return (
-    <motion.div
+    <m.div
       initial={{ opacity: 0, scale: 0.4 }}
       animate={{ opacity: 1, scale: 1 }}
       transition={{ type: 'spring', stiffness: 260, damping: 20, delay: pos * 0.03 }}
@@ -201,7 +201,7 @@ function TileCell({
           {meta.label}
         </span>
       )}
-    </motion.div>
+    </m.div>
   )
 }
 
@@ -226,7 +226,7 @@ function EndCell({
   const gold = variant === 'finish'
   const color = gold ? '#ffd700' : '#8b5cf6'
   return (
-    <motion.div
+    <m.div
       initial={{ opacity: 0, scale: 0.4 }}
       animate={{ opacity: 1, scale: 1 }}
       transition={{ type: 'spring', stiffness: 260, damping: 20, delay: (pos === 0 ? 0 : tileCount + 2) * 0.03 }}
@@ -255,7 +255,7 @@ function EndCell({
       >
         {label}
       </span>
-    </motion.div>
+    </m.div>
   )
 }
 
@@ -321,7 +321,7 @@ function MovingPawn({
   const { x, y } = tileCenter(pos, cell, tileCount)
   const pawn = Math.round(cell * 0.46)
   return (
-    <motion.div
+    <m.div
       className="absolute z-20 flex flex-col items-center"
       initial={false}
       animate={{
@@ -339,7 +339,7 @@ function MovingPawn({
       style={{ marginLeft: -pawn / 2, marginTop: -pawn / 2 }}
     >
       {phase === 'launch' && (
-        <motion.span
+        <m.span
           initial={{ opacity: 0.9, scale: 1 }}
           animate={{ opacity: 0, scale: 1.6 }}
           transition={{ duration: 0.4 }}
@@ -348,16 +348,16 @@ function MovingPawn({
           aria-hidden
         >
           🔥
-        </motion.span>
+        </m.span>
       )}
-      <motion.div
+      <m.div
         animate={{ scaleY: [1, 0.8, 1.15, 1], scaleX: [1, 1.1, 0.95, 1] }}
         transition={{ duration: 0.25 }}
         key={pos}
       >
         <Avatar seed={player.avatar} size={pawn} className="ring-2 ring-neon-cyan shadow-glow-cyan" />
-      </motion.div>
-    </motion.div>
+      </m.div>
+    </m.div>
   )
 }
 
@@ -441,7 +441,7 @@ export default function BoardTrack({ tiles, players, positions, activeUserId, fi
           const fan = group.length > 1 ? (gi - (group.length - 1) / 2) * cell * 0.22 : 0
           const isActive = p.userId === activeUserId
           return (
-            <motion.div
+            <m.div
               key={p.userId}
               className="absolute z-10 flex flex-col items-center"
               initial={false}
@@ -465,7 +465,7 @@ export default function BoardTrack({ tiles, players, positions, activeUserId, fi
                   } ${finishedIds.includes(p.userId) ? 'ring-gold shadow-glow-gold' : ''}`}
                 />
               </div>
-            </motion.div>
+            </m.div>
           )
         })
       })}
@@ -482,7 +482,7 @@ export default function BoardTrack({ tiles, players, positions, activeUserId, fi
           const tipWidth = Math.min(190, width - 8)
           const left = Math.min(Math.max(x - tipWidth / 2, 4), width - tipWidth - 4)
           return (
-            <motion.div
+            <m.div
               initial={{ opacity: 0, scale: 0.92, y: below ? -4 : 4 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               className="pointer-events-none absolute z-30 rounded-xl border border-white/15 bg-slate-950/90 px-3 py-2 backdrop-blur-md"
@@ -506,7 +506,7 @@ export default function BoardTrack({ tiles, players, positions, activeUserId, fi
                 </span>
               </div>
               <p className="mt-1 text-xs leading-snug text-slate-300">{tileDescription(type, themes)}</p>
-            </motion.div>
+            </m.div>
           )
         })()}
 

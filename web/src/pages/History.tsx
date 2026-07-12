@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { motion, AnimatePresence } from 'motion/react'
+import { m, AnimatePresence } from 'motion/react'
 import { api } from '../api'
 import PageTransition from '../components/PageTransition'
 import GlassCard from '../components/GlassCard'
@@ -134,7 +134,7 @@ export default function History() {
           </div>
           {games.map((g, i) => (
             <div key={g.code}>
-              <motion.button
+              <m.button
                 type="button"
                 onClick={() => setExpanded((c) => (c === g.code ? null : g.code))}
                 initial={{ opacity: 0, x: -16 }}
@@ -160,17 +160,17 @@ export default function History() {
                 </span>
                 <span className="font-display text-right text-neon-cyan">{g.score.toLocaleString('fr-FR')}</span>
                 <span className="text-center">{MEDALS[g.rank] ?? g.rank}</span>
-              </motion.button>
+              </m.button>
               <AnimatePresence initial={false}>
                 {expanded === g.code && (
-                  <motion.div
+                  <m.div
                     initial={{ height: 0, opacity: 0 }}
                     animate={{ height: 'auto', opacity: 1 }}
                     exit={{ height: 0, opacity: 0 }}
                     className="overflow-hidden"
                   >
                     <GameDetailPanel code={g.code} />
-                  </motion.div>
+                  </m.div>
                 )}
               </AnimatePresence>
             </div>

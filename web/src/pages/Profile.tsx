@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { motion } from 'motion/react'
+import { m } from 'motion/react'
 import { api } from '../api'
 import { useAuth } from '../auth'
 import PageTransition from '../components/PageTransition'
@@ -62,7 +62,7 @@ export default function Profile() {
           </span>
         </div>
         <div className="h-2.5 w-full overflow-hidden rounded-full bg-white/10">
-          <motion.div
+          <m.div
             className="h-full rounded-full bg-gradient-to-r from-neon-cyan to-neon-violet"
             initial={{ width: 0 }}
             animate={{ width: `${progress * 100}%` }}
@@ -87,7 +87,7 @@ export default function Profile() {
           { label: 'Victoires', value: wins },
           { label: 'Points cumulés', value: totalScore },
         ].map((stat, i) => (
-          <motion.div
+          <m.div
             key={stat.label}
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
@@ -100,7 +100,7 @@ export default function Profile() {
               </div>
               <div className="mt-1 text-xs tracking-widest text-slate-400 uppercase">{stat.label}</div>
             </GlassCard>
-          </motion.div>
+          </m.div>
         ))}
       </div>
 

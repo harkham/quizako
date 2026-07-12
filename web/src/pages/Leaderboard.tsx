@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { motion } from 'motion/react'
+import { m } from 'motion/react'
 import { api } from '../api'
 import PageTransition from '../components/PageTransition'
 import GlassCard from '../components/GlassCard'
@@ -56,7 +56,7 @@ export default function Leaderboard() {
             <span className="text-center">% Victoires</span>
           </div>
           {players.map((p, i) => (
-            <motion.div
+            <m.div
               key={p.pseudo}
               initial={{ opacity: 0, x: -16 }}
               animate={{ opacity: 1, x: 0 }}
@@ -79,7 +79,7 @@ export default function Leaderboard() {
               <span className="text-center text-slate-400">{p.gamesPlayed}</span>
               <span className="text-center text-slate-300">{p.wins}</span>
               <span className="text-center text-slate-400">{p.winRate}%</span>
-            </motion.div>
+            </m.div>
           ))}
         </GlassCard>
       )}

@@ -1,4 +1,4 @@
-import { motion } from 'motion/react'
+import { m } from 'motion/react'
 import AvatarWithLevel from './AvatarWithLevel'
 import WinStreak from './WinStreak'
 import StreakBadge from './StreakBadge'
@@ -27,7 +27,7 @@ export default function PlayerChip({
   eliminated = false,
 }: Props) {
   return (
-    <motion.span
+    <m.span
       initial={{ opacity: 0, scale: 0.4, y: 12 }}
       animate={{ opacity: eliminated ? 0.4 : connected ? 1 : 0.35, scale: 1, y: 0 }}
       transition={{ type: 'spring', stiffness: 400, damping: 22 }}
@@ -47,6 +47,6 @@ export default function PlayerChip({
       ) : (
         answered && <span aria-label="a répondu" className="text-neon-cyan">✓</span>
       )}
-    </motion.span>
+    </m.span>
   )
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, m } from 'motion/react'
 import { socket } from '../socket'
 import type { Player } from '../screens/types'
 import Avatar from './Avatar'
@@ -36,7 +36,7 @@ export default function EliminationToast({ players }: { players: Player[] }) {
     <div className="pointer-events-none fixed inset-x-0 top-20 z-10 flex flex-col items-center gap-2" aria-hidden>
       <AnimatePresence>
         {entries.map((e) => (
-          <motion.div
+          <m.div
             key={e.id}
             initial={{ opacity: 0, y: -16, scale: 0.9 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -45,7 +45,7 @@ export default function EliminationToast({ players }: { players: Player[] }) {
             className="flex items-center gap-1.5 rounded-full border border-rose-400/30 bg-rose-500/10 px-4 py-1.5 text-sm text-rose-200"
           >
             💔 <Avatar seed={e.avatar} size={18} /> {e.pseudo} est éliminé
-          </motion.div>
+          </m.div>
         ))}
       </AnimatePresence>
     </div>
