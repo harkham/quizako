@@ -8,6 +8,7 @@ import NeonButton from '../components/NeonButton'
 import NeonInput from '../components/NeonInput'
 import Avatar from '../components/Avatar'
 import CircularTimer from '../components/CircularTimer'
+import { fanfare } from '../sound'
 
 type LeaderRow = { userId: number; pseudo: string; avatar: string; correctCount: number; totalMs: number }
 type ReviewRow = { idx: number; text: string; answer: string; given?: string; correct?: boolean }
@@ -33,6 +34,8 @@ type Today = {
     }
 )
 
+type UnlockedAchievement = { key: string; label: string; emoji: string; tier: 'bronze' | 'silver' | 'gold' }
+
 type AnswerResponse = {
   correct: boolean
   answer: string
@@ -41,6 +44,8 @@ type AnswerResponse = {
   review?: ReviewRow[]
   leaderboard?: LeaderRow[]
   weekly?: LeaderRow[]
+  // Hauts faits débloqués en figeant le résultat du jour (flux REST : pas d'event socket).
+  achievements?: UnlockedAchievement[]
 }
 
 // Durées déplacées dans config.ts (préfixe DAILY_) : correction entre deux questions, limite
@@ -63,6 +68,7 @@ type HistoryDay = {
 }
 
 const RANK_STYLE: Record<number, string> = { 0: 'text-gold', 1: 'text-silver', 2: 'text-bronze' }
+const TIER_TEXT: Record<UnlockedAchievement['tier'], string> = { bronze: 'text-bronze', silver: 'text-silver', gold: 'text-gold' }
 
 const fmtSeconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`
 
@@ -115,7 +121,7 @@ export default function Daily() {
   const [queue, setQueue] = useState<PlayQuestion[]>([])
   const [input, setInput] = useState('')
   const [feedback, setFeedback] = useState<{ correct: boolean; answer: string; reason?: 'timeout' | 'cheat' } | null>(null)
-  const [outcome, setOutcome] = useState<{ result: Result; review: ReviewRow[]; leaderboard: LeaderRow[]; weekly: LeaderRow[] } | null>(null)
+  const [outcome, setOutcome] = useState<{ result: Result; review: ReviewRow[]; leaderboard: LeaderRow[]; weekly: LeaderRow[]; achievements: UnlockedAchievement[] } | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [elapsedMs, setElapsedMs] = useState(0)
   const [displayMs, setDisplayMs] = useState(0)
@@ -207,7 +213,8 @@ export default function Daily() {
       feedbackTimer.current = setTimeout(() => {
         setFeedback(null)
         if (res.done && res.result && res.review && res.leaderboard) {
-          setOutcome({ result: res.result, review: res.review, leaderboard: res.leaderboard, weekly: res.weekly ?? [] })
+          setOutcome({ result: res.result, review: res.review, leaderboard: res.leaderboard, weekly: res.weekly ?? [], achievements: res.achievements ?? [] })
+          if (res.achievements?.length) fanfare()
           setPlaying(false)
           api<{ days: HistoryDay[] }>('/api/daily/history')
             .then((r) => setHistory(r.days))
@@ -350,6 +357,17 @@ export default function Daily() {
               {finished.result.rank ? `${finished.result.rank}ᵉ aujourd’hui` : ''} · {fmtSeconds(finished.result.totalMs)}
             </p>
           </GlassCard>
+          {outcome && outcome.achievements.length > 0 && (
+            <GlassCard className="flex flex-col gap-2">
+              <p className="text-sm tracking-widest text-slate-400 uppercase">Hauts faits débloqués</p>
+              {outcome.achievements.map((a) => (
+                <div key={a.key} className={`flex items-center gap-2 rounded-lg bg-white/[0.03] px-3 py-2 text-sm font-medium ${TIER_TEXT[a.tier]}`}>
+                  <span className="text-xl">{a.emoji}</span>
+                  <span>{a.label}</span>
+                </div>
+              ))}
+            </GlassCard>
+          )}
           <GlassCard className="flex flex-col gap-3">
             <p className="text-sm tracking-widest text-slate-400 uppercase">Classement du jour</p>
             <Leaderboard rows={finished.leaderboard} meId={meId} />

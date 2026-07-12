@@ -25,6 +25,9 @@ export type AchievementCondition =
   | { type: 'run_streak'; count: number }
   | { type: 'run_correct'; count: number }
   | { type: 'clock_win_reserve'; ratio: number }
+  | { type: 'daily_played'; count: number }
+  | { type: 'daily_perfect' }
+  | { type: 'daily_streak'; count: number }
 
 export type AchievementDef = {
   key: string
@@ -387,6 +390,63 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     description: 'Donner 10 bonnes réponses dans une même partie chrono.',
     condition: { type: 'game_correct', count: 10, mode: 'clock' },
   },
+  // --- Défi quotidien ---------------------------------------------------------------------------
+  {
+    key: 'daily_first',
+    label: 'Premier défi',
+    emoji: '📅',
+    tier: 'bronze',
+    description: 'Terminer un défi quotidien.',
+    condition: { type: 'daily_played', count: 1 },
+  },
+  {
+    key: 'daily_10',
+    label: 'Rendez-vous quotidien',
+    emoji: '🗓️',
+    tier: 'silver',
+    description: 'Terminer 10 défis quotidiens.',
+    condition: { type: 'daily_played', count: 10 },
+  },
+  {
+    key: 'daily_50',
+    label: 'Rituel sacré',
+    emoji: '📆',
+    tier: 'gold',
+    description: 'Terminer 50 défis quotidiens.',
+    condition: { type: 'daily_played', count: 50 },
+  },
+  {
+    key: 'daily_perfect',
+    label: 'Journée parfaite',
+    emoji: '☀️',
+    tier: 'gold',
+    description: 'Faire un sans-faute au défi du jour.',
+    condition: { type: 'daily_perfect' },
+  },
+  {
+    key: 'daily_streak_3',
+    label: 'Trois jours de suite',
+    emoji: '🔗',
+    tier: 'bronze',
+    description: 'Jouer le défi quotidien 3 jours d’affilée.',
+    condition: { type: 'daily_streak', count: 3 },
+  },
+  {
+    key: 'daily_streak_7',
+    label: 'Assidu',
+    emoji: '🧲',
+    tier: 'silver',
+    description: 'Jouer le défi quotidien 7 jours d’affilée.',
+    condition: { type: 'daily_streak', count: 7 },
+  },
+  {
+    key: 'daily_streak_30',
+    label: 'Inconditionnel',
+    emoji: '🌙',
+    tier: 'gold',
+    description: 'Jouer le défi quotidien 30 jours d’affilée.',
+    condition: { type: 'daily_streak', count: 30 },
+  },
 ]
 
 export type AchievementProgress = {
@@ -417,6 +477,11 @@ export type AchievementProgress = {
   noJokerWin?: boolean
   bankFull?: boolean
   clockRemainingRatio?: number
+  // Défi quotidien (flux REST, hors parties) : défis terminés en carrière, sans-faute du jour,
+  // jours consécutifs joués (jour courant inclus).
+  dailyPlayed?: number
+  dailyPerfect?: boolean
+  dailyStreak?: number
 }
 
 export function checkNewlyUnlocked(
@@ -476,6 +541,12 @@ export function checkNewlyUnlocked(
           progress.clockRemainingRatio !== undefined &&
           progress.clockRemainingRatio >= c.ratio
         )
+      case 'daily_played':
+        return (progress.dailyPlayed ?? 0) >= c.count
+      case 'daily_perfect':
+        return progress.dailyPerfect === true
+      case 'daily_streak':
+        return (progress.dailyStreak ?? 0) >= c.count
     }
   })
 }

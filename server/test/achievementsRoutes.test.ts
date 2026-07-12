@@ -68,6 +68,13 @@ describe('GET /api/achievements', () => {
       'clock_win_10',
       'clock_win_reserve',
       'clock_correct_10',
+      'daily_first',
+      'daily_10',
+      'daily_50',
+      'daily_perfect',
+      'daily_streak_3',
+      'daily_streak_7',
+      'daily_streak_30',
     ])
     expect(achievements.every((a) => a.unlockedAt === null)).toBe(true)
   })

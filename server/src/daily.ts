@@ -4,6 +4,7 @@ import { userFromRequest } from './auth.js'
 import { isMatch } from './matching.js'
 import { getAnswerTolerance } from './settings.js'
 import { generateQuestions, type ExcludeHistory } from './generation.js'
+import { checkNewlyUnlocked, type AchievementDef } from './achievements.js'
 
 // Constantes du défi quotidien déplacées dans config.ts (préfixe DAILY_).
 import {
@@ -86,6 +87,53 @@ function weeklyLeaderboard(db: DB, date: string): LeaderboardRow[] {
 function rankOf(leaderboard: LeaderboardRow[], userId: number): number | null {
   const i = leaderboard.findIndex((p) => p.userId === userId)
   return i === -1 ? null : i + 1
+}
+
+// Veille d'une date YYYY-MM-DD (arithmétique UTC : pas de DST sur des dates sans heure).
+function prevDay(date: string): string {
+  return new Date(Date.parse(`${date}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10)
+}
+
+// Jours consécutifs joués, en remontant depuis le défi courant inclus (son résultat vient
+// d'être inséré). Les « jours » sont les clés de créneau midi-midi : des dates calendaires.
+function dailyStreakOf(db: DB, userId: number, date: string): number {
+  const played = new Set(
+    (db.prepare('SELECT date FROM daily_results WHERE user_id = ?').all(userId) as { date: string }[]).map((r) => r.date)
+  )
+  let streak = 0
+  for (let d = date; played.has(d); d = prevDay(d)) streak += 1
+  return streak
+}
+
+// Hauts faits du défi quotidien, débloqués quand le résultat du jour vient d'être figé. Flux REST
+// sans partie live : pas d'event socket, les déblocages sont renvoyés dans la réponse HTTP (le
+// client les toaste lui-même). game_id reste NULL dans player_achievements.
+function unlockDailyAchievements(
+  db: DB,
+  userId: number,
+  date: string,
+  correctCount: number,
+  total: number
+): Pick<AchievementDef, 'key' | 'label' | 'emoji' | 'tier'>[] {
+  const alreadyUnlocked = new Set(
+    (db.prepare('SELECT achievement_key FROM player_achievements WHERE user_id = ?').all(userId) as {
+      achievement_key: string
+    }[]).map((r) => r.achievement_key)
+  )
+  const dailyPlayed = (db.prepare('SELECT COUNT(*) AS n FROM daily_results WHERE user_id = ?').get(userId) as { n: number }).n
+  const unlocked = checkNewlyUnlocked(
+    {
+      totalCorrect: 0,
+      currentStreak: 0,
+      dailyPlayed,
+      dailyPerfect: total > 0 && correctCount >= total,
+      dailyStreak: dailyStreakOf(db, userId, date),
+    },
+    alreadyUnlocked
+  )
+  const insert = db.prepare('INSERT INTO player_achievements (user_id, achievement_key) VALUES (?, ?)')
+  for (const a of unlocked) insert.run(userId, a.key)
+  return unlocked.map((a) => ({ key: a.key, label: a.label, emoji: a.emoji, tier: a.tier }))
 }
 
 // Correction complète du jour pour un joueur : chaque question avec sa réponse donnée (si le
@@ -281,6 +329,7 @@ export function registerDailyRoutes(app: FastifyInstance, db: DB) {
       review: reviewOf(db, date, user.id),
       leaderboard,
       weekly: weeklyLeaderboard(db, date),
+      achievements: unlockDailyAchievements(db, user.id, date, answered.ok, total),
     })
   })
 

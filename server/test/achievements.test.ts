@@ -141,6 +141,17 @@ describe('checkNewlyUnlocked — nouveaux hauts faits', () => {
     expect(keys({ ...base, won: false, mode: 'clock', clockRemainingRatio: 0.9 })).not.toContain('clock_win_reserve')
   })
 
+  it('débloque les hauts faits du défi quotidien (volume, sans-faute, série)', () => {
+    expect(keys({ ...base, dailyPlayed: 1 })).toContain('daily_first')
+    expect(keys({ ...base, dailyPlayed: 10 })).toContain('daily_10')
+    expect(keys({ ...base, dailyPlayed: 9 })).not.toContain('daily_10')
+    expect(keys({ ...base, dailyPerfect: true })).toContain('daily_perfect')
+    expect(keys({ ...base, dailyStreak: 3 })).toContain('daily_streak_3')
+    expect(keys({ ...base, dailyStreak: 7 })).toContain('daily_streak_7')
+    expect(keys({ ...base, dailyStreak: 6 })).not.toContain('daily_streak_7')
+    expect(keys(base)).not.toContain('daily_first')
+  })
+
   it('« Métronome » compte les bonnes réponses de la partie chrono uniquement', () => {
     expect(keys({ ...base, mode: 'clock', gameCorrect: 10 })).toContain('clock_correct_10')
     expect(keys({ ...base, mode: 'board', gameCorrect: 10 })).not.toContain('clock_correct_10')

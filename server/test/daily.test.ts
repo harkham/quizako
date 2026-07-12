@@ -204,6 +204,54 @@ describe('POST /api/daily/answer', () => {
     expect((await answer(q1, 'paris', 1000)).json()).toMatchObject({ correct: true })
   })
 
+  it('débloque les hauts faits du défi en figeant le résultat (premier défi, sans-faute)', async () => {
+    await answer(q1, 'paris', 1000)
+    const r = await answer(q2, 'Loire', 1000)
+    const { achievements } = r.json() as { achievements: { key: string }[] }
+    expect(achievements.map((a) => a.key)).toEqual(expect.arrayContaining(['daily_first', 'daily_perfect']))
+    const rows = db.prepare('SELECT achievement_key FROM player_achievements WHERE user_id = 1').all() as {
+      achievement_key: string
+    }[]
+    expect(rows.map((row) => row.achievement_key)).toEqual(expect.arrayContaining(['daily_first', 'daily_perfect']))
+  })
+
+  it('pas de « Journée parfaite » avec une erreur, pas de re-déblocage d’un haut fait déjà obtenu', async () => {
+    db.prepare("INSERT INTO player_achievements (user_id, achievement_key) VALUES (1, 'daily_first')").run()
+    await answer(q1, 'paris', 1000)
+    const r = await answer(q2, 'Lyon', 1000)
+    const { achievements } = r.json() as { achievements: { key: string }[] }
+    expect(achievements.map((a) => a.key)).not.toContain('daily_perfect')
+    expect(achievements.map((a) => a.key)).not.toContain('daily_first')
+  })
+
+  it('débloque « Trois jours de suite » quand les deux veilles ont été jouées', async () => {
+    const d = today(db)
+    const dayBefore = (n: number) =>
+      (db.prepare("SELECT date(?, '-' || ? || ' days') AS d").get(d, n) as { d: string }).d
+    seedChallenge(db, dayBefore(1))
+    seedChallenge(db, dayBefore(2))
+    seedResult(db, dayBefore(1), 1, 3, 10_000)
+    seedResult(db, dayBefore(2), 1, 2, 12_000)
+    await answer(q1, 'paris', 1000)
+    const r = await answer(q2, 'Loire', 1000)
+    const { achievements } = r.json() as { achievements: { key: string }[] }
+    expect(achievements.map((a) => a.key)).toContain('daily_streak_3')
+    expect(achievements.map((a) => a.key)).not.toContain('daily_streak_7')
+  })
+
+  it('un trou dans la série remet le compteur à zéro (pas de haut fait de série)', async () => {
+    const d = today(db)
+    const dayBefore = (n: number) =>
+      (db.prepare("SELECT date(?, '-' || ? || ' days') AS d").get(d, n) as { d: string }).d
+    // Avant-veille jouée mais pas la veille : série de 1 seulement.
+    seedChallenge(db, dayBefore(2))
+    seedResult(db, dayBefore(2), 1, 2, 12_000)
+    await answer(q1, 'paris', 1000)
+    const r = await answer(q2, 'Loire', 1000)
+    const { achievements } = r.json() as { achievements: { key: string }[] }
+    expect(achievements.map((a) => a.key)).not.toContain('daily_streak_3')
+  })
+
   it('404 si le défi n’est pas prêt ou si la question n’est pas celle du jour', async () => {
     expect((await answer(999_999, 'x', 1000)).statusCode).toBe(404)
     const fresh = openDb(':memory:')
