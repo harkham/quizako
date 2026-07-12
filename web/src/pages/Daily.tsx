@@ -43,15 +43,13 @@ type AnswerResponse = {
   weekly?: LeaderRow[]
 }
 
-// Durée d'affichage de la correction entre deux questions.
-const FEEDBACK_MS = 1600
-// Anti-triche : chaque question doit être répondue en 20 s (empêche d'aller chercher la réponse
-// ailleurs). Passé ce délai, ou si l'onglet est masqué / perd le focus, la question est marquée
-// fausse. Le serveur reste seul juge (il horodate le début via /start).
-const QUESTION_LIMIT_MS = 20_000
-// Petit délai avant de sanctionner une perte de focus, annulé si le focus revient aussitôt : évite
-// les faux positifs (notification transitoire, clic dans la barre d'adresse).
-const CHEAT_HIDDEN_DELAY_MS = 1500
+// Durées déplacées dans config.ts (préfixe DAILY_) : correction entre deux questions, limite
+// anti-triche par question, délai de grâce sur perte de focus.
+import {
+  DAILY_FEEDBACK_MS as FEEDBACK_MS,
+  DAILY_QUESTION_LIMIT_MS as QUESTION_LIMIT_MS,
+  DAILY_CHEAT_HIDDEN_DELAY_MS as CHEAT_HIDDEN_DELAY_MS,
+} from '../config'
 
 type HistoryDay = {
   date: string

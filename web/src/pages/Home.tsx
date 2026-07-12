@@ -8,6 +8,8 @@ import NeonInput from '../components/NeonInput'
 import CodeInput from '../components/CodeInput'
 import HeroParticles from '../components/HeroParticles'
 import FloatingQuizSymbols from '../components/FloatingQuizSymbols'
+import { themeMeta } from '../components/BoardTrack'
+import { BOARD_SIZE_PRESETS, CLOCK_PRESETS, PRESET_BOARD_THEMES, themeKey, type BoardSizeKey, type ClockPresetKey } from '../screens/types'
 
 const container: Variants = {
   hidden: {},
@@ -80,10 +82,18 @@ function BonusRow({
 
 export default function Home() {
   const navigate = useNavigate()
-  const [mode, setMode] = useState<'normal' | 'survival'>('normal')
+  const [mode, setMode] = useState<'normal' | 'survival' | 'board' | 'clock'>('normal')
   const [theme, setTheme] = useState('')
   const [numQuestions, setNumQuestions] = useState(10)
   const [lives, setLives] = useState(3)
+  // Banque de temps du mode Chrono : preset fermé (miroir de CLOCK_PRESETS côté serveur).
+  const [clockPreset, setClockPreset] = useState<ClockPresetKey>('normal')
+  // Thèmes des cases du plateau : libellés libres (presets par défaut), 1 à 5 emplacements.
+  const [boardThemes, setBoardThemes] = useState<string[]>(PRESET_BOARD_THEMES.map((t) => t.label))
+  // Taille du plateau : « Normale » (36 cases) par défaut — le 24 cases historique est le preset
+  // « Courte ».
+  const [boardSize, setBoardSize] = useState<BoardSizeKey>('normal')
+  const [customTheme, setCustomTheme] = useState('')
   const [bonusesEnabled, setBonusesEnabled] = useState(true)
   const [firstLetterUses, setFirstLetterUses] = useState(1)
   const [extraTimeUses, setExtraTimeUses] = useState(1)
@@ -92,23 +102,48 @@ export default function Home() {
   const [error, setError] = useState('')
   const [creating, setCreating] = useState(false)
 
+  // Défs locales (clé normalisée + libellé) pour la méta d'affichage et le dédoublonnage —
+  // « Géographie » et « geographie » sont le même thème.
+  const boardThemeDefs = boardThemes.map((label) => ({ key: themeKey(label), label }))
+  const unusedPresets = PRESET_BOARD_THEMES.filter((p) => !boardThemeDefs.some((d) => d.key === p.key))
+
+  const addBoardTheme = (label: string) => {
+    const trimmed = label.trim()
+    const key = themeKey(trimmed)
+    if (!key || boardThemes.length >= 5 || boardThemeDefs.some((d) => d.key === key)) return
+    setBoardThemes((prev) => [...prev, trimmed])
+    setCustomTheme('')
+  }
+  // Toujours au moins un thème : retirer le dernier ne fait rien.
+  const removeBoardTheme = (label: string) =>
+    setBoardThemes((prev) => (prev.length > 1 ? prev.filter((l) => l !== label) : prev))
+
   const create = async (e: FormEvent) => {
     e.preventDefault()
     setError('')
     setCreating(true)
     try {
-      const jokers = bonusesEnabled
-        ? {
-            first_letter: firstLetterUses,
-            extra_time: extraTimeUses,
-            ...(mode === 'normal' ? { lone_wolf: loneWolfUses } : {}),
-          }
-        : {}
+      // Modes Plateau et Chrono : pas de jokers (le temps y est déjà l'enjeu central) — il faut
+      // envoyer explicitement {} sinon le serveur applique sa config de jokers par défaut.
+      const jokers =
+        mode === 'board' || mode === 'clock'
+          ? {}
+          : bonusesEnabled
+            ? {
+                first_letter: firstLetterUses,
+                extra_time: extraTimeUses,
+                ...(mode === 'normal' ? { lone_wolf: loneWolfUses } : {}),
+              }
+            : {}
       const res = await emitAck<{ ok: boolean; code: string }>(
         'game:create',
         mode === 'survival'
           ? { theme, mode: 'survival', lives, jokers }
-          : { theme, numQuestions, jokers }
+          : mode === 'board'
+            ? { theme, mode: 'board', jokers, boardThemes, boardSize }
+            : mode === 'clock'
+              ? { theme, mode: 'clock', jokers, clockPreset }
+              : { theme, numQuestions, jokers }
       )
       navigate(`/game/${res.code}`)
     } catch (err) {
@@ -181,16 +216,38 @@ export default function Home() {
               >
                 Survie
               </button>
+              <button
+                type="button"
+                onClick={() => setMode('board')}
+                className={`flex-1 rounded-md py-1.5 transition-colors ${
+                  mode === 'board' ? 'bg-neon-violet/20 text-violet-200' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Plateau
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('clock')}
+                className={`flex-1 rounded-md py-1.5 transition-colors ${
+                  mode === 'clock' ? 'bg-neon-violet/20 text-violet-200' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Chrono
+              </button>
             </div>
             <p className="text-sm text-slate-400">
-              Choisis un thème — ou laisse vide pour un quiz surprise.
+              {mode === 'board'
+                ? 'La course finale a son propre thème — laisse vide pour de la culture générale.'
+                : 'Choisis un thème — ou laisse vide pour un quiz surprise.'}
             </p>
             <NeonInput
-              placeholder="Thème (vide = questions aléatoires)"
+              placeholder={
+                mode === 'board' ? 'Thème de la course finale (vide = culture générale)' : 'Thème (vide = questions aléatoires)'
+              }
               value={theme}
               onChange={(e) => setTheme(e.target.value)}
             />
-            {mode === 'normal' ? (
+            {mode === 'normal' && (
               <label className="flex items-center gap-3 text-sm text-slate-300">
                 <span className="whitespace-nowrap">Questions :</span>
                 <NeonInput
@@ -202,7 +259,8 @@ export default function Home() {
                   onChange={(e) => setNumQuestions(Number(e.target.value))}
                 />
               </label>
-            ) : (
+            )}
+            {mode === 'survival' && (
               <label className="flex items-center gap-3 text-sm text-slate-300">
                 <span className="whitespace-nowrap">Vies par joueur :</span>
                 <NeonInput
@@ -215,49 +273,174 @@ export default function Home() {
                 />
               </label>
             )}
-            <div className="flex gap-2 rounded-lg border border-white/10 bg-white/5 p-1 text-sm font-medium">
-              <button
-                type="button"
-                onClick={() => setBonusesEnabled(true)}
-                className={`flex-1 rounded-md py-1.5 transition-colors ${
-                  bonusesEnabled ? 'bg-neon-violet/20 text-violet-200' : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                Bonus activés
-              </button>
-              <button
-                type="button"
-                onClick={() => setBonusesEnabled(false)}
-                className={`flex-1 rounded-md py-1.5 transition-colors ${
-                  !bonusesEnabled ? 'bg-neon-violet/20 text-violet-200' : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                Bonus désactivés
-              </button>
-            </div>
-            {bonusesEnabled && (
-              <div className="flex flex-col gap-3">
-                <BonusRow
-                  label="💡 Première lettre"
-                  hint="Révèle la première lettre de la réponse (−50 pts si tu rates quand même)."
-                  value={firstLetterUses}
-                  onChange={setFirstLetterUses}
-                />
-                <BonusRow
-                  label="⏳ +30 secondes"
-                  hint="Prolonge le chrono de 30 s pour toute la table."
-                  value={extraTimeUses}
-                  onChange={setExtraTimeUses}
-                />
-                {mode === 'normal' && (
-                  <BonusRow
-                    label="🐺 Cavalier seul"
-                    hint="Parie que tu seras seul à trouver : +100 pts seul, +50 pts à deux."
-                    value={loneWolfUses}
-                    onChange={setLoneWolfUses}
-                  />
+            {mode === 'clock' && (
+              <>
+                <div className="flex flex-col gap-2">
+                  <span className="text-sm text-slate-300">Banque de temps par joueur :</span>
+                  <div className="flex gap-2 rounded-lg border border-white/10 bg-white/5 p-1 text-sm font-medium">
+                    {CLOCK_PRESETS.map((p) => (
+                      <button
+                        type="button"
+                        key={p.key}
+                        onClick={() => setClockPreset(p.key)}
+                        className={`flex-1 rounded-md py-1.5 transition-colors ${
+                          clockPreset === p.key ? 'bg-neon-violet/20 text-violet-200' : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {p.label}
+                        <span className="mt-0.5 block text-[0.65rem] font-normal text-slate-500">
+                          {p.seconds >= 120 ? `${p.seconds / 60} min` : `${p.seconds} s`}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <p className="text-xs text-slate-500">
+                  ⏱️ Ton chrono ne tourne qu'à ton tour : bonne réponse, la main passe ; mauvaise réponse,
+                  nouvelle question et le temps file. Plus de temps = éliminé, le dernier survivant gagne.
+                  Pas de jokers dans ce mode.
+                </p>
+              </>
+            )}
+            {mode === 'board' && (
+              <>
+                <div className="flex flex-col gap-2">
+                  <span className="text-sm text-slate-300">Durée de la partie :</span>
+                  <div className="flex gap-2 rounded-lg border border-white/10 bg-white/5 p-1 text-sm font-medium">
+                    {BOARD_SIZE_PRESETS.map((p) => (
+                      <button
+                        type="button"
+                        key={p.key}
+                        onClick={() => setBoardSize(p.key)}
+                        className={`flex-1 rounded-md py-1.5 transition-colors ${
+                          boardSize === p.key ? 'bg-neon-violet/20 text-violet-200' : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {p.label}
+                        <span className="mt-0.5 block text-[0.65rem] font-normal text-slate-500">
+                          {p.tiles} cases · {p.hint}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex flex-col gap-2">
+                  <span className="text-sm text-slate-300">Thèmes des cases (1 à 5) :</span>
+                  <div className="flex flex-wrap gap-2">
+                    {boardThemeDefs.map((d) => {
+                      const meta = themeMeta(d.key, boardThemeDefs)
+                      const last = boardThemes.length === 1
+                      return (
+                        <button
+                          type="button"
+                          key={d.key}
+                          onClick={() => removeBoardTheme(d.label)}
+                          title={last ? 'Au moins un thème est requis' : 'Retirer ce thème'}
+                          className="group cursor-pointer rounded-full border bg-white/10 px-3 py-1.5 text-sm font-medium transition-opacity hover:opacity-80"
+                          style={{ borderColor: meta.color, color: meta.color, boxShadow: `0 0 10px ${meta.glow}` }}
+                        >
+                          {meta.icon} {d.label}
+                          {!last && (
+                            <span aria-hidden className="ml-1.5 text-slate-400 group-hover:text-slate-200">
+                              ×
+                            </span>
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  {unusedPresets.length > 0 && boardThemes.length < 5 && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                      <span>Remettre :</span>
+                      {unusedPresets.map((p) => (
+                        <button
+                          type="button"
+                          key={p.key}
+                          onClick={() => addBoardTheme(p.label)}
+                          className="cursor-pointer rounded-full border border-white/10 bg-white/5 px-2 py-0.5 transition-colors hover:border-white/25 hover:text-slate-300"
+                        >
+                          + {themeMeta(p.key).icon} {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {boardThemes.length < 5 && (
+                    <div className="flex gap-2">
+                      <NeonInput
+                        placeholder="Thème perso (ex. Univers)"
+                        value={customTheme}
+                        maxLength={40}
+                        onChange={(e) => setCustomTheme(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            addBoardTheme(customTheme)
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => addBoardTheme(customTheme)}
+                        disabled={!themeKey(customTheme)}
+                        className="cursor-pointer rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-medium text-slate-300 transition-colors hover:border-white/25 hover:text-slate-100 disabled:cursor-default disabled:opacity-30"
+                      >
+                        Ajouter
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <p className="text-xs text-slate-500">
+                  🎲 Chaque joueur avance sur le plateau puis part en course de questions solo contre son propre chrono. Pas de jokers dans ce mode.
+                </p>
+              </>
+            )}
+            {mode !== 'board' && mode !== 'clock' && (
+              <>
+                <div className="flex gap-2 rounded-lg border border-white/10 bg-white/5 p-1 text-sm font-medium">
+                  <button
+                    type="button"
+                    onClick={() => setBonusesEnabled(true)}
+                    className={`flex-1 rounded-md py-1.5 transition-colors ${
+                      bonusesEnabled ? 'bg-neon-violet/20 text-violet-200' : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    Bonus activés
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBonusesEnabled(false)}
+                    className={`flex-1 rounded-md py-1.5 transition-colors ${
+                      !bonusesEnabled ? 'bg-neon-violet/20 text-violet-200' : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    Bonus désactivés
+                  </button>
+                </div>
+                {bonusesEnabled && (
+                  <div className="flex flex-col gap-3">
+                    <BonusRow
+                      label="💡 Première lettre"
+                      hint="Révèle la première lettre de la réponse (−50 pts si tu rates quand même)."
+                      value={firstLetterUses}
+                      onChange={setFirstLetterUses}
+                    />
+                    <BonusRow
+                      label="⏳ +30 secondes"
+                      hint="Prolonge le chrono de 30 s pour toute la table."
+                      value={extraTimeUses}
+                      onChange={setExtraTimeUses}
+                    />
+                    {mode === 'normal' && (
+                      <BonusRow
+                        label="🐺 Cavalier seul"
+                        hint="Parie que tu seras seul à trouver : +100 pts seul, +50 pts à deux."
+                        value={loneWolfUses}
+                        onChange={setLoneWolfUses}
+                      />
+                    )}
+                  </div>
                 )}
-              </div>
+              </>
             )}
             <div className="flex-1" />
             <NeonButton type="submit" size="lg" disabled={creating}>

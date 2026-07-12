@@ -11,6 +11,9 @@ export type RankingEntry = {
   pseudo: string
   avatar: string
   score: number
+  // Mode plateau : bonnes réponses du quiz final, critère réel du classement — affichées à la
+  // place des points quand présentes.
+  correctCount?: number
   rank: number
   winStreak: number
   xpBefore: number
@@ -77,7 +80,16 @@ export default function Podium({ ranking }: { ranking: RankingEntry[] }) {
                 <div className="font-display text-sm text-slate-300">
                   {group.map((entry) => (
                     <div key={entry.userId}>
-                      <AnimatedNumber value={entry.score} /> pts
+                      {entry.correctCount !== undefined ? (
+                        <>
+                          <AnimatedNumber value={entry.correctCount} />{' '}
+                          {entry.correctCount > 1 ? 'bonnes réponses' : 'bonne réponse'}
+                        </>
+                      ) : (
+                        <>
+                          <AnimatedNumber value={entry.score} /> pts
+                        </>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -108,7 +120,11 @@ export default function Podium({ ranking }: { ranking: RankingEntry[] }) {
               <AvatarWithLevel seed={p.avatar} totalScore={p.xpAfter} size={20} />
               <span className="flex-1">{p.pseudo}</span>
               <WinStreak streak={p.winStreak} />
-              <span className="font-display text-slate-300">{p.score.toLocaleString('fr-FR')} pts</span>
+              <span className="font-display text-slate-300">
+                {p.correctCount !== undefined
+                  ? `${p.correctCount} ${p.correctCount > 1 ? 'bonnes réponses' : 'bonne réponse'}`
+                  : `${p.score.toLocaleString('fr-FR')} pts`}
+              </span>
             </motion.div>
           ))}
         </div>

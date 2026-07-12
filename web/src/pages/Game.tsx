@@ -3,7 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { socket, emitAck } from '../socket'
 import { useAuth } from '../auth'
-import { tick, ding, fanfare, combo, isMuted, setMuted } from '../sound'
+import { tick, ding, fanfare, combo, buzz, runEndHorn, isMuted, setMuted } from '../sound'
 import NeonButton from '../components/NeonButton'
 import ReactionBar from '../components/ReactionBar'
 import ReactionOverlay from '../components/ReactionOverlay'
@@ -17,9 +17,12 @@ import LobbyScreen from '../screens/LobbyScreen'
 import QuestionScreen from '../screens/QuestionScreen'
 import RevealScreen from '../screens/RevealScreen'
 import FinishedScreen from '../screens/FinishedScreen'
+import BoardScreen, { type BoardQuiz, type RolledEvent } from '../screens/BoardScreen'
+import RunIntroScreen from '../screens/RunIntroScreen'
+import RunScreen, { type FinishedRun, type VerdictEvent } from '../screens/RunScreen'
+import ClockScreen, { type ClockVerdict } from '../screens/ClockScreen'
 import type { Award, GameState, JokerId, Player, QuestionResult, QuestionReview, Ranking, VoteView } from '../screens/types'
-
-const FORFEIT_HIDDEN_DELAY_MS = 1500
+import { FORFEIT_HIDDEN_DELAY_MS, RUN_RECAP_MS } from '../config'
 
 export default function Game() {
   const { code = '' } = useParams()
@@ -53,7 +56,68 @@ export default function Game() {
   const [loneWolfActive, setLoneWolfActive] = useState(false)
   const [disconnected, setDisconnected] = useState(false)
 
+  // --- Mode Plateau -------------------------------------------------------------------------
+  // Affichage « au repos » du plateau (positions/banques) : ne bouge qu'une fois l'animation
+  // d'un lancer entièrement jouée, pour ne jamais faire téléporter un pion ni sauter d'événement
+  // en cas de rafale (plusieurs lancers auto AFK/déco enchaînés par le serveur).
+  const [boardDisplay, setBoardDisplay] = useState<{ positions: Record<number, number>; timeBanks: Record<number, number> } | null>(
+    null
+  )
+  const [rollQueue, setRollQueue] = useState<RolledEvent[]>([])
+  const [pendingRoll, setPendingRoll] = useState<RolledEvent | null>(null)
+  // Question de case (case à thème) : question du joueur actif, repêchage, puis bannière de
+  // résultat auto-effacée. Null hors de ces sous-phases.
+  const [boardQuiz, setBoardQuiz] = useState<BoardQuiz | null>(null)
+  const quizResultTimerRef = useRef<ReturnType<typeof setTimeout>>()
+  const finishedBonusRef = useRef<Record<number, { rank: number; bonusMs: number }>>({})
+  const [lastVerdict, setLastVerdict] = useState<VerdictEvent | null>(null)
+  const [finishedRuns, setFinishedRuns] = useState<FinishedRun[]>([])
+  const [runRecap, setRunRecap] = useState<FinishedRun | null>(null)
+  const [runEndsAt, setRunEndsAt] = useState<number | null>(null)
+  const [runRemaining, setRunRemaining] = useState(0)
+  const [runPaused, setRunPaused] = useState(false)
+
+  // --- Mode Chrono --------------------------------------------------------------------------
+  // Chrono cosmétique du joueur actif (recalculé depuis le deadline absolu, comme les runs) et
+  // dernier verdict affiché (question broadcastée : tout le monde voit les tentatives).
+  const [clockEndsAt, setClockEndsAt] = useState<number | null>(null)
+  const [clockRemaining, setClockRemaining] = useState(0)
+  const [clockPaused, setClockPaused] = useState(false)
+  const [clockVerdict, setClockVerdict] = useState<ClockVerdict | null>(null)
+  const playersRef = useRef<Player[]>([])
+  const userIdRef = useRef<number | null>(null)
+  const rollBusyRef = useRef(false)
+  const recapBusyRef = useRef(false)
+  const deferredQueueRef = useRef<(() => void)[]>([])
+  const recapTimerRef = useRef<ReturnType<typeof setTimeout>>()
+  const modeRef = useRef<GameState['mode'] | undefined>(undefined)
+
   const isHost = state !== null && user !== null && state.hostUserId === user.id
+  playersRef.current = state?.players ?? []
+  userIdRef.current = user?.id ?? null
+  rollBusyRef.current = pendingRoll !== null || rollQueue.length > 0
+  recapBusyRef.current = runRecap !== null
+  modeRef.current = state?.mode
+
+  // Applique les transitions serveur (run_intro, tick_sync, question, fin de partie) uniquement
+  // une fois qu'il n'y a plus ni animation de lancer en cours, ni récap de fin de run affiché —
+  // évite de couper brutalement un moment dramatique par l'événement serveur suivant. File FIFO
+  // et non slot unique : le serveur enchaîne run:intro puis (4 s plus tard) run:tick_sync et
+  // run:question sans attendre le client ; si l'animation du dernier lancer dépasse ces 4 s, ces
+  // événements doivent s'appliquer APRÈS l'intro différée, dans l'ordre d'arrivée — sinon
+  // tick_sync passe en statut 'run' sans state.run, la question est jetée, et l'intro différée
+  // écrase ensuite le statut : partie bloquée sur l'écran d'intro.
+  const tryFlushDeferred = () => {
+    while (!rollBusyRef.current && !recapBusyRef.current) {
+      const action = deferredQueueRef.current.shift()
+      if (!action) return
+      action()
+    }
+  }
+  const deferAction = (action: () => void) => {
+    deferredQueueRef.current.push(action)
+    tryFlushDeferred()
+  }
 
   useEffect(() => {
     // game:state n'est jamais broadcasté pendant status === 'question' ;
@@ -136,11 +200,26 @@ export default function Game() {
       )
     }
     const onFinished = (p: { ranking: Ranking; review: QuestionReview[] }) => {
-      fanfare()
-      setPodium(p.ranking)
-      setReview(p.review)
-      setState((s) => (s ? { ...s, status: 'finished' } : s))
-      void refreshUser()
+      const apply = () => {
+        fanfare()
+        setPodium(p.ranking)
+        setReview(p.review)
+        setState((s) => (s ? { ...s, status: 'finished' } : s))
+        void refreshUser()
+      }
+      if (modeRef.current === 'board') {
+        // Pas d'awards IA pour ce mode (hors scope V1, cf. finishGame côté serveur qui ne les
+        // déclenche jamais) : sans ça, FinishedScreen resterait bloqué sur « le jury délibère ».
+        setAwards([])
+        deferAction(apply)
+      } else if (modeRef.current === 'clock') {
+        // Pas d'awards IA non plus (cf. finishGame), mais rien à différer : aucune animation
+        // de plateau à laisser se terminer.
+        setAwards([])
+        apply()
+      } else {
+        apply()
+      }
     }
     const onAwards = (p: { awards: Award[] }) => setAwards(p.awards)
     const onAwardsFailed = () => setAwardsFailed(true)
@@ -167,6 +246,302 @@ export default function Game() {
     const onTimeExtended = (p: { remainingMs: number; totalMs: number }) =>
       setQuestion((q) => (q ? { ...q, endsAt: Date.now() + p.remainingMs, totalMs: p.totalMs } : q))
 
+    // --- Mode Plateau : phase plateau -----------------------------------------------------
+    const onBoardTurn = (p: { userId: number; deadline: number }) => {
+      setState((s) => {
+        if (!s) return s
+        if (!s.board) {
+          // Premier board:turn de la phase : le layout complet (cases/positions/banques) n'est
+          // jamais broadcasté, seul un resync via game:join le fournit (getState()).
+          void join()
+          return s
+        }
+        const currentTurnIdx = s.board.turnOrder.indexOf(p.userId)
+        return {
+          ...s,
+          status: 'board',
+          board: { ...s.board, currentTurnIdx: currentTurnIdx >= 0 ? currentTurnIdx : s.board.currentTurnIdx, deadline: p.deadline },
+        }
+      })
+    }
+    const onBoardRolled = (ev: RolledEvent) => {
+      // Marque l'animation occupée immédiatement (sans attendre le re-rendu qui recalcule le
+      // ref) : un run:intro reçu dans la foulée doit se mettre en file, pas s'appliquer.
+      rollBusyRef.current = true
+      setRollQueue((q) => [...q, ev])
+    }
+
+    // --- Questions de case (cases à thème) --------------------------------------------------
+    const onBoardQuestion = (p: { userId: number; theme: BoardQuiz['theme']; text: string; deadline: number }) => {
+      clearTimeout(quizResultTimerRef.current)
+      setBoardQuiz({ kind: 'question', theme: p.theme, text: p.text, activeUserId: p.userId, deadline: p.deadline })
+      setAnswerText('')
+    }
+    const onBoardStealStart = (p: {
+      activeUserId: number
+      activeText: string
+      theme: BoardQuiz['theme']
+      deadline: number
+      eligibleUserIds: number[]
+    }) => {
+      buzz()
+      setBoardQuiz((q) =>
+        q
+          ? {
+              kind: 'steal',
+              theme: p.theme,
+              text: q.text,
+              activeUserId: p.activeUserId,
+              deadline: p.deadline,
+              activeText: p.activeText,
+              attemptedUserIds: [],
+            }
+          : q
+      )
+      setAnswerText('')
+    }
+    const onBoardStealAttempted = (p: { userId: number }) =>
+      setBoardQuiz((q) =>
+        q && q.kind === 'steal' ? { ...q, attemptedUserIds: [...q.attemptedUserIds, p.userId] } : q
+      )
+    const onBoardQuestionResult = (p: {
+      theme: BoardQuiz['theme']
+      activeUserId: number
+      activeCorrect: boolean
+      winnerUserId?: number
+      deltaMs: number
+      stolenMs?: number
+      answer: string
+      timeBanks: Record<number, number>
+    }) => {
+      if (p.activeCorrect) ding()
+      else if (p.winnerUserId !== undefined) fanfare()
+      setBoardQuiz((q) =>
+        q
+          ? {
+              kind: 'result',
+              theme: p.theme,
+              text: q.text,
+              activeUserId: p.activeUserId,
+              activeCorrect: p.activeCorrect,
+              winnerUserId: p.winnerUserId,
+              deltaMs: p.deltaMs,
+              stolenMs: p.stolenMs,
+              answer: p.answer,
+            }
+          : q
+      )
+      setBoardDisplay((d) => (d ? { ...d, timeBanks: p.timeBanks } : d))
+      setState((s) => (s && s.board ? { ...s, board: { ...s.board, timeBanks: p.timeBanks, phase: 'roll' } } : s))
+      clearTimeout(quizResultTimerRef.current)
+      quizResultTimerRef.current = setTimeout(() => setBoardQuiz(null), 3_000)
+    }
+    const onBoardQuestionSkipped = () => {
+      // Pool de questions vide côté serveur : la case reste muette, le tour passe — rien à animer.
+    }
+
+    const onBoardFinishedPlayer = (p: { userId: number; rank: number; bonusMs: number }) => {
+      finishedBonusRef.current[p.userId] = { rank: p.rank, bonusMs: p.bonusMs }
+      setState((s) => (s && s.board ? { ...s, board: { ...s.board, finishedOrder: [...s.board.finishedOrder, p.userId] } } : s))
+    }
+    const onBoardPhaseEnd = (p: { timeBanks: Record<number, number> }) => {
+      setBoardDisplay((d) => (d ? { ...d, timeBanks: p.timeBanks } : d))
+      setState((s) => (s && s.board ? { ...s, board: { ...s.board, timeBanks: p.timeBanks } } : s))
+    }
+
+    // --- Mode Plateau : quiz final simultané -------------------------------------------------
+    // Un seul run:intro pour tout le monde, puis chaque joueur reçoit SES événements en ciblé
+    // (run:question / run:verdict / run:tick_sync / run:paused / run:resumed) — le questionnaire
+    // est commun, le serveur ne broadcast jamais son contenu. Seuls run:progress et run:end
+    // (sans contenu de question) sont diffusés à tous pour suivre les adversaires.
+    const onRunIntro = (p: { timeBanks: Record<number, number> }) => {
+      const apply = () => {
+        setAnswerText('')
+        setLastVerdict(null)
+        setRunPaused(false)
+        setRunEndsAt(null)
+        setFinishedRuns([])
+        setState((s) =>
+          s
+            ? {
+                ...s,
+                status: 'run_intro',
+                board: s.board ? { ...s.board, timeBanks: p.timeBanks } : s.board,
+                run: {
+                  endsAt: {},
+                  pausedUserIds: [],
+                  finishedUserIds: [],
+                  question: undefined,
+                  correctCount: {},
+                  bestStreak: {},
+                  currentStreak: {},
+                },
+              }
+            : s
+        )
+      }
+      deferAction(apply)
+    }
+    // tick_sync et question suivent run:intro de 4 s côté serveur : ils passent par la même file
+    // différée pour ne jamais s'appliquer avant l'intro si l'animation du dernier lancer traîne.
+    const onRunTickSync = (p: { endsAt: number }) =>
+      deferAction(() => {
+        setRunEndsAt(p.endsAt)
+        setState((s) => (s && s.status !== 'run' ? { ...s, status: 'run' } : s))
+      })
+    const onRunQuestion = (p: { idx: number; text: string }) =>
+      deferAction(() => {
+        setAnswerText('')
+        setState((s) => (s && s.run ? { ...s, run: { ...s.run, question: { idx: p.idx, text: p.text } } } : s))
+        setTimeout(() => inputRef.current?.focus(), 50)
+      })
+    // Verdict ciblé : toujours le mien (le serveur ne l'envoie qu'à l'auteur de la réponse).
+    const onRunVerdict = (p: VerdictEvent) => {
+      if (p.correct) {
+        ding()
+        if (p.comboBonusMs) combo(p.streak)
+      } else {
+        buzz()
+      }
+      setLastVerdict(p)
+      setState((s) =>
+        s && s.run
+          ? {
+              ...s,
+              run: {
+                ...s.run,
+                correctCount: { ...s.run.correctCount, [p.userId]: p.correctCount },
+                bestStreak: { ...s.run.bestStreak, [p.userId]: Math.max(s.run.bestStreak[p.userId] ?? 0, p.streak) },
+                currentStreak: { ...s.run.currentStreak, [p.userId]: p.streak },
+              },
+            }
+          : s
+      )
+    }
+    // Progression broadcastée (sans contenu) : alimente les jauges des adversaires.
+    const onRunProgress = (p: { userId: number; correctCount: number; streak: number }) => {
+      setState((s) =>
+        s && s.run
+          ? {
+              ...s,
+              run: {
+                ...s.run,
+                correctCount: { ...s.run.correctCount, [p.userId]: p.correctCount },
+                bestStreak: { ...s.run.bestStreak, [p.userId]: Math.max(s.run.bestStreak[p.userId] ?? 0, p.streak) },
+                currentStreak: { ...s.run.currentStreak, [p.userId]: p.streak },
+              },
+            }
+          : s
+      )
+    }
+    const onRunPaused = () => setRunPaused(true)
+    const onRunResumed = (p: { endsAt: number }) => {
+      setRunPaused(false)
+      setRunEndsAt(p.endsAt)
+    }
+    const onRunEnd = (p: { userId: number; correctCount: number; bestStreak: number }) => {
+      const pl = playersRef.current.find((x) => x.userId === p.userId)
+      const entry: FinishedRun = {
+        userId: p.userId,
+        pseudo: pl?.pseudo ?? '?',
+        avatar: pl?.avatar ?? '',
+        correctCount: p.correctCount,
+        bestStreak: p.bestStreak,
+      }
+      setFinishedRuns((fr) => (fr.some((f) => f.userId === p.userId) ? fr : [...fr, entry]))
+      setState((s) =>
+        s && s.run
+          ? {
+              ...s,
+              run: {
+                ...s.run,
+                finishedUserIds: s.run.finishedUserIds.includes(p.userId)
+                  ? s.run.finishedUserIds
+                  : [...s.run.finishedUserIds, p.userId],
+                // Chrono écoulé : ma question en cours ne doit plus s'afficher ni être forfaitable.
+                question: p.userId === userIdRef.current ? undefined : s.run.question,
+              },
+            }
+          : s
+      )
+      // Le récap plein écran (et son klaxon) ne concerne que MA fin de chrono : les adversaires
+      // jouent encore sur leur propre quiz, pas question de le leur masquer.
+      if (p.userId !== userIdRef.current) return
+      runEndHorn()
+      setRunRecap(entry)
+      clearTimeout(recapTimerRef.current)
+      recapTimerRef.current = setTimeout(() => {
+        setRunRecap(null)
+        // recapBusyRef n'est mis à jour qu'au rendu suivant : on le force ici pour que
+        // tryFlushDeferred (appelé dans la foulée, avant tout re-rendu) voie l'état à jour.
+        recapBusyRef.current = false
+        tryFlushDeferred()
+      }, RUN_RECAP_MS)
+    }
+
+    // --- Mode Chrono ------------------------------------------------------------------------
+    // Tous les événements sont broadcastés (un seul joueur répond, les autres regardent) ; la
+    // reprise après pause repasse par clock:turn, il n'y a pas de clock:resumed.
+    const onClockTurn = (p: { userId: number; endsAt: number; remainingMs: Record<number, number> }) => {
+      setState((s) => {
+        if (!s) return s
+        if (!s.clock) {
+          // Premier clock:turn de la partie : l'état complet (ordre des tours, banques) n'est
+          // jamais broadcasté, seul un resync via game:join le fournit (comme board:turn).
+          void join()
+          return s
+        }
+        return {
+          ...s,
+          status: 'clock',
+          clock: {
+            ...s.clock,
+            activeUserId: p.userId,
+            remainingMs: p.remainingMs,
+            endsAt: p.endsAt,
+            question: undefined,
+            paused: false,
+          },
+        }
+      })
+      setClockEndsAt(p.endsAt)
+      setClockRemaining(Math.max(0, p.endsAt - Date.now()))
+      setClockPaused(false)
+      setAnswerText('')
+    }
+    const onClockQuestion = (p: { userId: number; idx: number; text: string }) => {
+      setAnswerText('')
+      setState((s) => (s && s.clock ? { ...s, clock: { ...s.clock, question: { idx: p.idx, text: p.text } } } : s))
+      if (p.userId === userIdRef.current) setTimeout(() => inputRef.current?.focus(), 50)
+    }
+    const onClockVerdict = (p: ClockVerdict & { remainingMs: Record<number, number> }) => {
+      if (p.correct) ding()
+      else if (p.userId === userIdRef.current) buzz()
+      setClockVerdict(p)
+      setState((s) => (s && s.clock ? { ...s, clock: { ...s.clock, remainingMs: p.remainingMs } } : s))
+    }
+    const onClockEliminated = (p: { userId: number; answer?: string; remainingMs: Record<number, number> }) => {
+      if (p.userId === userIdRef.current) runEndHorn()
+      // Question brûlée par l'élimination : sa réponse est révélée façon verdict.
+      if (p.answer) setClockVerdict({ userId: p.userId, text: '', correct: false, answer: p.answer, timeout: true })
+      setState((s) =>
+        s && s.clock
+          ? {
+              ...s,
+              clock: {
+                ...s.clock,
+                remainingMs: p.remainingMs,
+                question: undefined,
+                eliminatedUserIds: s.clock.eliminatedUserIds.includes(p.userId)
+                  ? s.clock.eliminatedUserIds
+                  : [...s.clock.eliminatedUserIds, p.userId],
+              },
+            }
+          : s
+      )
+    }
+    const onClockPaused = () => setClockPaused(true)
+
     socket.on('game:state', onState)
     socket.on('generation:status', onGeneration)
     socket.on('lobby:update', onLobby)
@@ -182,6 +557,28 @@ export default function Game() {
     socket.on('joker:used', onJokerUsed)
     socket.on('joker:rarity_bonus', onRarityBonus)
     socket.on('question:time_extended', onTimeExtended)
+    socket.on('board:turn', onBoardTurn)
+    socket.on('board:rolled', onBoardRolled)
+    socket.on('board:question', onBoardQuestion)
+    socket.on('board:steal_start', onBoardStealStart)
+    socket.on('board:steal_attempted', onBoardStealAttempted)
+    socket.on('board:question_result', onBoardQuestionResult)
+    socket.on('board:question_skipped', onBoardQuestionSkipped)
+    socket.on('board:finished_player', onBoardFinishedPlayer)
+    socket.on('board:phase_end', onBoardPhaseEnd)
+    socket.on('run:intro', onRunIntro)
+    socket.on('run:tick_sync', onRunTickSync)
+    socket.on('run:question', onRunQuestion)
+    socket.on('run:verdict', onRunVerdict)
+    socket.on('run:progress', onRunProgress)
+    socket.on('run:paused', onRunPaused)
+    socket.on('run:resumed', onRunResumed)
+    socket.on('run:end', onRunEnd)
+    socket.on('clock:turn', onClockTurn)
+    socket.on('clock:question', onClockQuestion)
+    socket.on('clock:verdict', onClockVerdict)
+    socket.on('clock:eliminated', onClockEliminated)
+    socket.on('clock:paused', onClockPaused)
 
     // (Re)join : récupère l'état courant (gère aussi le refresh de la page et la reconnexion)
     const join = () =>
@@ -198,6 +595,72 @@ export default function Game() {
           if (res.state.playerLives) setPlayerLives(res.state.playerLives)
           if (res.state.answeredUserIds) setAnsweredIds(res.state.answeredUserIds)
           setVotes(res.state.votes ?? [])
+          if (res.state.board) {
+            setBoardDisplay({ positions: res.state.board.positions, timeBanks: res.state.board.timeBanks })
+            finishedBonusRef.current = {}
+            setRollQueue([])
+            setPendingRoll(null)
+            // Reconnexion en pleine question de case : reconstruit l'overlay depuis la
+            // projection publique (le texte de la réponse du joueur actif est perdu, sans enjeu).
+            const b = res.state.board
+            if (b.phase !== 'roll' && b.question) {
+              setBoardQuiz(
+                b.phase === 'question'
+                  ? {
+                      kind: 'question',
+                      theme: b.question.theme,
+                      text: b.question.text,
+                      activeUserId: b.question.activeUserId,
+                      deadline: b.deadline ?? Date.now(),
+                    }
+                  : {
+                      kind: 'steal',
+                      theme: b.question.theme,
+                      text: b.question.text,
+                      activeUserId: b.question.activeUserId,
+                      deadline: b.deadline ?? Date.now(),
+                      activeText: '',
+                      attemptedUserIds: b.question.attemptedUserIds,
+                    }
+              )
+            } else {
+              setBoardQuiz(null)
+            }
+          }
+          if (res.state.run) {
+            // Reconnexion en plein quiz final : ne resynchronise que MON chrono/pause (les
+            // événements ciblés manqués ne concernent que moi) et reconstruit les fins de course.
+            const me = userIdRef.current
+            const myEndsAt = me !== null ? res.state.run.endsAt[me] : undefined
+            setRunEndsAt(myEndsAt !== undefined && myEndsAt > 0 ? myEndsAt : null)
+            setRunPaused(me !== null && res.state.run.pausedUserIds.includes(me))
+            setFinishedRuns(
+              res.state.run.finishedUserIds.map((id) => {
+                const pl = res.state.players.find((x) => x.userId === id)
+                return {
+                  userId: id,
+                  pseudo: pl?.pseudo ?? '?',
+                  avatar: pl?.avatar ?? '',
+                  correctCount: res.state.run!.correctCount[id] ?? 0,
+                  bestStreak: res.state.run!.bestStreak[id] ?? 0,
+                }
+              })
+            )
+          } else {
+            setRunEndsAt(null)
+          }
+          if (res.state.clock) {
+            // Reconnexion en pleine partie chrono : resynchronise le chrono du joueur actif et
+            // l'état de pause ; le dernier verdict manqué est perdu, sans enjeu.
+            setClockEndsAt(res.state.clock.endsAt ?? null)
+            if (res.state.clock.endsAt !== undefined) setClockRemaining(Math.max(0, res.state.clock.endsAt - Date.now()))
+            setClockPaused(res.state.clock.paused)
+            setClockVerdict(null)
+          } else {
+            setClockEndsAt(null)
+          }
+          deferredQueueRef.current = []
+          setRunRecap(null)
         })
         .catch((err) => setError(err instanceof Error ? err.message : 'Erreur.'))
 
@@ -232,8 +695,59 @@ export default function Game() {
       socket.off('joker:used', onJokerUsed)
       socket.off('joker:rarity_bonus', onRarityBonus)
       socket.off('question:time_extended', onTimeExtended)
+      socket.off('board:turn', onBoardTurn)
+      socket.off('board:rolled', onBoardRolled)
+      socket.off('board:question', onBoardQuestion)
+      socket.off('board:steal_start', onBoardStealStart)
+      socket.off('board:steal_attempted', onBoardStealAttempted)
+      socket.off('board:question_result', onBoardQuestionResult)
+      socket.off('board:question_skipped', onBoardQuestionSkipped)
+      socket.off('board:finished_player', onBoardFinishedPlayer)
+      socket.off('board:phase_end', onBoardPhaseEnd)
+      socket.off('run:intro', onRunIntro)
+      socket.off('run:tick_sync', onRunTickSync)
+      socket.off('run:question', onRunQuestion)
+      socket.off('run:verdict', onRunVerdict)
+      socket.off('run:progress', onRunProgress)
+      socket.off('run:paused', onRunPaused)
+      socket.off('run:resumed', onRunResumed)
+      socket.off('run:end', onRunEnd)
+      socket.off('clock:turn', onClockTurn)
+      socket.off('clock:question', onClockQuestion)
+      socket.off('clock:verdict', onClockVerdict)
+      socket.off('clock:eliminated', onClockEliminated)
+      socket.off('clock:paused', onClockPaused)
+      clearTimeout(recapTimerRef.current)
+      clearTimeout(quizResultTimerRef.current)
     }
   }, [code])
+
+  // Vidange de la file de lancers plateau : passe l'événement suivant à animer dès que le
+  // précédent est terminé (pendingRoll remis à null par BoardScreen via onRollProcessed), et
+  // retente d'appliquer une transition différée (run_intro / fin de partie) à chaque évolution.
+  useEffect(() => {
+    if (pendingRoll === null && rollQueue.length > 0) {
+      setPendingRoll(rollQueue[0])
+      setRollQueue((q) => q.slice(1))
+    }
+    tryFlushDeferred()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingRoll, rollQueue])
+
+  // Chrono de run purement cosmétique, recalculé depuis endsAt (même pattern que le chrono de
+  // question) ; gelé pendant une pause (file de questions vide en cours de génération).
+  useEffect(() => {
+    if (state?.status !== 'run' || runEndsAt === null || runPaused) return
+    const id = setInterval(() => setRunRemaining(Math.max(0, runEndsAt - Date.now())), 200)
+    return () => clearInterval(id)
+  }, [state?.status, runEndsAt, runPaused])
+
+  // Chrono du mode pendule : même pattern, gelé pendant une pause de génération.
+  useEffect(() => {
+    if (state?.status !== 'clock' || clockEndsAt === null || clockPaused) return
+    const id = setInterval(() => setClockRemaining(Math.max(0, clockEndsAt - Date.now())), 200)
+    return () => clearInterval(id)
+  }, [state?.status, clockEndsAt, clockPaused])
 
   // Garde l'écran allumé pendant la partie : sur téléphone, la mise en veille entre deux
   // questions casse le rythme. Le navigateur libère le verrou quand l'onglet passe en
@@ -284,7 +798,17 @@ export default function Game() {
   const answeredRef = useRef(answered)
   answeredRef.current = answered
   const questionActiveRef = useRef(false)
-  questionActiveRef.current = state?.status === 'question'
+  // En quiz final, `state.run.question` est toujours la mienne (envois ciblés) : sa présence
+  // suffit à dire que je suis en train de courir (ni terminé, ni spectateur).
+  // En mode chrono, seul le joueur actif avec une question en cours a quelque chose à forfaiter.
+  questionActiveRef.current =
+    state?.status === 'question' ||
+    (state?.status === 'run' && state.run?.question !== undefined) ||
+    (state?.status === 'clock' &&
+      state.clock !== undefined &&
+      state.clock.activeUserId === user?.id &&
+      state.clock.question !== undefined &&
+      !clockPaused)
   const eliminatedRef = useRef(false)
   eliminatedRef.current =
     state?.mode === 'survival' && state.survivors !== undefined && user !== null && !state.survivors.includes(user.id)
@@ -334,6 +858,56 @@ export default function Game() {
   }
 
   const useJoker = (jokerId: JokerId) => act(() => emitAck('joker:use', { code, jokerId }))
+
+  const rollBoard = () => act(() => emitAck('board:roll', { code }))
+
+  const submitBoardAnswer = (text: string) => {
+    setAnswerText('')
+    act(() => emitAck('board:answer', { code, text }))
+  }
+
+  const submitBoardStealAnswer = (text: string) => {
+    setAnswerText('')
+    act(() => emitAck('board:steal_answer', { code, text }))
+  }
+
+  const handleRollProcessed = (ev: RolledEvent, finalPos: number) => {
+    setBoardDisplay((d) => {
+      const base = d ?? { positions: {}, timeBanks: {} }
+      const timeBanks = { ...ev.timeBanks }
+      const bonus = finishedBonusRef.current[ev.userId]
+      if (bonus) {
+        timeBanks[ev.userId] = (timeBanks[ev.userId] ?? 0) + bonus.bonusMs
+        delete finishedBonusRef.current[ev.userId]
+      }
+      return { positions: { ...base.positions, [ev.userId]: finalPos }, timeBanks }
+    })
+    setPendingRoll(null)
+  }
+
+  const submitRunAnswer = (e: FormEvent) => {
+    e.preventDefault()
+    const text = answerText
+    setAnswerText('')
+    act(() => emitAck('run:answer', { code, text }))
+  }
+
+  const skipRunAnswer = () => {
+    setAnswerText('')
+    act(() => emitAck('run:answer', { code, skip: true }))
+  }
+
+  const submitClockAnswer = (e: FormEvent) => {
+    e.preventDefault()
+    const text = answerText
+    setAnswerText('')
+    act(() => emitAck('clock:answer', { code, text }))
+  }
+
+  const skipClockAnswer = () => {
+    setAnswerText('')
+    act(() => emitAck('clock:answer', { code, skip: true }))
+  }
 
   if (error && !state) {
     return (
@@ -418,7 +992,7 @@ export default function Game() {
               onAnswerText={setAnswerText}
               onSubmit={submitAnswer}
               inputRef={inputRef}
-              mode={state.mode}
+              mode={state.mode === 'survival' ? 'survival' : 'normal'}
               survivors={state.survivors}
               playerLives={playerLives}
               livesTotal={state.livesTotal}
@@ -457,6 +1031,70 @@ export default function Game() {
 
           {state.status === 'reveal' && !result && (
             <p className="py-16 text-center text-slate-400">En attente de la prochaine question…</p>
+          )}
+
+          {state.status === 'board' && state.board && user !== null && boardDisplay && (
+            <BoardScreen
+              board={state.board}
+              players={state.players}
+              myUserId={user.id}
+              themes={state.boardThemes}
+              maxBankMs={state.boardMaxBankMs}
+              displayPositions={boardDisplay.positions}
+              displayTimeBanks={boardDisplay.timeBanks}
+              pendingRoll={pendingRoll}
+              quiz={boardQuiz}
+              answerText={answerText}
+              onAnswerText={setAnswerText}
+              onRoll={rollBoard}
+              onRollProcessed={handleRollProcessed}
+              onAnswer={submitBoardAnswer}
+              onStealAnswer={submitBoardStealAnswer}
+            />
+          )}
+
+          {state.status === 'clock' && state.clock && user !== null && (
+            <ClockScreen
+              clock={state.clock}
+              players={state.players}
+              myUserId={user.id}
+              initialMs={state.clockInitialMs ?? 60_000}
+              remainingMs={clockRemaining}
+              paused={clockPaused}
+              answerText={answerText}
+              onAnswerText={setAnswerText}
+              onSubmit={submitClockAnswer}
+              onSkip={skipClockAnswer}
+              inputRef={inputRef}
+              verdict={clockVerdict}
+            />
+          )}
+
+          {state.status === 'run_intro' && state.run && user !== null && (
+            <RunIntroScreen
+              players={state.players}
+              timeBanks={state.board?.timeBanks ?? {}}
+              myUserId={user.id}
+            />
+          )}
+
+          {state.status === 'run' && state.run && user !== null && (
+            <RunScreen
+              run={state.run}
+              players={state.players}
+              myUserId={user.id}
+              remainingMs={runRemaining}
+              totalMs={state.board?.timeBanks[user.id] ?? 20_000}
+              paused={runPaused}
+              answerText={answerText}
+              onAnswerText={setAnswerText}
+              onSubmit={submitRunAnswer}
+              onSkip={skipRunAnswer}
+              inputRef={inputRef}
+              lastVerdict={lastVerdict}
+              finishedRuns={finishedRuns}
+              recap={runRecap}
+            />
           )}
 
           {state.status === 'finished' && podium && (

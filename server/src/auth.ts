@@ -4,7 +4,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { DB } from './db.js'
 import { rateLimit } from './rateLimit.js'
 
-const SESSION_DAYS = 30
+import { SESSION_DAYS, AUTH_RATE_LIMIT_MAX, AUTH_RATE_LIMIT_WINDOW_MS } from './config.js'
 
 export type SessionUser = { id: number; pseudo: string; avatar: string; winStreak: number; totalScore: number }
 
@@ -60,7 +60,7 @@ function setSessionCookie(reply: FastifyReply, token: string) {
 export function registerAuthRoutes(app: FastifyInstance, db: DB) {
   // Compteur partagé entre login et register : ce sont les deux seules routes qui acceptent
   // des identifiants, un attaquant ne doit pas pouvoir doubler son budget en alternant.
-  const authLimiter = rateLimit(10, 60_000)
+  const authLimiter = rateLimit(AUTH_RATE_LIMIT_MAX, AUTH_RATE_LIMIT_WINDOW_MS)
 
   app.post('/api/register', { preHandler: authLimiter }, async (req, reply) => {
     const { pseudo, password } = (req.body ?? {}) as { pseudo?: string; password?: string }

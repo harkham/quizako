@@ -1,7 +1,6 @@
-// Courbe géométrique : 5000 XP pour passer au niveau 2, puis chaque niveau
-// coûte 25 % de plus que le précédent (arrondi à l'entier).
-const BASE_XP = 5000
-const MULTIPLIER = 1.25
+// Courbe géométrique (valeurs dans config.ts) : LEVEL_BASE_XP pour passer au niveau 2, puis
+// chaque niveau coûte LEVEL_MULTIPLIER fois plus que le précédent (arrondi à l'entier).
+import { LEVEL_BASE_XP as BASE_XP, LEVEL_MULTIPLIER as MULTIPLIER } from './config'
 
 export type LevelInfo = {
   level: number

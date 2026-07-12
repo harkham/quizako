@@ -1,11 +1,24 @@
-export const BASE_POINTS = 100
-export const FIRST_BONUS = 50
-export const SECOND_BONUS = 30
-export const FORFEIT_PENALTY = -200
-export const LONE_WOLF_SOLO_BONUS = 100
-export const LONE_WOLF_DUO_BONUS = 50
-export const STREAK_BONUS_STEP = 25
-export const MAX_STREAK_BONUS = 100
+// Valeurs déplacées dans config.ts ; ré-exportées ici pour les importeurs historiques.
+import {
+  BASE_POINTS,
+  FIRST_BONUS,
+  SECOND_BONUS,
+  LONE_WOLF_SOLO_BONUS,
+  LONE_WOLF_DUO_BONUS,
+  STREAK_BONUS_STEP,
+  MAX_STREAK_BONUS,
+} from './config.js'
+
+export {
+  BASE_POINTS,
+  FIRST_BONUS,
+  SECOND_BONUS,
+  LONE_WOLF_SOLO_BONUS,
+  LONE_WOLF_DUO_BONUS,
+  STREAK_BONUS_STEP,
+  MAX_STREAK_BONUS,
+}
+export { FORFEIT_PENALTY } from './config.js'
 
 /** rank = position (1-based) parmi les réponses auto-validées, triées par temps de réponse. */
 export function computePoints(rank: number, correctCount: number): number {

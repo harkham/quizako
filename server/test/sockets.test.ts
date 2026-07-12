@@ -114,6 +114,42 @@ describe('sockets', () => {
     expect(received).toEqual([{ userId: expect.any(Number), pseudo: 'alice', avatar: 'alice', emoji: '🔥' }])
   })
 
+
+  it('mode chrono : clockPreset appliqué, question broadcastée, bonne réponse passe la main', async () => {
+    const host = await connectAs('carol')
+    const player = await connectAs('dave')
+
+    const created = await emitAck(host, 'game:create', { theme: 'x', mode: 'clock', clockPreset: 'short' })
+    expect(created.ok).toBe(true)
+    const code = created.code as string
+    const joined = await emitAck(player, 'game:join', { code })
+    expect(joined.ok).toBe(true)
+    const state = joined.state as { clockInitialMs?: number; players: { userId: number; pseudo: string }[] }
+    expect(state.clockInitialMs).toBe(60_000)
+
+    // Question et tour broadcastés à tous (le spectateur `player` les reçoit aussi).
+    const firstTurn = new Promise<{ userId: number }>((resolve) => player.once('clock:turn', resolve))
+    const firstQuestion = new Promise<{ userId: number; text: string }>((resolve) => player.once('clock:question', resolve))
+    expect((await emitAck(host, 'game:start', { code })).ok).toBe(true)
+    const turn = await firstTurn
+    const q = await firstQuestion
+    expect(q.userId).toBe(turn.userId)
+    expect(q.text).toBe('Capitale de la France ?')
+
+    // Le joueur actif (ordre des tours aléatoire) répond juste : la main passe à l'autre.
+    const activeSocket = state.players.find((p) => p.userId === turn.userId)!.pseudo === 'carol' ? host : player
+    const nextTurn = new Promise<{ userId: number }>((resolve) => {
+      const onTurn = (p: { userId: number }) => {
+        if (p.userId === turn.userId) return
+        host.off('clock:turn', onTurn)
+        resolve(p)
+      }
+      host.on('clock:turn', onTurn)
+    })
+    expect((await emitAck(activeSocket, 'clock:answer', { code, text: 'Paris' })).ok).toBe(true)
+    expect((await nextTurn).userId).not.toBe(turn.userId)
+  })
+
   it('reaction:send : un payload malformé reçoit un ack d’erreur propre', async () => {
     const host = await connectAs('alice')
     const created = await emitAck(host, 'game:create', { theme: 'x', numQuestions: 1 })

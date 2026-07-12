@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import type { DB } from './db.js'
 import { userFromRequest } from './auth.js'
 import { isMatch } from './matching.js'
+import { getAnswerTolerance } from './settings.js'
 import { normalizeText } from './generation.js'
 
 // La même question (même fait) peut exister dans plusieurs parties : on déduplique par fact_key.
@@ -88,7 +89,7 @@ export function registerPracticeRoutes(app: FastifyInstance, db: DB) {
     if (!question) return reply.code(404).send({ error: 'Question introuvable.' })
     const text = typeof body.text === 'string' ? body.text : ''
     const accepted = JSON.parse(question.accepted) as string[]
-    const correct = isMatch(text, question.answer, accepted)
+    const correct = isMatch(text, question.answer, accepted, getAnswerTolerance(db))
     // Bonne réponse en révision : on décompte le fait de la liste (jusqu'à sa prochaine
     // réponse rejetée, dont l'id dépassera cleared_answer_id).
     if (correct && body.mode === 'revision') {

@@ -4,11 +4,9 @@ import confetti from 'canvas-confetti'
 import Avatar from './Avatar'
 import { ding } from '../sound'
 import type { RankingEntry } from './Podium'
+import { WINNER_INTRO_STAR_POP_DELAY_MS as STAR_POP_DELAY_MS, WINNER_INTRO_DURATION_MS as DURATION_MS } from '../config'
 
 type Props = { winners: RankingEntry[]; onDone: () => void }
-
-const STAR_POP_DELAY_MS = 900
-const DURATION_MS = 3400
 
 function StarGain({ streak }: { streak: number }) {
   const previous = Math.max(streak - 1, 0)

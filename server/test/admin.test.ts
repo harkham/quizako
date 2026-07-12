@@ -224,12 +224,73 @@ describe('DELETE /api/admin/users/:id', () => {
   })
 })
 
+describe('GET /api/admin/db', () => {
+  it('exige une session', async () => {
+    expect((await app.inject({ method: 'GET', url: '/api/admin/db' })).statusCode).toBe(401)
+  })
+
+  it('liste les tables avec leurs colonnes et leur nombre de lignes', async () => {
+    seedDuplicates(db)
+    const res = await app.inject({ method: 'GET', url: '/api/admin/db', headers: { cookie } })
+    expect(res.statusCode).toBe(200)
+    const { tables } = res.json() as {
+      tables: { name: string; rowCount: number; columns: { name: string; type: string; pk: boolean }[] }[]
+    }
+    const names = tables.map((t) => t.name)
+    for (const expected of ['users', 'games', 'questions', 'daily_questions']) expect(names).toContain(expected)
+    const games = tables.find((t) => t.name === 'games')!
+    expect(games.rowCount).toBe(3)
+    expect(games.columns.map((c) => c.name)).toContain('code')
+    expect(games.columns.find((c) => c.name === 'id')?.pk).toBe(true)
+  })
+})
+
+describe('GET /api/admin/db/:table', () => {
+  it('exige une session', async () => {
+    expect((await app.inject({ method: 'GET', url: '/api/admin/db/users' })).statusCode).toBe(401)
+  })
+
+  it('refuse une table hors du schéma', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/admin/db/nimporte_quoi', headers: { cookie } })
+    expect(res.statusCode).toBe(404)
+  })
+
+  it('renvoie les lignes paginées, les plus récentes en premier', async () => {
+    seedDuplicates(db)
+    const res = await app.inject({ method: 'GET', url: '/api/admin/db/questions?limit=2&offset=1', headers: { cookie } })
+    expect(res.statusCode).toBe(200)
+    const body = res.json() as {
+      columns: { name: string }[]
+      rows: { id: number; answer: string }[]
+      total: number
+      limit: number
+      offset: number
+    }
+    expect(body.total).toBe(5)
+    expect(body.limit).toBe(2)
+    expect(body.offset).toBe(1)
+    expect(body.columns.map((c) => c.name)).toContain('answer')
+    // 5 questions insérées : ordre décroissant, la page saute la plus récente (id 5).
+    expect(body.rows.map((r) => r.id)).toEqual([4, 3])
+  })
+
+  it('masque les colonnes sensibles', async () => {
+    const users = await app.inject({ method: 'GET', url: '/api/admin/db/users', headers: { cookie } })
+    expect((users.json() as { rows: { pseudo: string; password_hash: string }[] }).rows[0]).toMatchObject({
+      pseudo: 'alice',
+      password_hash: '•••',
+    })
+    const sessions = await app.inject({ method: 'GET', url: '/api/admin/db/sessions', headers: { cookie } })
+    expect((sessions.json() as { rows: { token: string }[] }).rows[0].token).toBe('•••')
+  })
+})
+
 describe('GET /api/admin/duplicates', () => {
   it('exige une session', async () => {
     expect((await app.inject({ method: 'GET', url: '/api/admin/duplicates' })).statusCode).toBe(401)
   })
 
-  it('groupe par factKey (toutes sources) et par réponse au sein du même thème', async () => {
+  it('groupe par factKey et par réponse, toutes sources et tous thèmes confondus', async () => {
     seedDuplicates(db)
     const res = await app.inject({ method: 'GET', url: '/api/admin/duplicates', headers: { cookie } })
     expect(res.statusCode).toBe(200)
@@ -242,10 +303,14 @@ describe('GET /api/admin/duplicates', () => {
     expect(body.factKeys[0].label).toBe('mars|couleur|rouge')
     expect(body.factKeys[0].count).toBe(3)
     expect(body.factKeys[0].entries.map((e) => e.source).sort()).toEqual(['daily', 'game', 'game'])
-    // « Mars » (2 fois sur le thème espace) et « Le soleil » (2 fois, casse différente,
-    // libellé pris sur l'occurrence la plus récente) ; le « Mars » du défi (thème sciences)
-    // ne rejoint pas le groupe du thème espace.
-    expect(body.answers.map((g) => g.label).sort()).toEqual(['Espace · Le soleil', 'Espace · Mars'])
+    // Contrat anti-répétition global : « Mars » regroupe les 2 parties ET le défi du jour
+    // (3 occurrences, thèmes différents), « Le soleil » les 2 parties (casse différente,
+    // libellé pris sur l'occurrence la plus récente).
+    const answers = [...body.answers].sort((a, b) => a.label.localeCompare(b.label))
+    expect(answers.map((g) => ({ label: g.label, count: g.count }))).toEqual([
+      { label: 'Le soleil', count: 2 },
+      { label: 'Mars', count: 3 },
+    ])
   })
 
   it('ne signale rien sans doublon', async () => {
@@ -253,5 +318,42 @@ describe('GET /api/admin/duplicates', () => {
     const body = res.json() as { factKeys: unknown[]; answers: unknown[] }
     expect(body.factKeys).toEqual([])
     expect(body.answers).toEqual([])
+  })
+})
+
+describe('réglages (/api/admin/settings)', () => {
+  it('exige une session', async () => {
+    expect((await app.inject({ method: 'GET', url: '/api/admin/settings' })).statusCode).toBe(401)
+    expect(
+      (await app.inject({ method: 'PUT', url: '/api/admin/settings', payload: { answerTolerance: 0 } })).statusCode
+    ).toBe(401)
+  })
+
+  it('renvoie la tolérance par défaut (équilibrée) puis persiste la nouvelle valeur', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/admin/settings', headers: { cookie } })
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toEqual({ answerTolerance: 1 })
+    const put = await app.inject({
+      method: 'PUT',
+      url: '/api/admin/settings',
+      headers: { cookie },
+      payload: { answerTolerance: 2 },
+    })
+    expect(put.statusCode).toBe(200)
+    expect(put.json()).toEqual({ answerTolerance: 2 })
+    const again = await app.inject({ method: 'GET', url: '/api/admin/settings', headers: { cookie } })
+    expect(again.json()).toEqual({ answerTolerance: 2 })
+  })
+
+  it('refuse une valeur hors 0, 1 ou 2', async () => {
+    for (const answerTolerance of [5, -1, 1.5, 'large', null]) {
+      const put = await app.inject({
+        method: 'PUT',
+        url: '/api/admin/settings',
+        headers: { cookie },
+        payload: { answerTolerance },
+      })
+      expect(put.statusCode).toBe(400)
+    }
   })
 })

@@ -6,8 +6,10 @@ import { getSessionUser, type SessionUser } from './auth.js'
 import type { GameManager, ManagerEvent } from './gameManager.js'
 import type { JokerId } from './jokers.js'
 
-export const REACTION_EMOJIS = ['😂', '🔥', '😱', '👏', '🙈', '🤔']
-const REACTION_THROTTLE_MS = 500
+// Valeurs déplacées dans config.ts ; REACTION_EMOJIS reste ré-exporté pour les importeurs
+// historiques.
+import { REACTION_EMOJIS, REACTION_THROTTLE_MS } from './config.js'
+export { REACTION_EMOJIS }
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : 'Erreur inconnue.'
@@ -56,24 +58,33 @@ export function attachSockets(app: FastifyInstance, db: DB, manager: GameManager
           numQuestions,
           lives,
           jokers,
+          boardThemes,
+          boardSize,
+          clockPreset,
         }: {
           theme: string
-          mode?: 'normal' | 'survival'
+          mode?: 'normal' | 'survival' | 'board' | 'clock'
           numQuestions?: number
           lives?: number
           jokers?: Partial<Record<JokerId, number>>
+          boardThemes?: string[]
+          boardSize?: string
+          clockPreset?: string
         },
         ack?: Ack
       ) =>
         safe(() => {
-          const m = mode === 'survival' ? 'survival' : 'normal'
+          const m = mode === 'survival' || mode === 'board' || mode === 'clock' ? mode : 'normal'
           const { code } = manager.createGame(
             user,
             theme,
             Number(numQuestions ?? 0),
             m,
             lives !== undefined ? Number(lives) : undefined,
-            jokers
+            jokers,
+            Array.isArray(boardThemes) ? boardThemes.map(String) : undefined,
+            boardSize !== undefined ? String(boardSize) : undefined,
+            clockPreset !== undefined ? String(clockPreset) : undefined
           )
           socket.join(`game:${code}`)
           currentCode = code
@@ -108,6 +119,19 @@ export function attachSockets(app: FastifyInstance, db: DB, manager: GameManager
     )
     socket.on('host:next', ({ code }: { code: string }, ack?: Ack) => safe(() => manager.next(user.id, code))(ack))
     socket.on('game:retry', ({ code }: { code: string }, ack?: Ack) => safe(() => manager.retryGeneration(user.id, code))(ack))
+    socket.on('board:roll', ({ code }: { code: string }, ack?: Ack) => safe(() => manager.rollBoard(user.id, code))(ack))
+    socket.on('board:answer', ({ code, text }: { code: string; text?: string }, ack?: Ack) =>
+      safe(() => manager.boardAnswer(user.id, code, String(text ?? '')))(ack)
+    )
+    socket.on('board:steal_answer', ({ code, text }: { code: string; text?: string }, ack?: Ack) =>
+      safe(() => manager.boardStealAnswer(user.id, code, String(text ?? '')))(ack)
+    )
+    socket.on('run:answer', ({ code, text, skip }: { code: string; text?: string; skip?: boolean }, ack?: Ack) =>
+      safe(() => manager.submitRunAnswer(user.id, code, String(text ?? ''), Boolean(skip)))(ack)
+    )
+    socket.on('clock:answer', ({ code, text, skip }: { code: string; text?: string; skip?: boolean }, ack?: Ack) =>
+      safe(() => manager.clockAnswer(user.id, code, String(text ?? ''), Boolean(skip)))(ack)
+    )
 
     socket.on('reaction:send', (payload: { code?: unknown; emoji?: unknown } | null, ack?: Ack) =>
       safe(() => {

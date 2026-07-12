@@ -3,46 +3,24 @@ import { spawn } from 'node:child_process'
 export type GeneratedQuestion = { text: string; answer: string; accepted: string[]; factKey?: string; domain?: string }
 export type ExcludeHistory = { factKeys: string[]; answers: string[]; overusedDomains?: string[] }
 
-// Taxonomie fermée des domaines : chaque question générée est tagguée avec l'un d'eux, ce qui
-// permet de fenêtrer l'anti-répétition par domaine (plutôt que par chaîne de thème) et
-// d'équilibrer la variété en mode « Culture générale ».
-export const DOMAINS = [
-  'histoire',
-  'geographie',
-  'sciences',
-  'sport',
-  'cinema',
-  'musique',
-  'litterature',
-  'arts',
-  'gastronomie',
-  'divertissement',
-  'technologie',
-  'nature',
-] as const
-export const FALLBACK_DOMAIN = 'autre'
+// Constantes de génération (taxonomie des domaines, timeouts, tailles de lots, modèle CLI…)
+// déplacées dans config.ts ; DOMAINS et FALLBACK_DOMAIN sont ré-exportés pour les importeurs
+// historiques.
+import {
+  DOMAINS,
+  FALLBACK_DOMAIN,
+  GENERATION_TIMEOUT_MS as TIMEOUT_MS,
+  OVERSAMPLE_FACTOR,
+  MIN_CANDIDATES,
+  MIN_RETRY_CANDIDATES,
+  MAX_PROMPT_EXCLUDE,
+  FALLBACK_RECENT_ANSWERS,
+  CHUNK_SIZE,
+  MAX_CONCURRENT_CLAUDE,
+  CLAUDE_MODEL,
+} from './config.js'
 
-const TIMEOUT_MS = 90_000
-const OVERSAMPLE_FACTOR = 1.5
-// Planchers de candidats : pour un petit n (ex. 1 question), un sursample ×1,5 ne produit que
-// 2 candidats, trop peu face à l'historique d'exclusion — on génère toujours un minimum.
-const MIN_CANDIDATES = 6
-const MIN_RETRY_CANDIDATES = 4
-// Nombre max d'exclusions montrées au modèle dans le prompt (les listes complètes restent
-// appliquées par le filtre post-génération) : les listes étant triées de la plus récente à la
-// plus ancienne, le modèle voit les interdictions les plus utiles.
-const MAX_PROMPT_EXCLUDE = 150
-// Dernier recours de generateRound : l'exclusion par réponse est relâchée pour l'historique
-// lointain, mais les réponses les plus récentes (début des listes, ordonnées de la plus récente
-// à la plus ancienne) restent interdites — un doublon d'une partie ou d'un défi tout juste
-// joués serait flagrant.
-const FALLBACK_RECENT_ANSWERS = 40
-// Nombre max de questions demandées en un seul appel CLI : au-delà, un gros lot (ex. 30
-// questions) prend trop de temps à produire par le modèle et risque le timeout/la troncature.
-const CHUNK_SIZE = 10
-// Process `claude` simultanés autorisés sur tout le serveur (remplace l'ancienne sérialisation
-// stricte, qui forçait un seul appel à la fois même entre parties différentes).
-const MAX_CONCURRENT_CLAUDE = 4
+export { DOMAINS, FALLBACK_DOMAIN }
 
 // Normalise pour comparaison (accents/casse/espaces), sans toucher à la ponctuation
 // interne (ex. les "|" et "_" d'un factKey restent intacts).
@@ -76,10 +54,20 @@ const CALIBRATION_EXAMPLES = `- « Quelle ville est la plus peuplée du royaume 
 - « Quel nom de cinq lettres au singulier sert communément à désigner le chamois dans la chaîne des Pyrénées ? » → Isard
 - « Quel nom issu du latin signifiant "grand" désigne une bouteille en verre contenant 1,5 litre de liquide ? » → Magnum`
 
+// Mode plateau (« runs ») : les questions s'enchaînent en continu sans vote d'ambiguïté possible
+// (server/src/board.ts), donc réponse automatiquement validée ou comptée fausse — le style doit
+// donc privilégier la vitesse et l'absence totale d'ambiguïté plutôt que la richesse de l'énoncé.
+const FAST_MODE_RULES = `
+CONTRAINTE SUPPLÉMENTAIRE — MODE « PLATEAU » (règles impératives, en plus des précédentes) :
+- Énoncé COURT (une phrase, va droit au but, sans indice secondaire superflu) : le joueur doit lire et répondre en quelques secondes.
+- Réponse en 1 ou 2 mots maximum, totalement non ambiguë : aucune reformulation possible, un seul mot juste évident.
+- Il n'y a AUCUN repêchage humain : une réponse non reconnue automatiquement est comptée fausse. Bannis toute question dont la réponse pourrait s'écrire de plusieurs façons très différentes.`
+
 export function buildPrompt(
   theme: string | null,
   n: number,
-  exclude: ExcludeHistory = { factKeys: [], answers: [] }
+  exclude: ExcludeHistory = { factKeys: [], answers: [] },
+  fast = false
 ): string {
   const balanceHint =
     theme === null && exclude.overusedDomains?.length
@@ -108,6 +96,7 @@ NIVEAU DE DIFFICULTÉ ET STYLE (règles impératives) :
 - Chaque question est autoportante et enrichie d'un indice intégré (date, chiffre, précision, exemple, périphrase) qui permet de retrouver la réponse en réfléchissant.
 - La réponse est courte (1 à 4 mots), factuelle, non ambiguë, connue du grand public.
 - Interdit : questions à tiroirs, calculs, réponses obscures ou discutables, références à l'actualité récente ou datée (« hier soir », « cette année »...).
+${fast ? FAST_MODE_RULES : ''}
 
 ${examplesLabel}
 ${CALIBRATION_EXAMPLES}
@@ -197,7 +186,7 @@ function spawnClaude(prompt: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(
       'claude',
-      ['-p', prompt, '--output-format', 'json', '--safe-mode', '--tools', '', '--no-session-persistence'],
+      ['-p', prompt, '--model', CLAUDE_MODEL, '--output-format', 'json', '--safe-mode', '--tools', '', '--no-session-persistence'],
       {
         shell: false,
         timeout: TIMEOUT_MS,
@@ -234,22 +223,32 @@ export function splitIntoChunks(total: number, chunkSize: number): number[] {
 // appel), pour rester rapide et sous le timeout même pour de grosses parties. Un lot qui échoue
 // (timeout, JSON invalide…) ne fait pas échouer les autres : il contribue simplement 0 candidat,
 // et le manque éventuel est comblé par la passe de retry de `generateRound`.
-async function generateChunked(theme: string | null, total: number, exclude: ExcludeHistory): Promise<GeneratedQuestion[]> {
+async function generateChunked(
+  theme: string | null,
+  total: number,
+  exclude: ExcludeHistory,
+  fast = false
+): Promise<GeneratedQuestion[]> {
   const sizes = splitIntoChunks(total, CHUNK_SIZE)
   const results = await Promise.allSettled(
-    sizes.map((size) => runClaude(buildPrompt(theme, size, exclude)).then((out) => parseGenerationOutput(out, size)))
+    sizes.map((size) => runClaude(buildPrompt(theme, size, exclude, fast)).then((out) => parseGenerationOutput(out, size)))
   )
   return results.flatMap((r) => (r.status === 'fulfilled' ? r.value : []))
 }
 
-async function generateRound(theme: string | null, n: number, exclude: ExcludeHistory): Promise<GeneratedQuestion[]> {
+async function generateRound(
+  theme: string | null,
+  n: number,
+  exclude: ExcludeHistory,
+  fast = false
+): Promise<GeneratedQuestion[]> {
   const cappedExclude = {
     factKeys: exclude.factKeys.slice(0, MAX_PROMPT_EXCLUDE),
     answers: exclude.answers.slice(0, MAX_PROMPT_EXCLUDE),
     overusedDomains: exclude.overusedDomains,
   }
   const m = Math.max(n, Math.ceil(n * OVERSAMPLE_FACTOR), MIN_CANDIDATES)
-  const candidates = await generateChunked(theme, m, cappedExclude)
+  const candidates = await generateChunked(theme, m, cappedExclude, fast)
   let kept = filterUnseenQuestions(candidates, exclude)
   let allCandidates = candidates
   if (kept.length < n) {
@@ -264,7 +263,7 @@ async function generateRound(theme: string | null, n: number, exclude: ExcludeHi
       answers: retryExclude.answers.slice(0, MAX_PROMPT_EXCLUDE),
       overusedDomains: exclude.overusedDomains,
     }
-    const retryCandidates = await generateChunked(theme, missing, cappedRetryExclude)
+    const retryCandidates = await generateChunked(theme, missing, cappedRetryExclude, fast)
     allCandidates = [...candidates, ...retryCandidates]
     kept = [...kept, ...filterUnseenQuestions(retryCandidates, retryExclude)]
   }
@@ -288,9 +287,10 @@ async function generateRound(theme: string | null, n: number, exclude: ExcludeHi
 export function generateQuestions(
   theme: string | null,
   n: number,
-  exclude: ExcludeHistory = { factKeys: [], answers: [] }
+  exclude: ExcludeHistory = { factKeys: [], answers: [] },
+  fast = false
 ): Promise<GeneratedQuestion[]> {
-  return generateRound(theme, n, exclude)
+  return generateRound(theme, n, exclude, fast)
 }
 
 export type AwardsPlayerData = {

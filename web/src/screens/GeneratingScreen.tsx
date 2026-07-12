@@ -3,10 +3,9 @@ import GlassCard from '../components/GlassCard'
 import PlayerChip from '../components/PlayerChip'
 import { FUN_FACTS } from '../data/funFacts'
 import type { Player } from './types'
+import { GENERATING_FACT_ROTATION_MS as FACT_ROTATION_MS } from '../config'
 
 type Props = { theme: string; numQuestions: number; players: Player[]; hostUserId: number }
-
-const FACT_ROTATION_MS = 6000
 
 // Mélange de Fisher-Yates : ordre de défilement aléatoire, propre à chaque montage de l'écran.
 function shuffle(facts: string[]): string[] {

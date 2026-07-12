@@ -33,3 +33,41 @@ describe('isMatch', () => {
     expect(isMatch('???', 'Paris', [])).toBe(false)
   })
 })
+
+describe('isMatch avec tolérance orthographique', () => {
+  it('reste strict au niveau 0 (défaut)', () => {
+    expect(isMatch('Marseile', 'Marseille', [])).toBe(false)
+    expect(isMatch('Marseile', 'Marseille', [], 0)).toBe(false)
+  })
+  it('pardonne une lettre manquante, en trop ou substituée', () => {
+    expect(isMatch('Marseile', 'Marseille', [], 1)).toBe(true)
+    expect(isMatch('Marseiille', 'Marseille', [], 1)).toBe(true)
+    expect(isMatch('Marceille', 'Marseille', [], 1)).toBe(true)
+  })
+  it('pardonne une inversion de lettres adjacentes', () => {
+    expect(isMatch('Marsielle', 'Marseille', [], 1)).toBe(true)
+  })
+  it('pardonne deux fautes sur un mot long au niveau 1, pas au niveau 0', () => {
+    expect(isMatch('Marceill', 'Marseille', [], 1)).toBe(true)
+    expect(isMatch('Marceill', 'Marseille', [], 0)).toBe(false)
+  })
+  it('pardonne une espace fusionnée ou parasite', () => {
+    expect(isMatch('newyork', 'New York', [], 1)).toBe(true)
+  })
+  it('ne pardonne jamais un mot manquant', () => {
+    expect(isMatch('York', 'New York', [], 2)).toBe(false)
+  })
+  it('protège les mots courts distinctifs (chiffres romains)', () => {
+    expect(isMatch('Louis XVI', 'Louis XIV', [], 1)).toBe(false)
+  })
+  it('exige les réponses chiffrées exactes, quel que soit le niveau', () => {
+    expect(isMatch('1915', '1815', [], 2)).toBe(false)
+  })
+  it("applique la tolérance aussi aux variantes acceptées", () => {
+    expect(isMatch('Kenedy', 'John Fitzgerald Kennedy', ['JFK', 'Kennedy'], 1)).toBe(true)
+  })
+  it('le niveau 2 pardonne les mots de 3 lettres, pas le niveau 1', () => {
+    expect(isMatch('Bali', 'Bal', [], 1)).toBe(false)
+    expect(isMatch('Bali', 'Bal', [], 2)).toBe(true)
+  })
+})

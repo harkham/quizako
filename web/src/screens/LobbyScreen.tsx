@@ -2,6 +2,7 @@ import GlassCard from '../components/GlassCard'
 import InviteCode from '../components/InviteCode'
 import NeonButton from '../components/NeonButton'
 import PlayerChip from '../components/PlayerChip'
+import { themeMeta } from '../components/BoardTrack'
 import type { GameState } from './types'
 
 type Props = { state: GameState; isHost: boolean; onStart: () => void }
@@ -12,6 +13,30 @@ export default function LobbyScreen({ state, isHost, onStart }: Props) {
       <div>
         <p className="text-sm tracking-widest text-slate-400 uppercase">Salle d’attente</p>
         <h2 className="mt-1 text-xl font-semibold text-slate-100">{state.theme}</h2>
+        {state.mode === 'board' && state.boardSize !== undefined && (
+          <p className="mt-1 text-xs text-slate-400">Plateau de {state.boardSize} cases</p>
+        )}
+        {state.mode === 'clock' && state.clockInitialMs !== undefined && (
+          <p className="mt-1 text-xs text-slate-400">
+            ⏱️ Mode Chrono — {Math.round(state.clockInitialMs / 1000)} s de banque de temps par joueur
+          </p>
+        )}
+        {state.mode === 'board' && state.boardThemes && (
+          <div className="mt-2 flex flex-wrap justify-center gap-1.5">
+            {state.boardThemes.map((t) => {
+              const meta = themeMeta(t.key, state.boardThemes)
+              return (
+                <span
+                  key={t.key}
+                  className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-xs"
+                  style={{ color: meta.color }}
+                >
+                  {meta.icon} {meta.label}
+                </span>
+              )
+            })}
+          </div>
+        )}
       </div>
       <div>
         <p className="mb-3 text-sm text-slate-400">Code de la partie</p>
