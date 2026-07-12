@@ -1516,6 +1516,22 @@ describe('fin de partie', () => {
     unlocked = events.filter((e) => e.event === 'achievement:unlocked').map((e) => e.payload as any)
     expect(unlocked).toContainEqual(expect.objectContaining({ userId: alice.id, key: 'win_streak_5' }))
   })
+
+  it('compteurs carrière : "win_count_5" au vainqueur, "games_10" aussi au perdant', async () => {
+    for (let i = 0; i < 4; i++) await playGame(await readyGame(), alice, bob)
+    let unlocked = events.filter((e) => e.event === 'achievement:unlocked').map((e) => e.payload as any)
+    expect(unlocked.some((p) => p.userId === alice.id && p.key === 'win_count_5')).toBe(false)
+
+    await playGame(await readyGame(), alice, bob) // 5e victoire
+    unlocked = events.filter((e) => e.event === 'achievement:unlocked').map((e) => e.payload as any)
+    expect(unlocked).toContainEqual(expect.objectContaining({ userId: alice.id, key: 'win_count_5' }))
+    expect(unlocked.some((p) => p.userId === bob.id && p.key === 'win_count_5')).toBe(false)
+
+    for (let i = 0; i < 5; i++) await playGame(await readyGame(), alice, bob) // 10e partie terminée
+    unlocked = events.filter((e) => e.event === 'achievement:unlocked').map((e) => e.payload as any)
+    expect(unlocked).toContainEqual(expect.objectContaining({ userId: alice.id, key: 'games_10' }))
+    expect(unlocked).toContainEqual(expect.objectContaining({ userId: bob.id, key: 'games_10' }))
+  })
 })
 
 describe('awards de fin de partie', () => {

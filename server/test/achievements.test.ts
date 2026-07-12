@@ -80,3 +80,70 @@ describe('checkNewlyUnlocked', () => {
     expect(unlocked.map((a) => a.key)).not.toContain('win_streak_3')
   })
 })
+
+describe('checkNewlyUnlocked — nouveaux hauts faits', () => {
+  const base = { totalCorrect: 1, currentStreak: 1 }
+  const keys = (p: Parameters<typeof checkNewlyUnlocked>[0]) => checkNewlyUnlocked(p, new Set()).map((a) => a.key)
+
+  it('gradue les réponses rapides : 1,5 s puis 1 s', () => {
+    expect(keys({ ...base, lastCorrectResponseMs: 1200 })).toContain('fast_correct_1500')
+    expect(keys({ ...base, lastCorrectResponseMs: 1200 })).not.toContain('fast_correct_1000')
+    expect(keys({ ...base, lastCorrectResponseMs: 800 })).toContain('fast_correct_1000')
+  })
+
+  it('débloque les paliers de série dans la partie (5 puis 10)', () => {
+    expect(keys({ ...base, currentStreak: 5 })).toContain('streak_5')
+    expect(keys({ ...base, currentStreak: 9 })).not.toContain('streak_10')
+    expect(keys({ ...base, currentStreak: 10 })).toContain('streak_10')
+  })
+
+  it('débloque les paliers carrière : parties jouées, victoires, XP', () => {
+    expect(keys({ ...base, totalGames: 10 })).toContain('games_10')
+    expect(keys({ ...base, totalGames: 9 })).not.toContain('games_10')
+    expect(keys({ ...base, totalWins: 5 })).toContain('win_count_5')
+    expect(keys({ ...base, totalScore: 2500 })).toContain('total_score_2500')
+  })
+
+  it('les victoires de mode exigent la victoire, le bon mode et le palier', () => {
+    expect(keys({ ...base, won: true, mode: 'survival', modeWins: 1 })).toContain('survival_win')
+    expect(keys({ ...base, won: false, mode: 'survival', modeWins: 1 })).not.toContain('survival_win')
+    expect(keys({ ...base, won: true, mode: 'normal', modeWins: 1 })).not.toContain('survival_win')
+    expect(keys({ ...base, won: true, mode: 'board', modeWins: 10 })).toContain('board_win_10')
+    expect(keys({ ...base, won: true, mode: 'clock', modeWins: 1 })).toContain('clock_win')
+  })
+
+  it('débloque les exploits de partie à drapeau', () => {
+    expect(keys({ ...base, perfectGame: true })).toContain('perfect_game')
+    expect(keys({ ...base, voteValidated: true })).toContain('vote_validated')
+    expect(keys({ ...base, jokerUsed: true })).toContain('joker_used')
+    expect(keys({ ...base, noJokerWin: true })).toContain('no_joker_win')
+    expect(keys({ ...base, rarityWin: true })).toContain('rarity_win')
+    expect(keys({ ...base, flawlessWin: true })).toContain('flawless_win')
+    expect(keys({ ...base, bankFull: true })).toContain('bank_full')
+    expect(keys(base)).not.toContain('perfect_game')
+  })
+
+  it('débloque les repêchages du plateau au fil de la même partie', () => {
+    expect(keys({ ...base, gameSteals: 1 })).toContain('steal_1')
+    expect(keys({ ...base, gameSteals: 1 })).not.toContain('steal_3')
+    expect(keys({ ...base, gameSteals: 3 })).toContain('steal_3')
+  })
+
+  it('débloque les hauts faits du quiz final (série et volume)', () => {
+    expect(keys({ ...base, runStreak: 10 })).toContain('run_streak_10')
+    expect(keys({ ...base, runCorrect: 15 })).toContain('run_correct_15')
+    expect(keys({ ...base, runStreak: 9, runCorrect: 14 })).not.toContain('run_streak_10')
+  })
+
+  it('« Sang froid » exige une victoire chrono avec au moins la moitié de la banque', () => {
+    expect(keys({ ...base, won: true, mode: 'clock', clockRemainingRatio: 0.5 })).toContain('clock_win_reserve')
+    expect(keys({ ...base, won: true, mode: 'clock', clockRemainingRatio: 0.4 })).not.toContain('clock_win_reserve')
+    expect(keys({ ...base, won: false, mode: 'clock', clockRemainingRatio: 0.9 })).not.toContain('clock_win_reserve')
+  })
+
+  it('« Métronome » compte les bonnes réponses de la partie chrono uniquement', () => {
+    expect(keys({ ...base, mode: 'clock', gameCorrect: 10 })).toContain('clock_correct_10')
+    expect(keys({ ...base, mode: 'board', gameCorrect: 10 })).not.toContain('clock_correct_10')
+    expect(keys({ ...base, mode: 'clock', gameCorrect: 9 })).not.toContain('clock_correct_10')
+  })
+})

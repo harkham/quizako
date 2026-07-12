@@ -31,6 +31,7 @@ import {
   DEFAULT_CLOCK_PRESET,
   DEFAULT_QUESTION_MS,
   DEFAULT_VOTE_MS,
+  PERFECT_GAME_MIN_QUESTIONS,
 } from './config.js'
 import type { DB } from './db.js'
 import { isMatch } from './matching.js'
@@ -215,7 +216,19 @@ type LiveGame = {
   pendingBatch?: Promise<void>
   awardsPromise?: Promise<{ userId: number; pseudo: string; avatar: string; title: string; reason: string }[]>
   activeVotes: Map<number, ActiveVote>
-  achievementState: Map<number, { totalCorrect: number; currentStreak: number; unlocked: Set<string> }>
+  // totalCorrect suit la carrière (init depuis la table answers) ; gameCorrect/gameWrong/gameSteals
+  // ne comptent que CETTE partie (sans-faute, repêchages, Métronome…).
+  achievementState: Map<
+    number,
+    {
+      totalCorrect: number
+      currentStreak: number
+      gameCorrect: number
+      gameWrong: number
+      gameSteals: number
+      unlocked: Set<string>
+    }
+  >
   pendingJokers: Map<number, JokerId>
   // Joueurs ayant activé le joker « Cavalier seul » sur la question en cours. Suivi à part de
   // pendingJokers car son bonus se règle après résolution de tous les votes (settleRarityBonuses),
@@ -454,6 +467,9 @@ export class GameManager extends EventEmitter {
       game.achievementState.set(user.id, {
         totalCorrect,
         currentStreak: 0,
+        gameCorrect: 0,
+        gameWrong: 0,
+        gameSteals: 0,
         unlocked: new Set(unlockedRows.map((r) => r.achievement_key)),
       })
     }
@@ -463,25 +479,90 @@ export class GameManager extends EventEmitter {
   // Compteurs de série/total cumulés par joueur (carrière, cf. player_achievements) : mis à jour
   // ici plutôt que dans finalizeQuestion/resolveVote directement, car une réponse ambiguë n'est
   // tranchée correct/incorrect qu'à la résolution du vote (voir resolveVote).
-  private applyAchievementResult(game: LiveGame, userId: number, correct: boolean, responseMs?: number) {
+  private applyAchievementResult(
+    game: LiveGame,
+    userId: number,
+    correct: boolean,
+    responseMs?: number,
+    extra?: Partial<AchievementProgress>
+  ) {
     const state = game.achievementState.get(userId)
     if (!state) return
     state.currentStreak = correct ? state.currentStreak + 1 : 0
-    if (correct) state.totalCorrect += 1
-    this.unlockAchievements(game, userId, { ...state, lastCorrectResponseMs: correct ? responseMs : undefined })
+    if (correct) {
+      state.totalCorrect += 1
+      state.gameCorrect += 1
+    } else {
+      state.gameWrong += 1
+    }
+    this.unlockAchievements(game, userId, {
+      ...state,
+      lastCorrectResponseMs: correct ? responseMs : undefined,
+      ...extra,
+    })
   }
 
-  private applyWinAchievement(game: LiveGame, userId: number, winStreak?: number) {
+  // Déblocage hors réponse (joker utilisé, pari gagné…) : mêmes compteurs, plus les drapeaux fournis.
+  private applyAchievementFlags(game: LiveGame, userId: number, extra: Partial<AchievementProgress>) {
     const state = game.achievementState.get(userId)
     if (!state) return
-    this.unlockAchievements(game, userId, { ...state, won: true, winStreak })
+    this.unlockAchievements(game, userId, { ...state, ...extra })
+  }
+
+  // Hauts faits de fin de partie : victoire, série de victoires et compteurs carrière (parties
+  // terminées, victoires, victoires du mode, XP) relus en base APRÈS la persistance des ranks et
+  // du statut 'finished', pour que la partie qui vient de se terminer compte. Appelé pour TOUS les
+  // joueurs classés (les hauts faits de volume concernent aussi les perdants).
+  private applyGameEndAchievements(
+    game: LiveGame,
+    r: { userId: number; rank: number; score: number; winStreak: number; totalScore: number },
+    soloGame: boolean
+  ) {
+    const state = game.achievementState.get(r.userId)
+    if (!state) return
+    const won = r.rank === 1
+    const career = this.db
+      .prepare(
+        `SELECT COUNT(*) AS games,
+                COALESCE(SUM(CASE WHEN gp.rank = 1 THEN 1 ELSE 0 END), 0) AS wins,
+                COALESCE(SUM(CASE WHEN gp.rank = 1 AND g.mode = ? THEN 1 ELSE 0 END), 0) AS modeWins
+         FROM game_players gp JOIN games g ON g.id = gp.game_id
+         WHERE gp.user_id = ? AND g.status = 'finished'`
+      )
+      .get(game.mode, r.userId) as { games: number; wins: number; modeWins: number }
+    // Les parties plateau/chrono gardent le jokerConfig par défaut alors que les jokers n'y sont
+    // pas jouables (useJoker exige le statut 'question') : « Puriste » n'y aurait aucun mérite.
+    const jokersAvailable =
+      (game.mode === 'normal' || game.mode === 'survival') &&
+      Object.values(game.jokerConfig).some((n) => (n ?? 0) > 0)
+    const usedAnyJoker = Object.values(game.jokerUses.get(r.userId) ?? {}).some((n) => (n ?? 0) > 0)
+    this.unlockAchievements(game, r.userId, {
+      ...state,
+      won,
+      winStreak: won && !soloGame ? r.winStreak : undefined,
+      totalGames: career.games,
+      totalWins: career.wins,
+      modeWins: career.modeWins,
+      totalScore: r.totalScore + r.score,
+      perfectGame:
+        game.mode === 'normal' &&
+        state.gameWrong === 0 &&
+        state.gameCorrect >= game.questions.length &&
+        game.questions.length >= PERFECT_GAME_MIN_QUESTIONS,
+      flawlessWin: won && game.mode === 'survival' && (game.lives.get(r.userId) ?? 0) >= game.livesTotal,
+      noJokerWin: won && jokersAvailable && !usedAnyJoker,
+      clockRemainingRatio:
+        won && game.mode === 'clock' && game.clockInitialMs
+          ? (game.clock?.remainingMs.get(r.userId) ?? 0) / game.clockInitialMs
+          : undefined,
+    })
   }
 
   private unlockAchievements(game: LiveGame, userId: number, progress: AchievementProgress) {
     const state = game.achievementState.get(userId)
     const player = game.players.get(userId)
     if (!state || !player) return
-    const unlocked = checkNewlyUnlocked(progress, state.unlocked)
+    const unlocked = checkNewlyUnlocked({ mode: game.mode, ...progress }, state.unlocked)
     if (unlocked.length === 0) return
     const insert = this.db.prepare(
       'INSERT INTO player_achievements (user_id, achievement_key, game_id) VALUES (?, ?, ?)'
@@ -1012,6 +1093,7 @@ export class GameManager extends EventEmitter {
     if (jokerId === 'extra_time') {
       uses[jokerId] = used + 1
       game.jokerUses.set(userId, uses)
+      this.applyAchievementFlags(game, userId, { jokerUsed: true })
       game.extraTimeMs += EXTRA_TIME_MS
       clearTimeout(game.timer)
       const remainingMs = Math.max(0, this.questionMs + game.extraTimeMs - (this.now() - game.questionStartedAt))
@@ -1025,6 +1107,7 @@ export class GameManager extends EventEmitter {
       if (game.mode !== 'normal') throw new Error('Ce bonus n’est disponible qu’en mode normal.')
       uses[jokerId] = used + 1
       game.jokerUses.set(userId, uses)
+      this.applyAchievementFlags(game, userId, { jokerUsed: true })
       // Pari indépendant des jokers « pending » : réglé après résolution des votes (settleRarityBonuses),
       // et cumulable avec « Première lettre ». Aucun indice révélé, donc aucune pénalité.
       game.rarityBets.add(userId)
@@ -1034,6 +1117,7 @@ export class GameManager extends EventEmitter {
     if (game.pendingJokers.has(userId)) throw new Error('Un joker est déjà actif sur cette question.')
     uses[jokerId] = used + 1
     game.jokerUses.set(userId, uses)
+    this.applyAchievementFlags(game, userId, { jokerUsed: true })
     game.pendingJokers.set(userId, jokerId)
     const q = game.questions[game.currentIndex]
     const hint = activateJoker(q.answer)
@@ -1283,6 +1367,7 @@ export class GameManager extends EventEmitter {
         .run(row!.points + bonus, questionId, userId)
       const player = game.players.get(userId)
       if (player) player.score += bonus
+      this.applyAchievementFlags(game, userId, { rarityWin: true })
       this.send(game.code, 'joker:rarity_bonus', {
         userId,
         pseudo: player?.pseudo,
@@ -1368,7 +1453,7 @@ export class GameManager extends EventEmitter {
       .prepare('UPDATE answers SET status = ?, points = ? WHERE question_id = ? AND user_id = ?')
       .run(accepted ? 'vote_validated' : 'rejected', points, current.questionId, authorUserId)
     if (player) player.score += points
-    this.applyAchievementResult(game, authorUserId, accepted, current.responseMs)
+    this.applyAchievementResult(game, authorUserId, accepted, current.responseMs, accepted ? { voteValidated: true } : undefined)
     // Réponse ambiguë finalement refusée : le cœur épargné à la finalisation saute maintenant.
     if (game.mode === 'survival' && !accepted && !game.eliminated.has(authorUserId)) {
       if (this.loseLife(game, authorUserId) <= 0) this.eliminatePlayers(game, [authorUserId])
@@ -1478,9 +1563,11 @@ export class GameManager extends EventEmitter {
         r.winStreak = r.rank === 1 ? r.winStreak + 1 : 0
         updStreak.run(r.winStreak, r.userId)
       }
-      if (r.rank === 1) this.applyWinAchievement(game, r.userId, soloGame ? undefined : r.winStreak)
     }
     this.updateDbStatus(game, 'finished')
+    // Après la persistance des ranks et du statut : les compteurs carrière relus en base par
+    // applyGameEndAchievements incluent la partie qui vient de se terminer.
+    for (const r of ranking) this.applyGameEndAchievements(game, r, soloGame)
     // r.totalScore a été figé à l'arrivée du joueur dans cette partie (avant qu'elle ne soit
     // "finished"), c'est donc bien le total d'avant-partie recherché pour l'animation du podium.
     const rankingWithXp = ranking.map(({ totalScore, ...r }) => ({ ...r, xpBefore: totalScore, xpAfter: totalScore + r.score }))
@@ -1811,8 +1898,8 @@ export class GameManager extends EventEmitter {
     if (bq.activeUserId !== userId) throw new Error('Ce n’est pas votre question.')
     const correct = isMatch(text, bq.q.answer, bq.q.accepted, getAnswerTolerance(this.db))
     this.persistInstantAnswer(bq.q.id, userId, text, correct)
-    this.applyAchievementResult(game, userId, correct)
     if (!correct) {
+      this.applyAchievementResult(game, userId, false)
       this.failActiveBoardAnswer(game, text)
       return
     }
@@ -1821,6 +1908,13 @@ export class GameManager extends EventEmitter {
     const before = b.timeBanks.get(userId) ?? 0
     const after = clampBank(before + QUESTION_BONUS_MS, game.boardPreset!.maxTimeBankMs)
     b.timeBanks.set(userId, after)
+    this.applyAchievementResult(
+      game,
+      userId,
+      true,
+      undefined,
+      after >= game.boardPreset!.maxTimeBankMs ? { bankFull: true } : undefined
+    )
     this.resolveBoardQuestion(game, { activeCorrect: true, deltaMs: after - before })
   }
 
@@ -1859,7 +1953,6 @@ export class GameManager extends EventEmitter {
     bq.attempted.add(userId)
     const correct = isMatch(text, bq.q.answer, bq.q.accepted, getAnswerTolerance(this.db))
     this.persistInstantAnswer(bq.q.id, userId, text, correct)
-    this.applyAchievementResult(game, userId, correct)
     if (correct) {
       // Première bonne réponse : vole du temps au joueur actif et ferme la fenêtre. La course est
       // résolue par l'exécution séquentielle des handlers : le premier arrivé change la phase.
@@ -1870,9 +1963,19 @@ export class GameManager extends EventEmitter {
         game.boardPreset!.maxTimeBankMs
       )
       for (const [id, ms] of Object.entries(timeBanks)) b.timeBanks.set(Number(id), ms)
+      const state = game.achievementState.get(userId)
+      if (state) state.gameSteals += 1
+      this.applyAchievementResult(
+        game,
+        userId,
+        true,
+        undefined,
+        (b.timeBanks.get(userId) ?? 0) >= game.boardPreset!.maxTimeBankMs ? { bankFull: true } : undefined
+      )
       this.resolveBoardQuestion(game, { activeCorrect: false, winnerUserId: userId, stolenMs })
       return
     }
+    this.applyAchievementResult(game, userId, false)
     this.send(game.code, 'board:steal_attempted', { userId })
     const eligible = b.turnOrder.filter((id) => id !== bq.activeUserId)
     if (eligible.every((id) => bq.attempted.has(id))) {
@@ -2066,8 +2169,14 @@ export class GameManager extends EventEmitter {
     }
     r.currentStreak.set(userId, streak)
     // Pas de responseMs pertinent (chrono continu, pas de mesure par question) : fast_correct ne
-    // se déclenchera jamais ici, mais first_correct/streak_3/total_correct_10 fonctionnent normalement.
-    this.applyAchievementResult(game, userId, correct)
+    // se déclenchera jamais ici, mais les hauts faits de série/volume fonctionnent normalement.
+    this.applyAchievementResult(
+      game,
+      userId,
+      correct,
+      undefined,
+      correct ? { runStreak: streak, runCorrect: r.correctCount.get(userId) ?? 0 } : undefined
+    )
     // Verdict ciblé : il contient le texte de la question du joueur et la réponse correcte en cas
     // d'échec — le broadcast les révélerait aux joueurs pas encore arrivés à cette question.
     this.send(

@@ -38,6 +38,12 @@ export const LONE_WOLF_DUO_BONUS = 50
 export const STREAK_BONUS_STEP = 25
 export const MAX_STREAK_BONUS = 100
 
+// ─── Hauts faits ─────────────────────────────────────────────────────────────
+
+// Nombre minimal de questions pour que le « Sans-faute » compte : évite de le débloquer sur une
+// mini-partie de 2-3 questions. Les autres seuils vivent dans le catalogue (achievements.ts).
+export const PERFECT_GAME_MIN_QUESTIONS = 5
+
 // ─── Jokers ──────────────────────────────────────────────────────────────────
 
 export const JOKERS: Record<JokerId, JokerDef> = {
