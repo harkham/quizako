@@ -83,6 +83,11 @@ export const DAILY_ANSWER_WINDOW = 100
 export const OVERUSED_DOMAIN_SAMPLE = 30
 export const OVERUSED_DOMAIN_THRESHOLD = 6
 
+// Questions-image (mode normal) : résolution d'une vignette Wikimedia comme indice.
+export const IMAGE_THUMB_SIZE = 640 // largeur px de la vignette demandée à l'API REST Wikipédia
+export const IMAGE_RESOLVE_TIMEOUT_MS = 4_000 // timeout d'un appel de résolution
+export const VISUAL_QUESTION_FRACTION = 0.25 // fraction cible de questions visuelles (1re passe)
+
 // ─── Purge des parties abandonnées ───────────────────────────────────────────
 
 // finishGame est le seul autre point de sortie de la mémoire des parties, donc un lobby jamais
