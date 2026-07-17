@@ -358,15 +358,34 @@ export class GameManager extends EventEmitter {
     const cutoff = this.now() - IDLE_GAME_TTL_MS
     for (const game of this.games.values()) {
       if (game.lastActivityAt > cutoff) continue
-      clearTimeout(game.timer)
-      clearTimeout(game.board?.rollTimer)
-      clearTimeout(game.board?.phaseTimer)
-      clearTimeout(game.clock?.timer)
-      clearTimeout(game.run?.introTimer)
-      for (const t of game.run?.timers.values() ?? []) clearTimeout(t)
-      for (const vote of game.activeVotes.values()) clearTimeout(vote.timer)
-      this.games.delete(game.code)
+      this.destroyGame(game)
     }
+  }
+
+  // Arrête tous les timers d'une partie et la retire de la mémoire. Les générations en cours
+  // se résoudront plus tard mais ne relanceront rien (elles gardent isLive()). Ne touche pas au
+  // statut SQLite, comme la purge idle (l'historique ne montre que les parties « finished »).
+  private destroyGame(game: LiveGame) {
+    clearTimeout(game.timer)
+    clearTimeout(game.board?.rollTimer)
+    clearTimeout(game.board?.phaseTimer)
+    clearTimeout(game.clock?.timer)
+    clearTimeout(game.run?.introTimer)
+    for (const t of game.run?.timers.values() ?? []) clearTimeout(t)
+    for (const vote of game.activeVotes.values()) clearTimeout(vote.timer)
+    this.games.delete(game.code)
+  }
+
+  // Départ volontaire d'un joueur (navigation hors de la page de jeu). Seul le départ de l'hôte
+  // pendant une partie en cours la ferme : on tue tous les timers et on renvoie les invités au
+  // menu (game:closed). Une partie déjà terminée est laissée en place (les invités regardent
+  // encore le podium) et purgeIdleGames la nettoiera. Un invité qui part garde le comportement
+  // existant (aucune action : sa reconnexion reste possible, la partie continue).
+  leaveGame(userId: number, code: string) {
+    const game = this.games.get(code)
+    if (!game || game.hostUserId !== userId || game.status === 'finished') return
+    this.send(game.code, 'game:closed', {})
+    this.destroyGame(game)
   }
 
   // Une génération peut se résoudre après la purge de sa partie : elle ne doit alors rien

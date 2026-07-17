@@ -150,6 +150,39 @@ describe('sockets', () => {
     expect((await nextTurn).userId).not.toBe(turn.userId)
   })
 
+  it('game:leave : le départ de l’hôte ferme la partie et renvoie les invités', async () => {
+    const host = await connectAs('alice')
+    const player = await connectAs('bob')
+    const created = await emitAck(host, 'game:create', { theme: 'x', numQuestions: 1 })
+    const code = created.code as string
+    await new Promise((r) => setTimeout(r, 20)) // génération (stub) → lobby
+    await emitAck(player, 'game:join', { code })
+
+    const closed = new Promise<void>((resolve) => player.once('game:closed', () => resolve()))
+    expect((await emitAck(host, 'game:leave', { code })).ok).toBe(true)
+    await closed
+
+    // La partie n'existe plus : impossible de la rejoindre.
+    expect((await emitAck(player, 'game:join', { code })).ok).toBe(false)
+  })
+
+  it('game:leave : le départ d’un invité ne ferme pas la partie', async () => {
+    const host = await connectAs('alice')
+    const player = await connectAs('bob')
+    const created = await emitAck(host, 'game:create', { theme: 'x', numQuestions: 1 })
+    const code = created.code as string
+    await new Promise((r) => setTimeout(r, 20)) // génération (stub) → lobby
+    await emitAck(player, 'game:join', { code })
+
+    let closedForHost = false
+    host.once('game:closed', () => (closedForHost = true))
+    expect((await emitAck(player, 'game:leave', { code })).ok).toBe(true)
+    await new Promise((r) => setTimeout(r, 30))
+    expect(closedForHost).toBe(false)
+    // La partie tient toujours : l'hôte peut la re-rejoindre.
+    expect((await emitAck(host, 'game:join', { code })).ok).toBe(true)
+  })
+
   it('reaction:send : un payload malformé reçoit un ack d’erreur propre', async () => {
     const host = await connectAs('alice')
     const created = await emitAck(host, 'game:create', { theme: 'x', numQuestions: 1 })

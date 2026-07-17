@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate, useBlocker } from 'react-router-dom'
 import { AnimatePresence, m } from 'motion/react'
 import { socket, emitAck } from '../socket'
 import { useAuth } from '../auth'
@@ -23,6 +23,8 @@ import RunScreen, { type FinishedRun, type VerdictEvent } from '../screens/RunSc
 import ClockScreen, { type ClockVerdict } from '../screens/ClockScreen'
 import type { Award, GameState, JokerId, Player, QuestionResult, QuestionReview, Ranking, VoteView } from '../screens/types'
 import { FORFEIT_HIDDEN_DELAY_MS, RUN_RECAP_MS } from '../config'
+
+const LEAVE_CONFIRM_MESSAGE = 'Quitter mettra fin à la partie pour tous les joueurs. Continuer ?'
 
 export default function Game() {
   const { code = '' } = useParams()
@@ -92,6 +94,7 @@ export default function Game() {
   const deferredQueueRef = useRef<(() => void)[]>([])
   const recapTimerRef = useRef<ReturnType<typeof setTimeout>>()
   const modeRef = useRef<GameState['mode'] | undefined>(undefined)
+  const leaveTimerRef = useRef<ReturnType<typeof setTimeout>>()
 
   const isHost = state !== null && user !== null && state.hostUserId === user.id
   playersRef.current = state?.players ?? []
@@ -545,6 +548,9 @@ export default function Game() {
     }
     const onClockPaused = () => setClockPaused(true)
 
+    // L'hôte a quitté : le serveur a fermé la partie, on renvoie tout le monde au menu.
+    const onClosed = () => navigate('/', { replace: true })
+
     socket.on('game:state', onState)
     socket.on('generation:status', onGeneration)
     socket.on('lobby:update', onLobby)
@@ -582,6 +588,7 @@ export default function Game() {
     socket.on('clock:verdict', onClockVerdict)
     socket.on('clock:eliminated', onClockEliminated)
     socket.on('clock:paused', onClockPaused)
+    socket.on('game:closed', onClosed)
 
     // (Re)join : récupère l'état courant (gère aussi le refresh de la page et la reconnexion)
     const join = () =>
@@ -720,10 +727,39 @@ export default function Game() {
       socket.off('clock:verdict', onClockVerdict)
       socket.off('clock:eliminated', onClockEliminated)
       socket.off('clock:paused', onClockPaused)
+      socket.off('game:closed', onClosed)
       clearTimeout(recapTimerRef.current)
       clearTimeout(quizResultTimerRef.current)
     }
   }, [code])
+
+  // Départ volontaire de la page (navigation SPA : bouton Quitter, AppBar « Accueil », retour
+  // navigateur) : prévenir le serveur pour qu'il ferme la partie si on en est l'hôte. La
+  // fermeture d'onglet / le refresh ne passent PAS par ici (pas de cleanup fiable au unload) :
+  // ils restent gérés par le disconnect socket et la reconnexion. Le setTimeout(0) neutralise le
+  // cycle mount→unmount→mount de StrictMode en dev — le remount, synchrone, annule le départ
+  // programmé avant qu'il ne parte.
+  useEffect(() => {
+    clearTimeout(leaveTimerRef.current)
+    return () => {
+      leaveTimerRef.current = setTimeout(() => socket.emit('game:leave', { code }), 0)
+    }
+  }, [code])
+
+  // Confirmation avant toute navigation quittant la partie — liens AppBar, bouton « Quitter » ET
+  // retour navigateur — pour l'hôte d'une partie en cours. useBlocker (data router, cf. App.tsx)
+  // intercepte la navigation avant qu'elle ne s'engage : on la laisse passer si l'hôte confirme,
+  // sinon on l'annule. La fermeture d'onglet / le refresh ne passent pas par ici (gérés par le
+  // disconnect socket et la reconnexion).
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      isHost && state?.status !== 'finished' && currentLocation.pathname !== nextLocation.pathname
+  )
+  useEffect(() => {
+    if (blocker.state !== 'blocked') return
+    if (window.confirm(LEAVE_CONFIRM_MESSAGE)) blocker.proceed()
+    else blocker.reset()
+  }, [blocker])
 
   // Vidange de la file de lancers plateau : passe l'événement suivant à animer dès que le
   // précédent est terminé (pendingRoll remis à null par BoardScreen via onRollProcessed), et
@@ -847,6 +883,10 @@ export default function Game() {
     fn().catch((err) => setError(err instanceof Error ? err.message : 'Erreur.'))
   }
 
+  // Départ explicite : on rentre à l'accueil. Le blocker ci-dessus confirme si besoin (hôte, partie
+  // en cours) ; l'emit game:leave part au démontage de la page (effect ci-dessus).
+  const leaveGame = () => navigate('/')
+
   const castVote = (authorUserId: number, accept: boolean) =>
     act(() =>
       emitAck('vote:cast', { code, authorUserId, accept }).then(() =>
@@ -933,7 +973,14 @@ export default function Game() {
       )}
       {error && <p className="mb-4 text-center text-sm text-rose-400">{error}</p>}
 
-      <div className="mb-2 flex justify-end">
+      <div className="mb-2 flex items-center justify-between">
+        <button
+          type="button"
+          onClick={leaveGame}
+          className="cursor-pointer rounded-lg border border-white/10 px-2.5 py-1 text-sm text-slate-400 transition-colors hover:text-white"
+        >
+          {isHost && state.status !== 'finished' ? '← Quitter (fin de partie)' : '← Quitter'}
+        </button>
         <button
           type="button"
           onClick={() => {

@@ -146,6 +146,10 @@ export function attachSockets(app: FastifyInstance, db: DB, manager: GameManager
       })(ack)
     )
 
+    socket.on('game:leave', ({ code }: { code: string }, ack?: Ack) =>
+      safe(() => manager.leaveGame(user.id, String(code).trim().toUpperCase()))(ack)
+    )
+
     socket.on('disconnect', () => {
       if (currentCode) manager.setConnected(user.id, currentCode, false)
     })

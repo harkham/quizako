@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, type ReactNode } from 'react'
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { createBrowserRouter, RouterProvider, Navigate, Outlet } from 'react-router-dom'
 import { LazyMotion } from 'motion/react'
 import { AuthProvider, useAuth } from './auth'
 import Background from './components/Background'
@@ -51,32 +51,48 @@ function Private({ children }: { children: ReactNode }) {
   return <Layout>{children}</Layout>
 }
 
+// Chrome partagé (décor + prefetch) et frontière Suspense pour les pages chargées en lazy.
+function Root() {
+  return (
+    <>
+      <PrefetchGame />
+      <Background />
+      <FloatingQuizSymbols />
+      <div className="min-h-screen pt-4">
+        <Suspense fallback={<Loading />}>
+          <Outlet />
+        </Suspense>
+      </div>
+    </>
+  )
+}
+
+// Data router (createBrowserRouter) : requis par useBlocker, dont la page de jeu se sert pour
+// confirmer le départ de l'hôte avant toute navigation (liens AppBar comme retour navigateur).
+const router = createBrowserRouter([
+  {
+    element: <Root />,
+    children: [
+      { path: '/login', element: <Login /> },
+      { path: '/register', element: <Register /> },
+      { path: '/', element: <Private><Home /></Private> },
+      { path: '/game/:code', element: <Private><Game /></Private> },
+      { path: '/profile', element: <Private><Profile /></Private> },
+      { path: '/leaderboard', element: <Private><Leaderboard /></Private> },
+      { path: '/history', element: <Private><History /></Private> },
+      { path: '/practice', element: <Private><Practice /></Private> },
+      { path: '/daily', element: <Private><Daily /></Private> },
+      { path: '/admin', element: <Private><Admin /></Private> },
+      { path: '/__board-preview', element: <BoardPreview /> },
+    ],
+  },
+])
+
 export default function App() {
   return (
     <LazyMotion features={loadMotionFeatures} strict>
       <AuthProvider>
-        <BrowserRouter>
-          <PrefetchGame />
-          <Background />
-          <FloatingQuizSymbols />
-          <div className="min-h-screen pt-4">
-            <Suspense fallback={<Loading />}>
-              <Routes>
-                <Route path="/login" element={<Login />} />
-                <Route path="/register" element={<Register />} />
-                <Route path="/" element={<Private><Home /></Private>} />
-                <Route path="/game/:code" element={<Private><Game /></Private>} />
-                <Route path="/profile" element={<Private><Profile /></Private>} />
-                <Route path="/leaderboard" element={<Private><Leaderboard /></Private>} />
-                <Route path="/history" element={<Private><History /></Private>} />
-                <Route path="/practice" element={<Private><Practice /></Private>} />
-                <Route path="/daily" element={<Private><Daily /></Private>} />
-                <Route path="/admin" element={<Private><Admin /></Private>} />
-                <Route path="/__board-preview" element={<BoardPreview />} />
-              </Routes>
-            </Suspense>
-          </div>
-        </BrowserRouter>
+        <RouterProvider router={router} />
       </AuthProvider>
     </LazyMotion>
   )
