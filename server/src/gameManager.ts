@@ -139,7 +139,7 @@ export type GameState = {
   numQuestions: number
   currentIndex: number
   players: PlayerView[]
-  question?: { index: number; total: number; text: string; remainingMs: number; totalMs: number }
+  question?: { index: number; total: number; text: string; remainingMs: number; totalMs: number; imageUrl?: string }
   answeredUserIds?: number[]
   votes?: VoteView[]
   error?: string
@@ -2463,6 +2463,7 @@ export class GameManager extends EventEmitter {
         text: q.text,
         remainingMs: Math.max(0, totalMs - (this.now() - game.questionStartedAt)),
         totalMs,
+        ...(q.imageUrl && { imageUrl: q.imageUrl }),
       }
       state.answeredUserIds = [...game.answers.keys()]
     }

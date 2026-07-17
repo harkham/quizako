@@ -27,6 +27,7 @@ import {
   CHUNK_SIZE,
   MAX_CONCURRENT_CLAUDE,
   CLAUDE_MODEL,
+  VISUAL_QUESTION_FRACTION,
 } from './config.js'
 
 export { DOMAINS, FALLBACK_DOMAIN }
@@ -77,7 +78,7 @@ CONTRAINTE SUPPLÉMENTAIRE — MODE « PLATEAU » (règles impératives, en plus
 // et ÉCARTE la question si aucune image n'est trouvée.
 const VISUAL_RULES = `
 CONTRAINTE SUPPLÉMENTAIRE — QUESTIONS VISUELLES (en plus des précédentes) :
-- Environ un quart des questions doivent être VISUELLES, à condition que la réponse soit une entité concrète et facilement illustrable : monument, lieu célèbre, personnalité, animal, drapeau, œuvre (tableau, film, logo), objet emblématique.
+- Environ ${Math.round(VISUAL_QUESTION_FRACTION * 100)} % des questions doivent être VISUELLES, à condition que la réponse soit une entité concrète et facilement illustrable : monument, lieu célèbre, personnalité, animal, drapeau, œuvre (tableau, film, logo), objet emblématique.
 - Pour une question visuelle : énoncé COURT du type « Quel est ce monument ? », « Qui est cette personnalité ? », « Quel est cet animal ? » — SANS le moindre indice qui donnerait la réponse (pas de date, de nom, de périphrase révélatrice) : c'est l'image qui sert d'indice.
 - Ajoute alors le champ "imageQuery" = le TITRE EXACT de l'article Wikipédia francophone de la réponse (ex. "Tour Eiffel", "Léonard de Vinci", "Tigre").
 - Pour toutes les AUTRES questions (réponse abstraite, chiffre, concept, ou non illustrable), N'AJOUTE PAS de champ "imageQuery" et garde le style textuel habituel avec indice intégré.`
@@ -301,6 +302,7 @@ async function generateRound(
       answers: retryExclude.answers.slice(0, MAX_PROMPT_EXCLUDE),
       overusedDomains: exclude.overusedDomains,
     }
+    // retry : toujours du texte, jamais de questions visuelles (bornage anti-boucle)
     const retryCandidates = await resolveImages(await generateChunked(theme, missing, cappedRetryExclude, fast, false))
     allCandidates = [...candidates, ...retryCandidates]
     kept = [...kept, ...filterUnseenQuestions(retryCandidates, retryExclude)]

@@ -45,6 +45,12 @@ describe('resolveWikimediaImage', () => {
     expect(await resolveWikimediaImage('X')).toBeNull()
   })
 
+  it('rejette une source dont l’hôte n’est pas upload.wikimedia.org', async () => {
+    const fetchMock = vi.fn(async () => summary({ thumbnail: { source: 'https://evil.example/x.jpg' } }))
+    vi.stubGlobal('fetch', fetchMock)
+    expect(await resolveWikimediaImage('Hôte suspect')).toBeNull()
+  })
+
   it('met en cache : deux appels identiques = un seul fetch', async () => {
     const fetchMock = vi.fn(async () =>
       summary({ thumbnail: { source: 'https://upload.wikimedia.org/cache.jpg' } })

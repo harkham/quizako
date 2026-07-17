@@ -17,7 +17,10 @@ async function fetchSummary(lang: string, title: string): Promise<string | null>
     const res = await fetch(url, { signal: ctrl.signal, headers: { accept: 'application/json' } })
     if (!res.ok) return null
     const data = (await res.json()) as Summary
-    return data.thumbnail?.source ?? data.originalimage?.source ?? null
+    const source = data.thumbnail?.source ?? data.originalimage?.source ?? null
+    // Défense en profondeur : on ne rend que des URLs hébergées par Wikimedia (l'URL est
+    // rendue telle quelle en <img src> côté client), tout autre hôte est traité comme absent.
+    return source && source.startsWith('https://upload.wikimedia.org/') ? source : null
   } catch {
     return null
   } finally {
