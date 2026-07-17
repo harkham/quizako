@@ -1,6 +1,15 @@
 import { spawn } from 'node:child_process'
+import { resolveWikimediaImage } from './images.js'
 
-export type GeneratedQuestion = { text: string; answer: string; accepted: string[]; factKey?: string; domain?: string }
+export type GeneratedQuestion = {
+  text: string
+  answer: string
+  accepted: string[]
+  factKey?: string
+  domain?: string
+  imageQuery?: string
+  imageUrl?: string
+}
 export type ExcludeHistory = { factKeys: string[]; answers: string[]; overusedDomains?: string[] }
 
 // Constantes de génération (taxonomie des domaines, timeouts, tailles de lots, modèle CLI…)
@@ -18,6 +27,7 @@ import {
   CHUNK_SIZE,
   MAX_CONCURRENT_CLAUDE,
   CLAUDE_MODEL,
+  VISUAL_QUESTION_FRACTION,
 } from './config.js'
 
 export { DOMAINS, FALLBACK_DOMAIN }
@@ -63,11 +73,22 @@ CONTRAINTE SUPPLÉMENTAIRE — MODE « PLATEAU » (règles impératives, en plus
 - Réponse en 1 ou 2 mots maximum, totalement non ambiguë : aucune reformulation possible, un seul mot juste évident.
 - Il n'y a AUCUN repêchage humain : une réponse non reconnue automatiquement est comptée fausse. Bannis toute question dont la réponse pourrait s'écrire de plusieurs façons très différentes.`
 
+// Mode normal, 1re passe uniquement : demande au modèle des questions « visuelles » dont la
+// réponse est une entité illustrable. Le serveur résout ensuite une image Wikimedia (images.ts)
+// et ÉCARTE la question si aucune image n'est trouvée.
+const VISUAL_RULES = `
+CONTRAINTE SUPPLÉMENTAIRE — QUESTIONS VISUELLES (en plus des précédentes) :
+- Environ ${Math.round(VISUAL_QUESTION_FRACTION * 100)} % des questions doivent être VISUELLES, à condition que la réponse soit une entité concrète et facilement illustrable : monument, lieu célèbre, personnalité, animal, drapeau, œuvre (tableau, film, logo), objet emblématique.
+- Pour une question visuelle : énoncé COURT du type « Quel est ce monument ? », « Qui est cette personnalité ? », « Quel est cet animal ? » — SANS le moindre indice qui donnerait la réponse (pas de date, de nom, de périphrase révélatrice) : c'est l'image qui sert d'indice.
+- Ajoute alors le champ "imageQuery" = le TITRE EXACT de l'article Wikipédia francophone de la réponse (ex. "Tour Eiffel", "Léonard de Vinci", "Tigre").
+- Pour toutes les AUTRES questions (réponse abstraite, chiffre, concept, ou non illustrable), N'AJOUTE PAS de champ "imageQuery" et garde le style textuel habituel avec indice intégré.`
+
 export function buildPrompt(
   theme: string | null,
   n: number,
   exclude: ExcludeHistory = { factKeys: [], answers: [] },
-  fast = false
+  fast = false,
+  visual = false
 ): string {
   const balanceHint =
     theme === null && exclude.overusedDomains?.length
@@ -96,7 +117,7 @@ NIVEAU DE DIFFICULTÉ ET STYLE (règles impératives) :
 - Chaque question est autoportante et enrichie d'un indice intégré (date, chiffre, précision, exemple, périphrase) qui permet de retrouver la réponse en réfléchissant.
 - La réponse est courte (1 à 4 mots), factuelle, non ambiguë, connue du grand public.
 - Interdit : questions à tiroirs, calculs, réponses obscures ou discutables, références à l'actualité récente ou datée (« hier soir », « cette année »...).
-${fast ? FAST_MODE_RULES : ''}
+${fast ? FAST_MODE_RULES : ''}${visual ? VISUAL_RULES : ''}
 
 ${examplesLabel}
 ${CALIBRATION_EXAMPLES}
@@ -104,7 +125,7 @@ ${exclusionBlock}
 Le champ "accepted" liste les variantes courantes de la réponse (nom de famille seul, abréviation, orthographe alternative, avec/sans article) ; tableau vide si aucune.
 Le champ "factKey" est un identifiant court et stable du fait interrogé, en minuscules sans accents, sous la forme "sujet|angle|reponse" (ex. "titanic|realisateur|james_cameron") : deux questions portant sur le même fait, même reformulées différemment, doivent avoir le même factKey.
 Le champ "domain" classe la question dans exactement un de ces domaines (en minuscules sans accents) : ${DOMAINS.join(', ')} — ou "${FALLBACK_DOMAIN}" en dernier recours si aucun ne convient.
-Réponds UNIQUEMENT avec un objet JSON valide, sans aucun texte autour, au format exact :
+${visual ? `Le champ "imageQuery" est OPTIONNEL : présent uniquement pour les questions visuelles (voir contrainte), il vaut le titre exact de l'article Wikipédia FR de la réponse.\n` : ''}Réponds UNIQUEMENT avec un objet JSON valide, sans aucun texte autour, au format exact :
 {"questions":[{"text":"énoncé","answer":"réponse canonique","accepted":["variante"],"factKey":"sujet|angle|reponse","domain":"histoire"}]}`
 }
 
@@ -129,7 +150,7 @@ export function parseGenerationOutput(stdout: string, n: number): GeneratedQuest
     throw new Error(`Le modèle devait produire ${n} questions.`)
   }
   return data.questions.map((q, i) => {
-    const item = q as { text?: unknown; answer?: unknown; accepted?: unknown; factKey?: unknown; domain?: unknown }
+    const item = q as { text?: unknown; answer?: unknown; accepted?: unknown; factKey?: unknown; domain?: unknown; imageQuery?: unknown }
     if (typeof item.text !== 'string' || !item.text.trim()) throw new Error(`Question ${i + 1} : énoncé manquant.`)
     if (typeof item.answer !== 'string' || !item.answer.trim()) throw new Error(`Question ${i + 1} : réponse manquante.`)
     if (typeof item.factKey !== 'string' || !item.factKey.trim()) throw new Error(`Question ${i + 1} : factKey manquant.`)
@@ -137,7 +158,9 @@ export function parseGenerationOutput(stdout: string, n: number): GeneratedQuest
     // Tag tolérant : un domaine absent ou hors taxonomie ne fait pas échouer le lot.
     const rawDomain = typeof item.domain === 'string' ? normalizeText(item.domain) : ''
     const domain = (DOMAINS as readonly string[]).includes(rawDomain) ? rawDomain : FALLBACK_DOMAIN
-    return { text: item.text.trim(), answer: item.answer.trim(), accepted, factKey: item.factKey.trim(), domain }
+    const imageQuery =
+      typeof item.imageQuery === 'string' && item.imageQuery.trim() ? item.imageQuery.trim() : undefined
+    return { text: item.text.trim(), answer: item.answer.trim(), accepted, factKey: item.factKey.trim(), domain, ...(imageQuery && { imageQuery }) }
   })
 }
 
@@ -227,20 +250,36 @@ async function generateChunked(
   theme: string | null,
   total: number,
   exclude: ExcludeHistory,
-  fast = false
+  fast = false,
+  visual = false
 ): Promise<GeneratedQuestion[]> {
   const sizes = splitIntoChunks(total, CHUNK_SIZE)
   const results = await Promise.allSettled(
-    sizes.map((size) => runClaude(buildPrompt(theme, size, exclude, fast)).then((out) => parseGenerationOutput(out, size)))
+    sizes.map((size) => runClaude(buildPrompt(theme, size, exclude, fast, visual)).then((out) => parseGenerationOutput(out, size)))
   )
   return results.flatMap((r) => (r.status === 'fulfilled' ? r.value : []))
+}
+
+// Résout l'URL d'image des candidats porteurs d'un imageQuery ; écarte ceux dont l'image
+// n'est pas trouvée (un énoncé « Quel est ce X ? » sans image serait insoluble). Les candidats
+// sans imageQuery (questions texte) traversent inchangés.
+async function resolveImages(candidates: GeneratedQuestion[]): Promise<GeneratedQuestion[]> {
+  const out = await Promise.all(
+    candidates.map(async (q) => {
+      if (!q.imageQuery) return q
+      const url = await resolveWikimediaImage(q.imageQuery)
+      return url ? { ...q, imageUrl: url } : null
+    })
+  )
+  return out.filter((q): q is GeneratedQuestion => q !== null)
 }
 
 async function generateRound(
   theme: string | null,
   n: number,
   exclude: ExcludeHistory,
-  fast = false
+  fast = false,
+  visual = false
 ): Promise<GeneratedQuestion[]> {
   const cappedExclude = {
     factKeys: exclude.factKeys.slice(0, MAX_PROMPT_EXCLUDE),
@@ -248,7 +287,7 @@ async function generateRound(
     overusedDomains: exclude.overusedDomains,
   }
   const m = Math.max(n, Math.ceil(n * OVERSAMPLE_FACTOR), MIN_CANDIDATES)
-  const candidates = await generateChunked(theme, m, cappedExclude, fast)
+  const candidates = await resolveImages(await generateChunked(theme, m, cappedExclude, fast, visual))
   let kept = filterUnseenQuestions(candidates, exclude)
   let allCandidates = candidates
   if (kept.length < n) {
@@ -263,7 +302,8 @@ async function generateRound(
       answers: retryExclude.answers.slice(0, MAX_PROMPT_EXCLUDE),
       overusedDomains: exclude.overusedDomains,
     }
-    const retryCandidates = await generateChunked(theme, missing, cappedRetryExclude, fast)
+    // retry : toujours du texte, jamais de questions visuelles (bornage anti-boucle)
+    const retryCandidates = await resolveImages(await generateChunked(theme, missing, cappedRetryExclude, fast, false))
     allCandidates = [...candidates, ...retryCandidates]
     kept = [...kept, ...filterUnseenQuestions(retryCandidates, retryExclude)]
   }
@@ -288,9 +328,10 @@ export function generateQuestions(
   theme: string | null,
   n: number,
   exclude: ExcludeHistory = { factKeys: [], answers: [] },
-  fast = false
+  fast = false,
+  visual = false
 ): Promise<GeneratedQuestion[]> {
-  return generateRound(theme, n, exclude, fast)
+  return generateRound(theme, n, exclude, fast, visual)
 }
 
 export type AwardsPlayerData = {

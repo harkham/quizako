@@ -97,7 +97,7 @@ export type GameState = {
   survivors?: number[]
   livesTotal?: number
   playerLives?: Record<number, number>
-  question?: { index: number; total: number; text: string; remainingMs: number; totalMs: number }
+  question?: { index: number; total: number; text: string; remainingMs: number; totalMs: number; imageUrl?: string }
   answeredUserIds?: number[]
   votes?: VoteView[]
   error?: string

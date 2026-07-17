@@ -9,7 +9,7 @@ import PlayerChip from '../components/PlayerChip'
 import type { Player } from './types'
 
 type Props = {
-  question: { index: number; total: number; text: string }
+  question: { index: number; total: number; text: string; imageUrl?: string }
   remainingMs: number
   totalMs: number
   answered: boolean
@@ -79,6 +79,17 @@ export default function QuestionScreen({
           : `Question ${question.index + 1} / ${question.total}`}
       </p>
       <CircularTimer remainingMs={remainingMs} totalMs={totalMs} />
+      {question.imageUrl && (
+        <figure className="flex flex-col items-center gap-1">
+          <img
+            src={question.imageUrl}
+            alt="Indice visuel de la question"
+            className="max-h-56 w-auto max-w-full rounded-xl object-contain shadow-lg"
+            loading="eager"
+          />
+          <figcaption className="text-xs text-slate-400">Image : Wikimedia Commons</figcaption>
+        </figure>
+      )}
       <m.h2
         key={question.index}
         initial={{ opacity: 0, x: 40 }}

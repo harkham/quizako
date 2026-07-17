@@ -139,7 +139,7 @@ export type GameState = {
   numQuestions: number
   currentIndex: number
   players: PlayerView[]
-  question?: { index: number; total: number; text: string; remainingMs: number; totalMs: number }
+  question?: { index: number; total: number; text: string; remainingMs: number; totalMs: number; imageUrl?: string }
   answeredUserIds?: number[]
   votes?: VoteView[]
   error?: string
@@ -202,7 +202,7 @@ type LiveGame = {
   mode: GameMode
   numQuestions: number
   livesTotal: number
-  questions: { id: number; text: string; answer: string; accepted: string[] }[]
+  questions: { id: number; text: string; answer: string; accepted: string[]; imageUrl?: string }[]
   players: Map<number, PlayerView>
   currentIndex: number
   questionStartedAt: number
@@ -324,7 +324,7 @@ const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 export { CLOCK_PRESETS, DEFAULT_CLOCK_PRESET } from './config.js'
 
 export type ManagerOptions = {
-  generate: (theme: string | null, n: number, exclude: ExcludeHistory, fast?: boolean) => Promise<GeneratedQuestion[]>
+  generate: (theme: string | null, n: number, exclude: ExcludeHistory, fast?: boolean, visual?: boolean) => Promise<GeneratedQuestion[]>
   generateAwards?: (players: AwardsPlayerData[]) => Promise<Award[]>
   questionMs?: number
   voteMs?: number
@@ -827,7 +827,7 @@ export class GameManager extends EventEmitter {
     const n = game.mode === 'survival' ? SURVIVAL_BATCH_SIZE : game.numQuestions
     const exclude = this.recentExclusions(game)
     this.opts
-      .generate(game.randomTheme ? null : game.theme, n, exclude)
+      .generate(game.randomTheme ? null : game.theme, n, exclude, ...(game.mode === 'normal' ? [false, true] : []))
       .then((qs) => {
         if (!this.isLive(game)) return
         this.appendQuestions(game, qs)
@@ -872,7 +872,7 @@ export class GameManager extends EventEmitter {
   // elle se contente d'enregistrer ses faits/réponses pour que les pools suivants les évitent.
   private persistQuestions(game: LiveGame, qs: GeneratedQuestion[], dedupe: boolean) {
     const insert = this.db.prepare(
-      'INSERT INTO questions (game_id, idx, text, answer, accepted, fact_key, answer_normalized, domain) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO questions (game_id, idx, text, answer, accepted, fact_key, answer_normalized, domain, image_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
     )
     const added: { id: number; text: string; answer: string; accepted: string[] }[] = []
     for (const q of qs) {
@@ -893,7 +893,8 @@ export class GameManager extends EventEmitter {
         JSON.stringify(q.accepted),
         fact,
         normalizeText(q.answer),
-        q.domain ?? ''
+        q.domain ?? '',
+        q.imageUrl ?? ''
       )
       game.nextQuestionIdx += 1
       added.push({ id: Number(r.lastInsertRowid), ...q })
@@ -1050,6 +1051,7 @@ export class GameManager extends EventEmitter {
       total: game.questions.length,
       text: q.text,
       durationMs: this.questionMs,
+      ...(q.imageUrl && { imageUrl: q.imageUrl }),
       ...(game.mode === 'survival' && { playerLives: this.playerLivesView(game) }),
     })
     clearTimeout(game.timer)
@@ -2461,6 +2463,7 @@ export class GameManager extends EventEmitter {
         text: q.text,
         remainingMs: Math.max(0, totalMs - (this.now() - game.questionStartedAt)),
         totalMs,
+        ...(q.imageUrl && { imageUrl: q.imageUrl }),
       }
       state.answeredUserIds = [...game.answers.keys()]
     }

@@ -68,6 +68,34 @@ describe('buildPrompt', () => {
   })
 })
 
+describe('buildPrompt — mode visuel', () => {
+  it('ajoute la consigne de questions-image quand visual=true', () => {
+    const p = buildPrompt('les monuments', 8, { factKeys: [], answers: [] }, false, true)
+    expect(p).toContain('imageQuery')
+    expect(p.toLowerCase()).toContain('wikip') // renvoie à Wikipédia
+  })
+  it('n’ajoute pas la consigne visuelle par défaut (visual=false)', () => {
+    const p = buildPrompt('les monuments', 8)
+    expect(p).not.toContain('imageQuery')
+  })
+})
+
+describe('parseGenerationOutput — imageQuery', () => {
+  it('conserve imageQuery quand présent, absent sinon', () => {
+    const out = cliEnvelope(
+      JSON.stringify({
+        questions: [
+          { text: 'Quel est ce monument ?', answer: 'Tour Eiffel', accepted: [], factKey: 'paris|monument|tour_eiffel', domain: 'geographie', imageQuery: 'Tour Eiffel' },
+          { text: 'Capitale de la France ?', answer: 'Paris', accepted: [], factKey: 'france|capitale|paris', domain: 'geographie' },
+        ],
+      })
+    )
+    const parsed = parseGenerationOutput(out, 2)
+    expect(parsed[0].imageQuery).toBe('Tour Eiffel')
+    expect(parsed[1].imageQuery).toBeUndefined()
+  })
+})
+
 describe('parseGenerationOutput', () => {
   it('parse une sortie CLI valide', () => {
     const stdout = cliEnvelope(JSON.stringify({ questions }))
