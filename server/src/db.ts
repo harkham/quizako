@@ -134,6 +134,7 @@ export function openDb(path: string): DB {
   if (!questionColumns.includes('answer_normalized'))
     db.exec("ALTER TABLE questions ADD COLUMN answer_normalized TEXT NOT NULL DEFAULT ''")
   if (!questionColumns.includes('domain')) db.exec("ALTER TABLE questions ADD COLUMN domain TEXT NOT NULL DEFAULT ''")
+  if (!questionColumns.includes('image_url')) db.exec("ALTER TABLE questions ADD COLUMN image_url TEXT NOT NULL DEFAULT ''")
   db.exec('CREATE INDEX IF NOT EXISTS idx_games_theme_normalized ON games(theme_normalized)')
   return db
 }

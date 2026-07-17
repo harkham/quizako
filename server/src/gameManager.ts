@@ -202,7 +202,7 @@ type LiveGame = {
   mode: GameMode
   numQuestions: number
   livesTotal: number
-  questions: { id: number; text: string; answer: string; accepted: string[] }[]
+  questions: { id: number; text: string; answer: string; accepted: string[]; imageUrl?: string }[]
   players: Map<number, PlayerView>
   currentIndex: number
   questionStartedAt: number
@@ -872,7 +872,7 @@ export class GameManager extends EventEmitter {
   // elle se contente d'enregistrer ses faits/réponses pour que les pools suivants les évitent.
   private persistQuestions(game: LiveGame, qs: GeneratedQuestion[], dedupe: boolean) {
     const insert = this.db.prepare(
-      'INSERT INTO questions (game_id, idx, text, answer, accepted, fact_key, answer_normalized, domain) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO questions (game_id, idx, text, answer, accepted, fact_key, answer_normalized, domain, image_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
     )
     const added: { id: number; text: string; answer: string; accepted: string[] }[] = []
     for (const q of qs) {
@@ -893,7 +893,8 @@ export class GameManager extends EventEmitter {
         JSON.stringify(q.accepted),
         fact,
         normalizeText(q.answer),
-        q.domain ?? ''
+        q.domain ?? '',
+        q.imageUrl ?? ''
       )
       game.nextQuestionIdx += 1
       added.push({ id: Number(r.lastInsertRowid), ...q })
