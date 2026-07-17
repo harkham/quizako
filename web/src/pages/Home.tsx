@@ -7,7 +7,6 @@ import NeonButton from '../components/NeonButton'
 import NeonInput from '../components/NeonInput'
 import CodeInput from '../components/CodeInput'
 import HeroParticles from '../components/HeroParticles'
-import FloatingQuizSymbols from '../components/FloatingQuizSymbols'
 import { themeMeta } from '../components/BoardTrack'
 import { BOARD_SIZE_PRESETS, CLOCK_PRESETS, PRESET_BOARD_THEMES, themeKey, type BoardSizeKey, type ClockPresetKey } from '../screens/types'
 
@@ -171,7 +170,6 @@ export default function Home() {
       animate="show"
       className="flex min-h-[calc(100dvh-11rem)] flex-col justify-center"
     >
-      <FloatingQuizSymbols />
       <section className="relative mb-12 text-center">
         <HeroParticles />
         <div

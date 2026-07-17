@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { LazyMotion } from 'motion/react'
 import { AuthProvider, useAuth } from './auth'
 import Background from './components/Background'
+import FloatingQuizSymbols from './components/FloatingQuizSymbols'
 import AppBar from './components/AppBar'
 import Loading from './components/Loading'
 import Login from './pages/Login'
@@ -57,6 +58,7 @@ export default function App() {
         <BrowserRouter>
           <PrefetchGame />
           <Background />
+          <FloatingQuizSymbols />
           <div className="min-h-screen pt-4">
             <Suspense fallback={<Loading />}>
               <Routes>

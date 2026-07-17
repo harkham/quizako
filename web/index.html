@@ -9,10 +9,10 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <title>Quizako</title>
     <style>
-      /* Splash affiché avant que le JS soit chargé — React remplace le contenu de #root au montage. */
-      html {
-        background: #0a0a14;
-      }
+      /* Splash affiché avant que le JS soit chargé — React remplace le contenu de #root au montage.
+         Pas de fond sur <html> : il romprait la propagation du fond de <body> vers le canvas et
+         masquerait les calques décoratifs en -z-10 (Background, FloatingQuizSymbols). Le #splash
+         couvre déjà tout l'écran avant le JS, donc aucun flash. */
       #splash {
         position: fixed;
         inset: 0;
