@@ -36,6 +36,7 @@ export default function Game() {
     text: string
     endsAt: number
     totalMs: number
+    imageUrl?: string
   } | null>(null)
   const [remaining, setRemaining] = useState(0)
   const [answerText, setAnswerText] = useState('')
@@ -135,8 +136,10 @@ export default function Game() {
       text: string
       durationMs: number
       playerLives?: Record<number, number>
+      imageUrl?: string
     }) => {
-      setQuestion({ index: q.index, total: q.total, text: q.text, endsAt: Date.now() + q.durationMs, totalMs: q.durationMs })
+      if (q.imageUrl) { const img = new Image(); img.src = q.imageUrl }
+      setQuestion({ index: q.index, total: q.total, text: q.text, endsAt: Date.now() + q.durationMs, totalMs: q.durationMs, imageUrl: q.imageUrl })
       if (q.playerLives) setPlayerLives(q.playerLives)
       setAnswered(false)
       setAnswerText('')
