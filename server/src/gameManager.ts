@@ -324,7 +324,7 @@ const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 export { CLOCK_PRESETS, DEFAULT_CLOCK_PRESET } from './config.js'
 
 export type ManagerOptions = {
-  generate: (theme: string | null, n: number, exclude: ExcludeHistory, fast?: boolean) => Promise<GeneratedQuestion[]>
+  generate: (theme: string | null, n: number, exclude: ExcludeHistory, fast?: boolean, visual?: boolean) => Promise<GeneratedQuestion[]>
   generateAwards?: (players: AwardsPlayerData[]) => Promise<Award[]>
   questionMs?: number
   voteMs?: number
@@ -827,7 +827,7 @@ export class GameManager extends EventEmitter {
     const n = game.mode === 'survival' ? SURVIVAL_BATCH_SIZE : game.numQuestions
     const exclude = this.recentExclusions(game)
     this.opts
-      .generate(game.randomTheme ? null : game.theme, n, exclude)
+      .generate(game.randomTheme ? null : game.theme, n, exclude, ...(game.mode === 'normal' ? [false, true] : []))
       .then((qs) => {
         if (!this.isLive(game)) return
         this.appendQuestions(game, qs)
@@ -1051,6 +1051,7 @@ export class GameManager extends EventEmitter {
       total: game.questions.length,
       text: q.text,
       durationMs: this.questionMs,
+      ...(q.imageUrl && { imageUrl: q.imageUrl }),
       ...(game.mode === 'survival' && { playerLives: this.playerLivesView(game) }),
     })
     clearTimeout(game.timer)

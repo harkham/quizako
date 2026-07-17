@@ -99,6 +99,23 @@ describe('création et génération', () => {
     await tick()
     expect(themes).toEqual([null])
   })
+  it('diffuse imageUrl dans question:start en mode normal', async () => {
+    const m = new GameManager(db, {
+      generate: async () => [
+        { text: 'Quel est ce monument ?', answer: 'Tour Eiffel', accepted: [], imageUrl: 'https://upload.wikimedia.org/te.jpg' },
+      ],
+      questionMs: 25_000,
+      now: () => clock.t,
+    })
+    const evts: ManagerEvent[] = []
+    m.on('event', (e: ManagerEvent) => evts.push(e))
+    const { code } = m.createGame(alice, 'les monuments', 1)
+    m.joinGame(bob, code)
+    m.startGame(alice.id, code)
+    await tick()
+    const start = [...evts].reverse().find((e) => e.event === 'question:start')
+    expect(start?.payload).toMatchObject({ imageUrl: 'https://upload.wikimedia.org/te.jpg' })
+  })
 })
 
 describe('anti-répétition — historique par thème', () => {
