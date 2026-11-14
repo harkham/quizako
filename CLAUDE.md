@@ -24,6 +24,10 @@ Le système anti-répétition des questions englobe **tous** les modes (normal, 
 - Les fenêtres sont bornées, jamais « à vie » : sinon le stock de réponses grand public s'épuise et la génération échoue (voir le fallback de `generateRound` dans `server/src/generation.ts`).
 - L'endpoint admin `/api/admin/duplicates` matérialise ce contrat (doublons de factKey et de réponse, globaux) : le garder aligné si le contrat évolue.
 
+## Déploiement sous /quiz
+
+L'appli est servie sous `fabienjegu.fr/quiz` (Caddy retire le préfixe avant de proxyfier : le serveur Fastify reste à la racine, seul le web porte le préfixe via `base` dans `web/vite.config.ts`, répercuté sur le basename du routeur et le lien d'invitation par `import.meta.env.BASE_URL`). `/api` et `/socket.io` restent à la racine du domaine (appelés en absolu par le web, routés par Caddy). Le manifest PWA (`web/public/manifest.webmanifest`) code le préfixe en dur — à garder aligné si le chemin change.
+
 ## Aperçu du plateau
 
-Page de dev : http://localhost:5174/__board-preview (`web/src/pages/__BoardPreview.tsx`).
+Page de dev : http://localhost:5174/quiz/__board-preview (`web/src/pages/__BoardPreview.tsx`).

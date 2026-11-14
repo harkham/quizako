@@ -23,7 +23,7 @@ export default function InviteCode({ code }: { code: string }) {
   }
 
   const invite = async () => {
-    const url = `${location.origin}/game/${code}`
+    const url = `${location.origin}${import.meta.env.BASE_URL}game/${code}`
     if (navigator.share) {
       try {
         await navigator.share({ title: 'Quizako', text: `Rejoins ma partie Quizako avec le code ${code} !`, url })

@@ -86,7 +86,8 @@ const router = createBrowserRouter([
       { path: '/__board-preview', element: <BoardPreview /> },
     ],
   },
-])
+  // BASE_URL ('/quiz/') vient de `base` dans vite.config.ts — voir le commentaire là-bas.
+], { basename: import.meta.env.BASE_URL.replace(/\/$/, '') })
 
 export default function App() {
   return (
